@@ -81,6 +81,18 @@ export interface RouteStep {
   to?: string;
   /** The walk from your gate to the first train, bus or walkway. */
   leaving?: boolean;
+  /** How a trip outside security is made. */
+  by?: LinkMode;
+}
+
+/** How people get between terminals outside security: what the airport's `how` names first. */
+export function landsideMode(how: string): LinkMode {
+  const at = (re: RegExp) => {
+    const i = how.search(re);
+    return i < 0 ? Infinity : i;
+  };
+  const [walk, bus, train] = [at(/\bwalk/i), at(/\b(bus|shuttle|coach)\b/i), at(/\b(train|rail|metro|airtrain)\b|aerotr|cdgval|skyline/i)];
+  return train < Math.min(walk, bus) ? "train" : bus < walk ? "bus" : "walk";
 }
 
 export interface Route {
@@ -244,7 +256,8 @@ export function routeTo(nav: AirportNav, origin: Origin, lounge: Lounge): Route 
   const goAcross = () => {
     const cp = bestCheckpoint(nav, dest.id);
     changesTerminal = true;
-    steps.push({ kind: "landside", text: `Go to ${cp?.zone.name ?? zoneName(nav, dest.id)}: ${nav.landside.how}`, minutes: nav.landside.minutes });
+    const how = nav.landside.how.replace(/^(Walk|Free|Shuttle|Covered|Ride)\b/, (w) => w.toLowerCase());
+    steps.push({ kind: "landside", text: `Go to ${cp?.zone.name ?? zoneName(nav, dest.id)}: ${how}`, minutes: nav.landside.minutes, by: landsideMode(how) });
   };
 
   if (origin.kind === "landside") {

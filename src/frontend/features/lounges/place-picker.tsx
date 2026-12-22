@@ -94,8 +94,13 @@ export function PlacePicker({
     if (next !== value) onPick(next);
   };
 
-  const options = result.ok || result.reason === "empty" ? [] : result.options;
   const asking = !result.ok && result.reason !== "empty" && text === null;
+  // What it could be, one tap each: gates by their terminals when it's one gate in several.
+  const could = asking ? findPlaces(nav, value, lounges).slice(0, 6) : [];
+  const oneGate = could.length > 1 && could.every((p) => p.kind === "gate" && p.title === could[0].title);
+  const chips = could.length
+    ? could.map((p) => ({ value: p.value, text: oneGate ? p.detail : p.kind === "gate" ? `${p.title} · ${p.detail}` : p.title }))
+    : allPlaces(nav).map((p) => ({ value: p.value, text: p.title }));
   const listId = `${id}-places`;
 
   return (
@@ -229,12 +234,10 @@ export function PlacePicker({
         {locating.problem && <p className="mt-2 text-sm text-warn">{locating.problem}</p>}
         {asking && (
           <p className="mt-2 text-sm text-warn">
-            {result.reason === "ambiguous"
-              ? result.gate
-                ? `Gate ${result.gate.label} is in more than one terminal at ${airport.code}. Which one?`
-                : "That could be more than one place. Which one?"
-              : result.reason === "terminal"
-                ? `Which terminal is gate ${result.gate?.label} in?`
+            {oneGate
+              ? `${could[0].title} is in more than one terminal at ${airport.code}. Which one?`
+              : could.length
+                ? "That could be more than one place. Which one?"
                 : `We don't know “${value}” at ${airport.code}. Pick where you are:`}
           </p>
         )}
@@ -242,25 +245,16 @@ export function PlacePicker({
       {/* One tap, without the keyboard, until we know where you are. */}
       {(asking || (!result.ok && !label)) && (
         <div className="-mx-1 mt-2.5 flex gap-1.5 overflow-x-auto px-1 pb-1 [scrollbar-width:none] lg:flex-wrap" role="group" aria-label="Pick where you are">
-          {(asking ? options : nav.zones).map((z) => (
+          {chips.map((c) => (
             <button
-              key={z.id}
+              key={c.value}
               type="button"
-              onClick={() => onPick(asking && !result.ok && result.gate ? `@${z.id}:${result.gate.label}` : `@${z.id}`)}
+              onClick={() => onPick(c.value)}
               className="shrink-0 cursor-pointer rounded-full border border-line bg-white px-3 py-1.5 text-[13px] font-medium whitespace-nowrap text-ink-2 hover:border-brand hover:text-brand"
             >
-              {z.name.replace("International", "Intl")}
+              {c.text.replace("International", "Intl")}
             </button>
           ))}
-          {!asking && (
-            <button
-              type="button"
-              onClick={() => onPick("landside")}
-              className="shrink-0 cursor-pointer rounded-full border border-line bg-white px-3 py-1.5 text-[13px] font-medium whitespace-nowrap text-ink-2 hover:border-brand hover:text-brand"
-            >
-              Before security
-            </button>
-          )}
         </div>
       )}
     </div>

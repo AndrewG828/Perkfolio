@@ -8,7 +8,7 @@ import { cn } from "@/shared/lib/format";
 import { closedLabel } from "@/shared/lib/lounge-access";
 import { formatWalk, type MapStep } from "@/shared/lib/measured-route";
 import { appleMapsUrl, googleMapsUrl, inSentence, type Route } from "@/shared/lib/wayfinding";
-import { STEP_ICON } from "./step-icon";
+import { StepIcon } from "./step-icon";
 
 /** Whether a lounge lets you in: `any` when no cards are being checked. */
 export type WayState = "open" | "no" | "closed" | "any";
@@ -104,17 +104,20 @@ function Time({ way, pending, miles }: { way: LoungeWay; pending: boolean; miles
 /** Lounges with the closest first. The chosen one opens to show the way, step by step. */
 export function WayList(props: ListProps) {
   const { groups, selected } = props;
+  // With nothing in the main group, the others are all there is to see.
+  const only = !groups.some((g) => g.title === null && g.ways.length);
   return (
     <div>
       {groups.map((g) => (
-        <Group key={g.title ?? "main"} group={g} {...props} holds={g.ways.some((w) => w.lounge.id === selected?.lounge.id)} />
+        <Group key={g.title ?? "main"} group={g} {...props} holds={only || g.ways.some((w) => w.lounge.id === selected?.lounge.id)} />
       ))}
     </div>
   );
 }
 
-function Group({ group, holds, ...props }: ListProps & { group: WayGroup; holds: boolean }) {
-  const [open, setOpen] = useState(false);
+function Group({ group, holds, ...props }: ListProps & { group: WayGroup; /** Open unless closed by hand. */ holds: boolean }) {
+  /** Opened or closed by hand, or null to go by `holds`. */
+  const [byHand, setByHand] = useState<boolean | null>(null);
   if (!group.ways.length) return null;
   const rows = (
     <ol className="divide-y divide-line">
@@ -124,14 +127,14 @@ function Group({ group, holds, ...props }: ListProps & { group: WayGroup; holds:
     </ol>
   );
   if (!group.title) return rows;
-  const shown = open || holds;
+  const shown = byHand ?? holds;
   return (
     <div className="border-t border-line">
       <button
         type="button"
         className="flex w-full items-center gap-2 px-4 py-3 text-left text-sm font-semibold text-ink-2 hover:text-brand"
         aria-expanded={shown}
-        onClick={() => setOpen(!shown)}
+        onClick={() => setByHand(!shown)}
       >
         {group.title} <span className="font-normal text-ink-3">{group.ways.length}</span>
         <ChevronDown className={cn("ml-auto h-4 w-4 transition-transform", shown && "rotate-180")} aria-hidden />
@@ -200,7 +203,6 @@ export function WayDetails({
       {!pending && steps.length > 0 && (
         <ol>
           {steps.map((s, i) => {
-            const Icon = STEP_ICON[s.kind];
             const last = i === steps.length - 1;
             const on = step === i;
             const line = (
@@ -212,7 +214,7 @@ export function WayDetails({
                     on || last ? "bg-brand text-white" : s.kind === "security" || s.kind === "exit" || s.kind === "landside" ? "bg-[#fbeedd] text-warn" : "bg-sky text-brand",
                   )}
                 >
-                  <Icon className="h-3.5 w-3.5" aria-hidden />
+                  <StepIcon step={s} className="h-3.5 w-3.5" />
                 </span>
                 <span className="min-w-0 pt-0.5">
                   <span className={cn("block text-sm leading-snug font-medium group-hover:text-brand", on ? "text-brand" : "text-ink")}>{s.text}</span>

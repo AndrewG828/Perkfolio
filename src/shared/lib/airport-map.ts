@@ -155,6 +155,17 @@ type MapGate = AirportMapData["gates"][number];
 
 const coversGate = (zone: NavZone, ref: string) => gateIn(zone, ref) !== undefined;
 
+/** The gates of the zones on a way, as signs there name them: not another level's, or the next pier's. */
+export function gatesOnWay(data: AirportMapData, nav: AirportNav, zones: readonly string[]): { label: string; x: number; y: number }[] {
+  const out = new Map<MapGate, { label: string; x: number; y: number }>();
+  for (const id of zones) {
+    const zone = nav.zones.find((z) => z.id === id);
+    for (const g of zone ? gatesInZone(data, nav, zone) : [])
+      if (!out.has(g)) out.set(g, { label: gateHere(zone!, g.ref)?.label ?? gateName(g.ref), x: g.x, y: g.y });
+  }
+  return [...out.values()];
+}
+
 /** The gates passengers use: not cargo stands or remote pads that OSM also tags as gates (all of them, when no zone has any). */
 export function terminalGates(data: AirportMapData, nav: AirportNav): MapGate[] {
   const mine = new Set(nav.zones.flatMap((z) => gatesInZone(data, nav, z)));
@@ -323,7 +334,8 @@ interface ZoneIndex {
   walkLinks: number[];
   /**
    * The zones each zone shares its floor plan with, one above the other, and itself (a bit per zone): Amsterdam's
-   * Pier D has Schengen gates upstairs and the others below. A cell has one label, so either's cells are both's.
+   * Pier D has Schengen gates upstairs and the others below. Also zones of one building with no gates on the map to
+   * tell them apart by. A cell has one label, so either's cells are both's.
    */
   level: number[];
   /** The zones that share a gate right by each cell ("C6/E2" at Boston), which is in all of them (a bit per zone). */
@@ -455,6 +467,8 @@ function* buildIndex(data: AirportMapData, nav: AirportNav): Generator<void, Zon
   const rings = terminalRings(data);
   const holes = terminalHoles(data);
   const gatesOf = zones.map((z) => gatesInZone(data, nav, z));
+  /** The buildings each zone is in, by their place in the map's list. */
+  const buildings: number[][] = zones.map(() => []);
   data.terminals.forEach((t, ti) => {
     const here = gatesOf.map((gates) => gates.filter((gt) => gt.t === t.name).length);
     const all = here.reduce((s, x) => s + x, 0);
@@ -464,13 +478,18 @@ function* buildIndex(data: AirportMapData, nav: AirportNav): Generator<void, Zon
     if (!mask) return;
     // Also the zones with a good part of its gates (Sydney's Terminal 1 has two piers): it's then shared out by gate.
     here.forEach((count, k) => count >= SHARED_GATES && count >= SHARED_PART * all && (mask |= bit(k)));
+    buildings.forEach((b, k) => (mask >> k) & 1 && b.push(ti));
     rasterize(g, rings[ti], inZone, mask, holes[ti]);
   });
   /** The share of one zone's gates that are right by one of another's. */
   const beside = (a: number, b: number) => gatesOf[a].filter((p) => gatesOf[b].some((q) => Math.hypot(p.x - q.x, p.y - q.y) < STACKED)).length / gatesOf[a].length;
-  const level = zones.map((_, a) =>
-    zones.reduce((m, _z, b) => (a !== b && gatesOf[a].length >= SHARED_GATES && gatesOf[b].length >= SHARED_GATES && Math.max(beside(a, b), beside(b, a)) >= 0.5 ? m | bit(b) : m), bit(a)),
-  );
+  const stacked = (a: number, b: number) => {
+    const [na, nb] = [gatesOf[a].length, gatesOf[b].length];
+    if (na >= SHARED_GATES && nb >= SHARED_GATES) return Math.max(beside(a, b), beside(b, a)) >= 0.5;
+    // The same buildings, and nothing on the map to divide them by (Mumbai's Terminal 2, Paris's Terminal 1).
+    return !na && !nb && Boolean(zones[a].gates?.length && zones[b].gates?.length && buildings[a].length) && String(buildings[a]) === String(buildings[b]);
+  };
+  const level = zones.map((_, a) => zones.reduce((m, _z, b) => (a !== b && stacked(a, b) ? m | bit(b) : m), bit(a)));
   /** The zones a cell with this label is in: its own, and those above or below it. */
   const zonesOf = zones.map((_, l) => zones.flatMap((_z, k) => ((level[k] >> l) & 1 ? [k] : [])));
   yield;
@@ -1789,15 +1808,29 @@ function indoorTrip(ix: ZoneIndex, a: number, b: number, from: Pt, to: Pt): Pt[]
   return back > out ? smoothCells(g, cells.slice(out, back + 1)) : null;
 }
 
+/** Where an origin is on the map (in zone `k`), and how exactly that's known. */
+function startOf(ix: ZoneIndex, data: AirportMapData, origin: Origin, k: number): { start: Pt | null; startAt: RouteGeometry["startAt"] } {
+  const at = origin.kind === "gate" && origin.at ? snapPoint(ix.g, origin.at, { radius: 60, nudge: 9, cap: 6, accept: (c) => onLevel(ix, k, c) }) : null;
+  const spot = !at && origin.kind === "gate" && origin.gate ? gateSpot(ix, data, k, origin.gate.label) : null;
+  const start = at ?? spot?.p ?? (origin.kind === "landside" ? ix.zones[k].anchor : zoneMiddle(ix, data, k));
+  return { start, startAt: at ? "spot" : spot ? (spot.exact ? "gate" : "near-gate") : "zone" };
+}
+
+/** Just where you are, for when there's no lounge to show the way to; null before you say. */
+export function originGeometry(data: AirportMapData, nav: AirportNav, origin: Origin): RouteGeometry | null {
+  const ix = zoneIndex(data, nav);
+  const k = origin.zone ? ix?.byId.get(origin.zone) : undefined;
+  if (!ix || k === undefined || origin.kind === "landside") return null;
+  const { start, startAt } = startOf(ix, data, origin, k);
+  return start && { segments: [], start, end: null, startAt };
+}
+
 /** The route on the walkable grid, or null if a point can't be placed on it. */
 function walkableRoute(ix: ZoneIndex, data: AirportMapData, nav: AirportNav, origin: Origin, route: Route, lounge: Lounge): RouteGeometry | null {
   const ks = route.zones.map((id) => ix.byId.get(id));
   if (!ks.length || ks.some((k) => k === undefined)) return null;
   const zs = ks as number[];
-  const at = origin.kind === "gate" && origin.at ? snapPoint(ix.g, origin.at, { radius: 60, nudge: 9, cap: 6, accept: (c) => onLevel(ix, zs[0], c) }) : null;
-  const spot = !at && origin.kind === "gate" && origin.gate ? gateSpot(ix, data, zs[0], origin.gate.label) : null;
-  const start = at ?? spot?.p ?? (origin.kind === "landside" ? ix.zones[zs[0]].anchor : zoneMiddle(ix, data, zs[0]));
-  const startAt: RouteGeometry["startAt"] = at ? "spot" : spot ? (spot.exact ? "gate" : "near-gate") : "zone";
+  const { start, startAt } = startOf(ix, data, origin, zs[0]);
   const end = loungePoint(data, nav, lounge);
   if (!start || !end || cellAt(ix.g, end) < 0 || !ix.g.walk[cellAt(ix.g, end)]) return null;
   /** Where you are and the lounge, without the way between, when it can't be drawn inside the buildings. */

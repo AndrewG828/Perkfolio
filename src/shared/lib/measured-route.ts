@@ -1,8 +1,8 @@
 import type { Lounge } from "@/shared/data/types";
-import type { AirportNav } from "@/shared/data/airport-nav";
+import type { AirportNav, LinkMode } from "@/shared/data/airport-nav";
 import { gateOf } from "./lounge-directory";
-import { gateName, refCovers } from "./gate-refs";
-import { routeGeometry, isInZone, type AirportMapData, type Pt, type RouteGeometry } from "./airport-map";
+import { refCovers } from "./gate-refs";
+import { gatesOnWay, routeGeometry, isInZone, type AirportMapData, type Pt, type RouteGeometry } from "./airport-map";
 import { inSentence, parseGate, routeTo, WALK_PACE, type Origin, type Route, type RouteStep, type StepKind } from "./wayfinding";
 
 /**
@@ -21,6 +21,8 @@ export interface MapStep {
   /** Meters walked, for a walk the map can measure. */
   meters?: number;
   turn?: "left" | "right" | "straight";
+  /** How a trip outside security is made (RouteStep.by). */
+  by?: LinkMode;
   /** The stretch of the drawn route this step covers, as shares of its length (0–1). */
   span?: [number, number];
 }
@@ -64,10 +66,10 @@ export function turnFor(facing: Pt, way: Pt): MapStep["turn"] | null {
 }
 
 /** Gates beside a stretch of a walk, in the order you pass them, without repeats. */
-function gatesAlong(data: AirportMapData, pts: readonly Pt[], skip: ReadonlySet<string>): string[] {
+function gatesAlong(gates: ReturnType<typeof gatesOnWay>, pts: readonly Pt[], skip: ReadonlySet<string>): string[] {
   const total = lengthOf(pts);
-  const found: { ref: string; at: number }[] = [];
-  for (const g of data.gates) {
+  const found: { label: string; at: number }[] = [];
+  for (const g of gates) {
     let best = { d: 30, at: 0 };
     let done = 0;
     for (let i = 1; i < pts.length; i++) {
@@ -79,17 +81,28 @@ function gatesAlong(data: AirportMapData, pts: readonly Pt[], skip: ReadonlySet<
       done += len;
     }
     // Not the ones right where you start or end up.
-    if (best.d < 30 && best.at > 18 && best.at < total - 12) found.push({ ref: gateName(g.ref), at: best.at });
+    if (best.d < 30 && best.at > 18 && best.at < total - 12) found.push({ label: g.label, at: best.at });
   }
   const out: string[] = [];
-  for (const f of found.sort((a, b) => a.at - b.at)) if (!skip.has(f.ref) && !out.includes(f.ref)) out.push(f.ref);
+  for (const f of found.sort((a, b) => a.at - b.at)) if (!skip.has(f.label) && !out.includes(f.label)) out.push(f.label);
   return out;
 }
 
-function passing(gates: string[]): string | undefined {
+/** "Past gates B24 to B30", counting up or down the way you walk: gates on both sides aren't passed in strict order. */
+export function passing(gates: readonly string[]): string | undefined {
   if (!gates.length) return undefined;
   if (gates.length === 1) return `Past gate ${gates[0]}`;
-  return gates.length === 2 ? `Past gates ${gates[0]} and ${gates[1]}` : `Past gates ${gates[0]} to ${gates[gates.length - 1]}`;
+  if (gates.length === 2) return `Past gates ${gates[0]} and ${gates[1]}`;
+  let [first, last] = [gates[0], gates[gates.length - 1]];
+  const parsed = gates.map((g) => ({ g, p: parseGate(g) }));
+  if (parsed.every((x) => x.p && x.p.prefix === parsed[0].p?.prefix)) {
+    const byNumber = parsed.map((x, at) => ({ g: x.g, n: x.p!.number, at })).sort((a, b) => a.n - b.n || a.at - b.at);
+    const mid = (gates.length - 1) / 2;
+    const up = byNumber.reduce((s, x) => s + (x.at - mid) * x.n, 0) >= 0;
+    [first, last] = [byNumber[0].g, byNumber[byNumber.length - 1].g];
+    if (!up) [first, last] = [last, first];
+  }
+  return `Past gates ${first} to ${last}`;
 }
 
 const round = (minutes: number) => Math.max(1, Math.round(minutes));
@@ -101,7 +114,7 @@ export function measureRoute(data: AirportMapData, nav: AirportNav, origin: Orig
   const geo = routeGeometry(data, nav, origin, route, lounge);
   // Just where it is: there's no way to it from here.
   if (route.offLimits) return { lounge, route, geo, steps: [], minutes: route.minutes, meters: null, exact: Infinity };
-  const estimate = (): MeasuredRoute => ({ lounge, route, geo, steps: route.steps.map(({ kind, text, minutes, caution }) => ({ kind, text, minutes, caution })), minutes: route.minutes, meters: null, exact: route.minutes });
+  const estimate = (): MeasuredRoute => ({ lounge, route, geo, steps: route.steps.map(({ kind, text, minutes, caution, by }) => ({ kind, text, minutes, caution, by })), minutes: route.minutes, meters: null, exact: route.minutes });
   if (!geo.segments.length) {
     // You're at its door, or the map can't draw the way.
     if (geo.start && geo.end && route.zones.length === 1 && dist(geo.start, geo.end) < 25) {
@@ -114,6 +127,7 @@ export function measureRoute(data: AirportMapData, nav: AirportNav, origin: Orig
   const segs = geo.segments;
   const lengths = segs.map((s) => lengthOf(s.pts));
   const total = lengths.reduce((a, b) => a + b, 0);
+  const gates = gatesOnWay(data, nav, route.zones);
   const isWalk = (i: number) => segs[i].mode === "walk" || segs[i].mode === "connector" || segs[i].mode === "seam";
   const steps: MapStep[] = [];
   let exact = 0;
@@ -150,7 +164,7 @@ export function measureRoute(data: AirportMapData, nav: AirportNav, origin: Orig
       const stretch = pts.length > 1 && m > 1 ? cut(pts, at, end) : [];
       const step: MapStep = { kind: s.kind, text: s.text, minutes: round(m / WALK_PACE), meters: m, caution: s.caution };
       if (total > 0) step.span = [(from + at) / total, (from + end) / total];
-      if (stretch.length) step.note = passing(gatesAlong(data, stretch, lookFor));
+      if (stretch.length) step.note = passing(gatesAlong(gates, stretch, lookFor));
       // Out of your gate: which way.
       if (from === 0 && i === 0 && geo.startAt === "gate" && geo.start && origin.kind === "gate" && origin.gate && m >= 35) {
         const label = origin.gate.label;
@@ -184,7 +198,7 @@ export function measureRoute(data: AirportMapData, nav: AirportNav, origin: Orig
     const minutes = onFoot ? length / WALK_PACE : s.minutes;
     if (onFoot) meters += length;
     exact += minutes;
-    steps.push({ kind: s.kind, text: s.text, minutes: round(minutes), caution: s.caution, meters: onFoot ? length : undefined, span: total > 0 && done > from ? [from / total, done / total] : undefined });
+    steps.push({ kind: s.kind, text: s.text, minutes: round(minutes), caution: s.caution, by: s.by, meters: onFoot ? length : undefined, span: total > 0 && done > from ? [from / total, done / total] : undefined });
   };
 
   let pending: RouteStep[] = [];
@@ -232,7 +246,8 @@ export function rankMeasured(measured: readonly MeasuredRoute[]): MeasuredRoute[
 
 /** A distance as people there say it: feet and miles in the United States, meters elsewhere. */
 export function formatWalk(meters: number, miles: boolean): string {
-  if (!miles) return meters < 1000 ? `${Math.max(10, Math.round(meters / 10) * 10)} m` : `${(meters / 1000).toFixed(1)} km`;
-  const feet = meters * 3.28084;
-  return feet < 1000 ? `${Math.max(50, Math.round(feet / 50) * 50)} ft` : `${(meters / 1609.34).toFixed(1)} mi`;
+  const tens = Math.max(10, Math.round(meters / 10) * 10);
+  if (!miles) return tens < 1000 ? `${tens} m` : `${(meters / 1000).toFixed(1)} km`;
+  const feet = Math.max(50, Math.round((meters * 3.28084) / 50) * 50);
+  return feet < 1000 ? `${feet} ft` : `${(meters / 1609.34).toFixed(1)} mi`;
 }

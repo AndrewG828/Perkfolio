@@ -169,10 +169,23 @@ export function shortLoungeName(name: string, max = 28): string {
  */
 export function shortZoneName(name: string): string {
   const parts = name.split(",");
+  // Gates that don't say which terminal they're in: "T1 gates 10–38", but just "Gates B40–B49".
+  const gates = /^\s*gates\s+(\S+)/i.exec(parts.length > 1 ? parts[parts.length - 1] : "")?.[1];
+  if (gates) return /^\d/.test(gates) ? `${parts[0].replace(/^Terminal\s+/, "T")} gates ${gates}` : `Gates ${gates}`;
   const short = (parts.length > 1 ? parts[parts.length - 1] : name)
     .replace(/[()]/g, "")
     .replace(/\bInternational\b/g, "Intl")
     .replace(/\s+/g, " ")
     .trim();
   return short.length > 18 && /\bIntl Terminal$/.test(short) ? short.replace(/ Terminal$/, "") : short;
+}
+
+/**
+ * Every zone's name for the map, by id. Where two would read the same, they say which terminal they're in: Heathrow's
+ * "T5 B gates", "T5 C gates" and "T2 B gates".
+ */
+export function zoneLabels(zones: readonly { id: string; name: string }[]): Map<string, string> {
+  const short = zones.map((z) => shortZoneName(z.name));
+  const clash = new Set(short).size < short.length;
+  return new Map(zones.map((z, i) => [z.id, clash && z.name.includes(",") ? `${z.name.split(",")[0].replace(/^Terminal\s+/, "T")} ${short[i]}` : short[i]]));
 }
