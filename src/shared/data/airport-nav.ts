@@ -50,8 +50,11 @@ export interface AirportNav {
   zones: NavZone[];
   /** Airside connections; each works both ways. */
   links: NavLink[];
-  /** How to get between zones that aren't connected after security. */
-  landside: { how: string; minutes: number };
+  /**
+   * How to get between zones that aren't connected after security. `indoors`: it's a walk through the terminal's public
+   * halls (Miami), so the map draws it inside the building.
+   */
+  landside: { how: string; minutes: number; indoors?: boolean };
   /**
    * Departing travelers can only clear security in their own terminal (Heathrow), so a lounge across a landside trip
    * isn't one they can use: it's left out of the nearest lounges and the automatic destination.
@@ -300,7 +303,8 @@ export const airportNav: Record<string, AirportNav> = {
   MIA: {
     zones: [
       { id: "D", name: "Concourse D", gates: letters("D"), terminals: ["Concourse D", "North Terminal, Concourse D"], checkpoint: "North Terminal security" },
-      concourse("E", { checkpoint: "Concourse E security" }),
+      concourse("E", { gates: [{ prefix: "E", from: 1, to: 19 }], checkpoint: "Concourse E security" }),
+      { id: "ES", name: "Concourse E satellite", gates: [{ prefix: "E", from: 20, to: 39 }] },
       concourse("F", { checkpoint: "Concourse F security" }),
       concourse("G", { checkpoint: "Concourse G security" }),
       concourse("H", { terminals: ["Concourse H", "Concourse H/J"], checkpoint: "Concourse H security" }),
@@ -308,9 +312,10 @@ export const airportNav: Record<string, AirportNav> = {
     ],
     links: [
       { a: "D", b: "E", mode: "walk", minutes: 6 },
+      { a: "E", b: "ES", mode: "train", minutes: 3, via: "MIA e Train" },
       { a: "H", b: "J", mode: "walk", minutes: 5 },
     ],
-    landside: { how: "Walk the landside corridor between concourses", minutes: 10 },
+    landside: { how: "Walk the landside corridor between concourses", minutes: 10, indoors: true },
     note: "Only D–E and H–J are connected after security at MIA.",
   },
   LHR: {

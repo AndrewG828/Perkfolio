@@ -184,6 +184,23 @@ function bestCheckpoint(nav: AirportNav, dest: string): { zone: NavZone; path: {
   return best;
 }
 
+/**
+ * The way from a zone to where you leave the secure area: the nearest zone with a checkpoint (where the exits are), by
+ * walkway or train (JFK's Terminal 4 main hall from either concourse, Miami's Concourse E from its satellite). Just the
+ * zone itself when it has a checkpoint, or none is connected.
+ */
+function exitPath(nav: AirportNav, from: string): { zones: string[]; links: NavLink[] } {
+  let best: { zones: string[]; links: NavLink[] } = { zones: [from], links: [] };
+  if (nav.zones.find((z) => z.id === from)?.checkpoint) return best;
+  let least = Infinity;
+  for (const z of nav.zones) {
+    const path = z.checkpoint ? airsidePath(nav, from, z.id) : null;
+    const cost = path ? path.links.reduce((s, l) => s + linkCost(l), 0) : Infinity;
+    if (path && cost < least) [best, least] = [path, cost];
+  }
+  return best;
+}
+
 /** Step-by-step route from an origin to a lounge, or null if we can't place the lounge. */
 export function routeTo(nav: AirportNav, origin: Origin, lounge: Lounge): Route | null {
   const dest = zoneForLounge(nav, lounge);
@@ -219,8 +236,16 @@ export function routeTo(nav: AirportNav, origin: Origin, lounge: Lounge): Route 
       steps.push(finalWalk(lounge, startGate, path.links.length === 0));
     } else {
       reclears = true;
-      zones.push(origin.zone);
-      steps.push({ kind: "exit", text: `Leave the secure area in ${zoneName(nav, origin.zone)}`, minutes: ZONE_WALK, caution: "This lounge isn't connected to you after security." });
+      const exit = exitPath(nav, origin.zone);
+      zones.push(...exit.zones);
+      used.push(...exit.links);
+      steps.push(...rideSteps(nav, exit.zones, exit.links));
+      steps.push({
+        kind: "exit",
+        text: `Leave the secure area in ${zoneName(nav, exit.zones[exit.zones.length - 1])}`,
+        minutes: ZONE_WALK,
+        caution: "This lounge isn't connected to you after security.",
+      });
       const cp = bestCheckpoint(nav, dest.id);
       steps.push({
         kind: "landside",
