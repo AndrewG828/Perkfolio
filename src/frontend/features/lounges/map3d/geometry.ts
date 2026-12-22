@@ -197,15 +197,19 @@ function area(m: MeshBuilder, s: Shape, y: number, color: Rgb, alpha = 255) {
  */
 export function miters(pts: readonly Pt[], closed: boolean, limit = 2.2): Pt[] {
   const n = pts.length;
-  const dir = (i: number, j: number): Pt => {
-    const [dx, dy] = [pts[j][0] - pts[i][0], pts[j][1] - pts[i][1]];
-    const l = Math.hypot(dx, dy) || 1;
-    return [dx / l, dy / l];
+  /** Which way the line comes to point i (−1) or goes on from it (1), past any points in the same spot. */
+  const heading = (i: number, step: 1 | -1): Pt | null => {
+    for (let j = i + step; j !== i && (closed || (j >= 0 && j < n)); j += step) {
+      j = (j + n) % n;
+      const [dx, dy] = [(pts[j][0] - pts[i][0]) * step, (pts[j][1] - pts[i][1]) * step];
+      const l = Math.hypot(dx, dy);
+      if (l > 1e-3) return [dx / l, dy / l];
+    }
+    return null;
   };
   return pts.map((_, i) => {
-    const before = i > 0 ? dir(i - 1, i) : closed ? dir(n - 1, 0) : null;
-    const after = i < n - 1 ? dir(i, i + 1) : closed ? dir(n - 1, 0) : null;
-    const [a, b] = [before ?? after!, after ?? before!];
+    const [before, after] = [heading(i, -1), heading(i, 1)];
+    const [a, b] = [before ?? after ?? [0, 0], after ?? before ?? [0, 0]];
     // Right of (dx, dy) on a map with y south is (−dy, dx).
     let [mx, my] = [-(a[1] + b[1]), a[0] + b[0]];
     const l = Math.hypot(mx, my);

@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { clampView, fitView, freeCenter, groundAt, metersPerPixel, mixView, project, routeHeading, turn, viewProjection, type Frame, type View } from "../src/frontend/features/lounges/map3d/camera";
-import { alongRoute, inRing, lengthOf, routeMesh, shapesOf, terminalMesh, terminalShapes, VERTEX_BYTES, type MeshData } from "../src/frontend/features/lounges/map3d/geometry";
+import { alongRoute, inRing, lengthOf, LINE_FLOATS, routeMesh, shapesOf, terminalMesh, terminalShapes, VERTEX_BYTES, type MeshData } from "../src/frontend/features/lounges/map3d/geometry";
 import { attachGestures, dragTo, turnAt, zoomAt, type GestureHost } from "../src/frontend/features/lounges/map3d/gestures";
 import { placeMarks, placePopup, Space, TAKEN, type Marks, type PinSpec } from "../src/frontend/features/lounges/map3d/overlay";
 import { shortZoneName, zoneLabels } from "../src/frontend/features/lounges/map-labels";
@@ -181,6 +181,16 @@ test("the line runs from you to the lounge: walks on the floor, rides over it", 
   for (let i = 1; i < mesh.path.length; i++) assert.ok(mesh.path[i].at >= mesh.path[i - 1].at, "meters only go up");
   near(lengthOf([[0, 0], [3, 4], [3, 10]]), 11, 1e-9, "lengthOf");
   assert.equal(alongRoute([], 5), null);
+});
+
+test("the line is as wide in a bend as anywhere, also where one bend starts right after another", () => {
+  // Gate 22 at Buenos Aires to the Centurion Lounge.
+  const pts: [number, number][] = [[-618.5, -692.5], [-516.5, -689.5], [-513.5, -692.5], [-510.5, -695.5], [-507.5, -698.5], [-456.5, -716.5]];
+  const { vertices } = routeMesh([{ mode: "walk", pts }]).lines;
+  for (let i = 0; i < vertices.length; i += LINE_FLOATS) {
+    const out = Math.hypot(vertices[i + 3], vertices[i + 4]);
+    assert.ok(out > 0.99 && out < 1.1, `an edge is ${out.toFixed(2)} half widths from the middle, at ${vertices[i]}, ${vertices[i + 2]}`);
+  }
 });
 
 // --- What's written over it ---------------------------------------------------------------------------------------
