@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useState } from "react";
 import type { Lounge } from "@/shared/data/types";
 import type { AirportNav } from "@/shared/data/airport-nav";
 import { PREBUILT_AIRPORT_MAPS } from "@/shared/data/airport-map-files";
@@ -135,11 +135,23 @@ export function useAirportMap(code: string, nav: AirportNav | null): AirportMapS
 
 const measured = new WeakMap<AirportMapData, Map<string, MeasuredRoute | null>>();
 
+/** How long to hold out for the map before going by our own estimates of the times. */
+const PATIENCE = 4_000;
+
+export interface MeasuredWays {
+  /** The way to every lounge from where the traveler is, or null while there's none (yet). */
+  routes: Map<string, MeasuredRoute> | null;
+  /** They're on their way, and worth waiting for. */
+  pending: boolean;
+  /** Nothing's been measured or shown yet: until the map is here, which lounge is the closest is only a guess. */
+  first: boolean;
+}
+
 /**
- * The way to every lounge, measured on the map from where the traveler is. Null until they're all done, which takes
- * well under a second, in pieces while the browser is idle.
+ * The way to every lounge, measured on the map from where the traveler is. It takes well under a second once the map is
+ * here, in pieces while the browser is idle.
  */
-export function useMeasuredRoutes(data: AirportMapData | null | undefined, nav: AirportNav | null, origin: Origin | null, lounges: readonly Lounge[]): Map<string, MeasuredRoute> | null {
+export function useMeasuredRoutes(data: AirportMapData | null | undefined, nav: AirportNav | null, origin: Origin | null, lounges: readonly Lounge[]): MeasuredWays {
   const key = data && nav && origin ? `${data.code}|${JSON.stringify(origin)}` : "";
   const [done, setDone] = useState<{ key: string; routes: Map<string, MeasuredRoute> } | null>(null);
   useEffect(() => {
@@ -174,5 +186,14 @@ export function useMeasuredRoutes(data: AirportMapData | null | undefined, nav: 
     // The key says everything about the origin; the lounges come with the airport.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [key, data, nav]);
-  return useMemo(() => (done && done.key === key ? done.routes : null), [done, key]);
+  // A map that doesn't come (a stalled connection) mustn't leave the page without times.
+  const [late, setLate] = useState(false);
+  useEffect(() => {
+    if (data !== undefined) return;
+    const t = window.setTimeout(() => setLate(true), PATIENCE);
+    return () => window.clearTimeout(t);
+  }, [data]);
+  const routes = done && done.key === key ? done.routes : null;
+  const pending = Boolean(nav && origin) && !routes && (data === undefined ? !late : data !== null);
+  return { routes, pending, first: pending && !done && !late };
 }

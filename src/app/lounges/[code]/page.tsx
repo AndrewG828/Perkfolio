@@ -53,7 +53,7 @@ export default async function AirportPage({ params }: PageProps<"/lounges/[code]
           </div>
         </div>
       </section>
-      <Suspense fallback={<div className="container-page py-16"><div className="panel h-96 animate-pulse bg-canvas" /></div>}>
+      <Suspense fallback={<div className="container-page min-h-svh py-16"><div className="panel h-96 animate-pulse bg-canvas" /></div>}>
         <AirportView code={code} nav={airportNav[code] ?? null} photo={photo && <AirportPhoto photo={photo} />} />
       </Suspense>
     </>
