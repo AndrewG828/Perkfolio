@@ -140,6 +140,22 @@ export default function AboutPage() {
               and the month of its table.
             </p>
           </section>
+          <section id="maps" className="scroll-mt-28 space-y-3">
+            <h2 className="text-2xl font-semibold text-navy">Airport maps</h2>
+            <p>
+              The 3D maps are drawn from OpenStreetMap data, published by the{" "}
+              <a href="https://overturemaps.org" target="_blank" rel="noopener noreferrer" className="link">
+                Overture Maps Foundation
+              </a>
+              : terminals, gates, jet bridges, aprons and the buildings around them. Which areas connect after security, and the
+              trains and walkways between them, come from the airports&apos; own pages and maps. The planes are there for scale: they
+              aren&apos;t live flights.
+            </p>
+            <p>
+              The line follows the inside of the building, but it doesn&apos;t know about shops, barriers or a walkway closed for the
+              day, and walking times are estimates at an easy pace. Follow the airport&apos;s signs where they differ.
+            </p>
+          </section>
           <section id="photos" className="scroll-mt-28 space-y-3">
             <h2 className="text-2xl font-semibold text-navy">Photo credits</h2>
             <p>
@@ -183,9 +199,11 @@ export default function AboutPage() {
               until you reset it on the tracker. We never ask for card numbers or bank logins.
             </p>
             <p>
-              Lounge pages show maps from OpenStreetMap. For an airport without a saved terminal map, your browser asks
-              OpenStreetMap&apos;s Overpass service for the terminal outlines; those requests carry no wallet data. Use Export on
-              the tracker to back up your data or move it without signing in.
+              &ldquo;Use my location&rdquo; on an airport&apos;s map asks your browser where you are, only when you tap it, and works out
+              your terminal on your device: your location isn&apos;t sent to us, saved, or put in the page&apos;s link. The maps are files
+              on this site. If one can&apos;t load, your browser asks OpenStreetMap&apos;s Overpass service for the terminal outlines;
+              that request names the airport, and nothing about you or your wallet. Use Export on the tracker to back up your data or move it without
+              signing in.
             </p>
           </section>
           <section id="disclaimer" className="scroll-mt-28 space-y-3">

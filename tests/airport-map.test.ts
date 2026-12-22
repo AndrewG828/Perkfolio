@@ -6,6 +6,7 @@ import { airportNav } from "../src/shared/data/airport-nav";
 import { gateOf, loungesAt } from "../src/shared/lib/lounge-access";
 import { gatePoint, loungePoint, routeGeometry, trainStations, zoneAnchor, zoneAt, type AirportMapData } from "../src/shared/lib/airport-map";
 import { parseGate, routeTo, zoneForLounge } from "../src/shared/lib/wayfinding";
+import { labelGates } from "../src/shared/lib/osm-airport";
 import { build } from "../scripts/build-airport-maps";
 
 // A tiny made-up ATL: concourses as columns 300 m apart, gates 1..20 down each one.
@@ -34,7 +35,7 @@ test("zone anchors sit in the middle of their gates, inside the building", () =>
 });
 
 test("gate and lounge positions come from the gate refs", () => {
-  assert.deepEqual(gatePoint(data, zone("B"), "B18"), [600, -380 + 17 * 40]);
+  assert.deepEqual(gatePoint(data, nav, zone("B"), "B18"), [600, -380 + 17 * 40]);
   const centurion = loungesAt("ATL").find((l) => l.id === "centurion-atl-e")!;
   const p = loungePoint(data, nav, centurion)!; // near gate E11
   assert.ok(inConcourse("E", p) && Math.hypot(p[0] - 1500, p[1] - (-380 + 10 * 40)) < 5, `${p}`);
@@ -108,11 +109,11 @@ test("gate refs: several letters cover their gate, and a gate missing from the m
     attribution: "test",
   };
   const z = (id: string) => airportNav.JFK.zones.find((x) => x.id === id)!;
-  assert.deepEqual(gatePoint(jfk, z("1"), "3"), [0, 0]);
+  assert.deepEqual(gatePoint(jfk, airportNav.JFK, z("1"), "3"), [0, 0]);
   // Terminal 8's gate 9 is between its 8 and 10, not Terminal 1's gate 9.
-  assert.deepEqual(gatePoint(jfk, z("8"), "9"), [20, 300]);
+  assert.deepEqual(gatePoint(jfk, airportNav.JFK, z("8"), "9"), [20, 300]);
   // Nothing numbered near gate 40: not on the map.
-  assert.equal(gatePoint(jfk, z("8"), "40"), null);
+  assert.equal(gatePoint(jfk, airportNav.JFK, z("8"), "40"), null);
 });
 
 test("a building named for two concourses is split between them (IAD's Concourse A & B)", () => {
@@ -150,30 +151,39 @@ test("missing gates go by the neighbours on their own side when odd and even gat
     ],
     attribution: "test",
   };
-  const p = gatePoint(jfk, airportNav.JFK.zones.find((x) => x.id === "8")!, "9")!;
+  const p = gatePoint(jfk, airportNav.JFK, airportNav.JFK.zones.find((x) => x.id === "8")!, "9")!;
   assert.ok(p[1] < 20, `gate 9 at ${p} should be on the odd (south) side`);
 });
 
-test("terminals without gate rules place gates from their own buildings (Heathrow, Terminal 4's 4xx refs)", () => {
+test("Heathrow's gates go by their signs, not their stand numbers, each in its own terminal", () => {
+  const terminals: AirportMapData["terminals"] = [
+    { name: "Heathrow Terminal 5", rings: [[[0, 0], [400, 0], [400, 100], [0, 100], [0, 0]]] },
+    { name: "Terminal 4", rings: [[[0, 1000], [400, 1000], [400, 1100], [0, 1100], [0, 1000]]] },
+    { name: "Terminal 2A", rings: [[[0, 2000], [400, 2000], [400, 2100], [0, 2100], [0, 2000]]] },
+  ];
   const lhr: AirportMapData = {
     code: "LHR",
     origin: [51.47, -0.45],
-    terminals: [
-      { name: "Heathrow Terminal 5", rings: [[[0, 0], [400, 0], [400, 100], [0, 100], [0, 0]]] },
-      { name: "Terminal 4", rings: [[[0, 1000], [400, 1000], [400, 1100], [0, 1100], [0, 1000]]] },
-    ],
+    terminals,
     runways: [],
-    gates: [
-      { ref: "A7", x: 100, y: 105, t: "Heathrow Terminal 5" },
-      { ref: "A18", x: 300, y: 105, t: "Heathrow Terminal 5" },
-      { ref: "409", x: 100, y: 1105, t: "Terminal 4" },
-      { ref: "410", x: 140, y: 1105, t: "Terminal 4" },
-    ],
+    gates: labelGates(
+      "LHR",
+      [
+        { ref: "A7", x: 100, y: 105, t: null },
+        { ref: "A18", x: 300, y: 105, t: null },
+        { ref: "409", x: 60, y: 1105, t: null },
+        { ref: "410", x: 100, y: 1105, t: null },
+        { ref: "223", x: 100, y: 2105, t: null },
+        { ref: "236L", x: 300, y: 2105, t: null },
+      ],
+      terminals,
+    ),
     attribution: "test",
   };
+  assert.deepEqual(lhr.gates.map((g) => g.ref), ["A7", "A18", "9", "10", "A23", "B36"]);
   const z = (id: string) => airportNav.LHR.zones.find((x) => x.id === id)!;
-  assert.deepEqual(gatePoint(lhr, z("5"), "A7"), [100, 105]);
-  assert.deepEqual(gatePoint(lhr, z("4"), "10"), [140, 1105]);
+  assert.deepEqual(gatePoint(lhr, airportNav.LHR, z("5"), "A7"), [100, 105]);
+  assert.deepEqual(gatePoint(lhr, airportNav.LHR, z("4"), "10"), [100, 1105]);
   // On the grid: the terminal's middle inside it, and You at gate A7 inside the building by the gate (OSM has the gate
   // just outside its south wall), not out at the terminal's middle.
   const mid = zoneAnchor(lhr, airportNav.LHR, z("5"))!;

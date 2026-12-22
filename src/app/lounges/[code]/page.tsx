@@ -2,11 +2,11 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { Suspense } from "react";
 import { notFound } from "next/navigation";
-import { ChevronLeft, MapPin } from "lucide-react";
+import { ChevronLeft } from "lucide-react";
+import { airportNav } from "@/shared/data/airport-nav";
 import { airports } from "@/shared/data/lounges";
 import { airportPhoto } from "@/shared/data/points";
 import { airportByCode, loungeCountByAirport } from "@/shared/lib/lounge-directory";
-import { cn } from "@/shared/lib/format";
 import { AirportView } from "@/frontend/features/lounges/airport-view";
 import { AirportPhoto } from "@/frontend/features/lounges/airport-photo";
 
@@ -24,7 +24,7 @@ export async function generateMetadata({ params }: PageProps<"/lounges/[code]">)
   if (!a || !loungeCountByAirport[a.code]) return { title: "Page not found" };
   return {
     title: `${a.code} lounges`,
-    description: `Terminal map of the ${loungeCountByAirport[a.code]} lounges at ${a.name}, and which ones your cards get you into.`,
+    description: `${loungeCountByAirport[a.code] === 1 ? "The lounge" : `The ${loungeCountByAirport[a.code]} lounges`} at ${a.name} on a 3D map: the closest to your gate, the way there, and which ones your cards get you into.`,
   };
 }
 
@@ -38,30 +38,23 @@ export default async function AirportPage({ params }: PageProps<"/lounges/[code]
   return (
     <>
       <section className="relative overflow-hidden bg-navy text-white">
-        <div className="absolute inset-0" style={{ background: "radial-gradient(70% 140% at 90% 0%, #0a5fc2 0%, transparent 60%)" }} />
-        <div
-          className={cn(
-            "container-page relative py-10 md:py-12",
-            photo && "grid items-center gap-6 lg:grid-cols-[minmax(0,1fr)_400px] lg:gap-12 lg:py-10",
-          )}
-        >
-          <div className="min-w-0">
-            <Link href="/lounges" className="inline-flex items-center gap-1 text-sm font-medium text-white/80 hover:text-white">
-              <ChevronLeft className="h-4 w-4" /> All airports
-            </Link>
-            <p className="mt-4 flex items-center gap-1 text-xs font-semibold tracking-[0.18em] text-white/70 uppercase">
-              <MapPin className="h-3.5 w-3.5" /> {airport.city}, {airport.country}
-            </p>
-            <h1 className="mt-2 text-3xl leading-tight font-semibold tracking-tight md:text-[44px]">
+        <div className="absolute inset-0" style={{ background: "radial-gradient(60% 180% at 92% 0%, #0a5fc2 0%, transparent 62%)" }} />
+        <div className="relative mx-auto flex w-full max-w-[1440px] items-start gap-1.5 px-3 py-3.5 sm:px-5 lg:px-7 lg:py-6 lg:[@media(max-height:800px)]:py-2.5">
+          <Link href="/lounges" className="grid h-9 w-7 shrink-0 place-items-center rounded-md text-white/80 hover:bg-white/10 hover:text-white lg:h-11" aria-label="All airports" title="All airports">
+            <ChevronLeft className="h-5 w-5" aria-hidden />
+          </Link>
+          <div className="min-w-0 lg:flex lg:flex-wrap lg:items-baseline lg:gap-x-4">
+            <h1 className="text-[26px] leading-9 font-semibold tracking-tight lg:text-[34px] lg:leading-11">
               {airport.code} lounges <span className="font-normal text-white/70">· {loungeCountByAirport[code]}</span>
             </h1>
-            <p className="mt-2 max-w-2xl text-lg text-white/80">{airport.name}</p>
+            <p className="truncate text-sm text-white/80 lg:text-lg">
+              {airport.name}, {airport.city}
+            </p>
           </div>
-          {photo && <AirportPhoto photo={photo} />}
         </div>
       </section>
       <Suspense fallback={<div className="container-page py-16"><div className="panel h-96 animate-pulse bg-canvas" /></div>}>
-        <AirportView code={code} />
+        <AirportView code={code} nav={airportNav[code] ?? null} photo={photo && <AirportPhoto photo={photo} />} />
       </Suspense>
     </>
   );

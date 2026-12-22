@@ -1,8 +1,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { airportNav } from "../src/shared/data/airport-nav";
+import { airportNav, type AirportNav } from "../src/shared/data/airport-nav";
 import { bigAirports, loungesAt } from "../src/shared/lib/lounge-access";
-import { parseGate, rankByDistance, resolveOrigin, routeTo, zoneForLounge, zonesForGate } from "../src/shared/lib/wayfinding";
+import { isConnected, parseGate, rankByDistance, resolveOrigin, routeTo, zoneForLounge, zonesForGate } from "../src/shared/lib/wayfinding";
 
 const lounge = (code: string, id: string) => loungesAt(code).find((l) => l.id === id)!;
 
@@ -53,7 +53,7 @@ test("routes avoid cautioned links when there's a clean alternative, and ranking
   assert.equal(ranked[0].route.reclearsSecurity, false);
 });
 
-test("Heathrow: no lounges behind another terminal's security once we know your terminal, and gates ask which terminal", async () => {
+test("Heathrow: no lounges behind another terminal's security once we know your terminal, and shared gate numbers ask which", async () => {
   const { terminalsSeparate } = await import("../src/shared/lib/wayfinding");
   const lhr = airportNav.LHR;
   const ranked = rankByDistance(lhr, { kind: "gate", zone: "5" }, loungesAt("LHR"));
@@ -62,10 +62,41 @@ test("Heathrow: no lounges behind another terminal's security once we know your 
   // JFK still offers other terminals, through security again.
   assert.ok(rankByDistance(airportNav.JFK, { kind: "gate", zone: "8" }, loungesAt("JFK")).some((r) => r.route.reclearsSecurity));
   const a10 = resolveOrigin(lhr, "A10");
-  assert.ok(!a10.ok && a10.reason === "terminal" && a10.gate?.label === "A10");
+  assert.ok(!a10.ok && a10.reason === "ambiguous" && a10.gate?.label === "A10");
+  assert.deepEqual(a10.options.map((z) => z.id), ["2", "5"]);
   assert.ok(resolveOrigin(lhr, "@5:A10").ok);
+  // From a satellite, you walk back to the main building: the train back is the arriving passengers'.
+  const c60 = resolveOrigin(lhr, "C60");
+  assert.ok(c60.ok, "only Terminal 5 has C gates");
+  const back = rankByDistance(lhr, c60.origin, loungesAt("LHR"));
+  assert.ok(back.length > 0 && back.every((r) => zoneForLounge(lhr, r.lounge)?.id === "5" && !r.route.reclearsSecurity));
+  assert.deepEqual(back[0].route.zones, ["5C", "5B", "5"]);
+  assert.equal(back[0].route.steps.filter((s) => s.caution).length, 1, "the warning about the train is said once");
   assert.ok(terminalsSeparate(airportNav.JFK) && terminalsSeparate(lhr));
   assert.ok(!terminalsSeparate(airportNav.ATL) && !terminalsSeparate(airportNav.DFW));
+});
+
+test("where no terminal's gate numbers are known, a gate asks which terminal it's in", () => {
+  const nav: AirportNav = {
+    zones: ["1", "2"].map((id) => ({ id, name: `Terminal ${id}`, terminals: [`Terminal ${id}`], checkpoint: `Terminal ${id} security` })),
+    links: [],
+    landside: { how: "Shuttle bus", minutes: 10 },
+  };
+  const a10 = resolveOrigin(nav, "A10");
+  assert.ok(!a10.ok && a10.reason === "terminal" && a10.gate?.label === "A10" && a10.options.length === 2);
+  assert.ok(resolveOrigin(nav, "@2:A10").ok);
+});
+
+test("JFK: Terminals 5 and 6 are joined after security, and nothing else is reachable from them without leaving it", () => {
+  const nav = airportNav.JFK;
+  for (const [text, zone] of [["515", "5"], ["602", "6"], ["18", "8"]] as const) {
+    const at = resolveOrigin(nav, text);
+    assert.ok(at.ok && at.origin.kind === "gate" && at.origin.zone === zone, text);
+  }
+  assert.ok(isConnected(nav, "5", "6"));
+  assert.ok(!isConnected(nav, "5", "4") && !isConnected(nav, "6", "8"));
+  const ranked = rankByDistance(nav, { kind: "zone", zone: "5" }, loungesAt("JFK"));
+  assert.ok(ranked.length > 0 && ranked.every((r) => r.route.reclearsSecurity));
 });
 
 test("before a gate is given, no lounge is 'nearest' where each is timed from its own checkpoint", async () => {

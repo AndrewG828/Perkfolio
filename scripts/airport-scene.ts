@@ -1,7 +1,7 @@
 import type { AirportMapData } from "../src/shared/lib/airport-map";
 import type { AirportScene, Flat } from "../src/shared/lib/airport-scene";
 import { projector, simplify, simplifyRing, type OsmElement } from "../src/shared/lib/osm-airport";
-import { terminalRings } from "../src/shared/lib/walkable";
+import { terminalHoles, terminalRings } from "../src/shared/lib/walkable";
 
 /**
  * Turns OpenStreetMap data into the scenery of the 3D airport map (AirportScene): everything is clipped to the
@@ -16,7 +16,7 @@ const AIRFIELD = 900;
 const NEIGHBORS = 380;
 const MAX_BLOCKS = 240;
 
-const inRing = ([x, y]: Pt, r: Pt[]) => {
+export const inRing = ([x, y]: Pt, r: Pt[]) => {
   let c = false;
   for (let i = 0, j = r.length - 1; i < r.length; j = i++) {
     const [xi, yi] = r[i];
@@ -113,6 +113,21 @@ const SIZES = [
   { length: 30, span: 26 },
 ];
 
+/** How much of a ring's area (0–1) a test is true for, on a grid of points inside it. */
+export function shareInside(r: Pt[], test: (p: Pt) => boolean): number {
+  const [xs, ys] = [r.map((p) => p[0]), r.map((p) => p[1])];
+  const [x0, y0, w, h] = [Math.min(...xs), Math.min(...ys), Math.max(...xs) - Math.min(...xs), Math.max(...ys) - Math.min(...ys)];
+  let [n, hit] = [0, 0];
+  for (let i = 0; i < 24; i++)
+    for (let k = 0; k < 24; k++) {
+      const p: Pt = [x0 + ((i + 0.5) / 24) * w, y0 + ((k + 0.5) / 24) * h];
+      if (!inRing(p, r)) continue;
+      n++;
+      if (test(p)) hit++;
+    }
+  return n ? hit / n : 0;
+}
+
 /** Fuselage and wings as two lines. */
 const outline = (p: Plane): [Pt, Pt][] => {
   const at = (along: number, side: number): Pt => [p.nose[0] - p.f[0] * along + p.f[1] * side, p.nose[1] - p.f[1] * along - p.f[0] * side];
@@ -125,7 +140,8 @@ const along = ([a, b]: [Pt, Pt], n: number): Pt[] => Array.from({ length: n + 1 
 
 export function buildScene(code: string, elements: OsmElement[], map: AirportMapData): AirportScene {
   const proj = projector(code);
-  const terminals = terminalRings(map).flat() as Pt[][];
+  const shapes = terminalRings(map).map((rings, i) => ({ rings: rings as Pt[][], holes: terminalHoles(map)[i] as Pt[][] }));
+  const terminals = shapes.flatMap((s) => s.rings);
   const all = terminals.flat();
   const around = (m: number): Rect => [
     Math.min(...all.map((p) => p[0])) - m,
@@ -135,7 +151,14 @@ export function buildScene(code: string, elements: OsmElement[], map: AirportMap
   ];
   const airfield = around(AIRFIELD);
   const neighbors = around(NEIGHBORS);
-  const inTerminal = (p: Pt) => terminals.some((r) => inRing(p, r));
+  const boxOf = (r: Pt[]): Rect => [Math.min(...r.map((p) => p[0])), Math.min(...r.map((p) => p[1])), Math.max(...r.map((p) => p[0])), Math.max(...r.map((p) => p[1]))];
+  const boxes = terminals.map(boxOf);
+  /** False for a ring that's surely further than this from every terminal (by their bounding boxes, which is quick). */
+  const maybeNear = (r: Pt[], m: number) => {
+    const b = boxOf(r);
+    return boxes.some((t) => t[0] - m <= b[2] && t[2] + m >= b[0] && t[1] - m <= b[3] && t[3] + m >= b[1]);
+  };
+  const inTerminal = (p: Pt) => shapes.some((s) => s.rings.some((r) => inRing(p, r)) && !s.holes.some((h) => inRing(p, h)));
   /** Exterior walls: edges with another terminal shape on their far side are doorways between buildings, not walls. */
   const walls = terminals.flatMap((r) =>
     open(r).flatMap((a, i, ring) => {
@@ -180,10 +203,8 @@ export function buildScene(code: string, elements: OsmElement[], map: AirportMap
     } else if (t.building && t.aeroway !== "terminal") {
       for (const r of ringsIn(e, around(NEIGHBORS + 200), 1.5, 140)) {
         if (t.building === "roof" && area(r) < 500) continue;
-        const c: Pt = [r.reduce((s, p) => s + p[0], 0) / r.length, r.reduce((s, p) => s + p[1], 0) / r.length];
-        // Part of a terminal (its outline is drawn as the terminal itself), or too far to matter.
-        const probes = [c, ...r.map((p): Pt => [p[0] + (c[0] - p[0]) * 0.2, p[1] + (c[1] - p[1]) * 0.2])];
-        if (probes.filter(inTerminal).length > probes.length * 0.3) continue;
+        // Part of a terminal, or its roof (the terminal is drawn from its own outline), or too far to matter.
+        if (!maybeNear(r, NEIGHBORS) || (maybeNear(r, 0) && shareInside(r, inTerminal) > 0.06)) continue;
         if (Math.min(...r.map(toTerminal)) > NEIGHBORS) continue;
         blocks.push({ h: Math.max(4, Math.min(45, Math.round(blockHeight(t)))), r, size: area(r) });
       }
