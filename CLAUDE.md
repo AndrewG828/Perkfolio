@@ -28,6 +28,13 @@ npm run airports:build # airport list from OurAirports → public/data/airports.
 vercel logs --project perkfolio --json   # prod logs; Hobby keeps only ~30 minutes
 ```
 
+## Commits and pull requests
+
+Andrew is the only contributor: commit as `Andrew <123743491+AndrewG828@users.noreply.github.com>`, author and committer,
+and leave `Co-Authored-By`, session and "Generated with" lines out of commits and pull requests. A Claude Code cloud
+session starts out with Claude's name and signing key, so set `user.name`, `user.email` and `commit.gpgsign false` in this
+repo before its first commit. The monthly data check follows this too.
+
 ## Layout: where code goes
 
 ```
