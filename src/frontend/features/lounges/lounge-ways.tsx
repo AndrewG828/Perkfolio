@@ -1,12 +1,12 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { AlertTriangle, Check, ChevronDown, Clock, ExternalLink, Lock } from "lucide-react";
+import { AlertTriangle, Check, ChevronDown, Clock, ExternalLink, Info, Lock } from "lucide-react";
 import type { Airport, Lounge } from "@/shared/data/types";
 import { loungeNetworks } from "@/shared/data/networks";
 import { cn } from "@/shared/lib/format";
 import { closedLabel } from "@/shared/lib/lounge-access";
-import { formatWalk, type MapStep } from "@/shared/lib/measured-route";
+import { formatWalk, stepTime, stretchOf, type MapStep } from "@/shared/lib/measured-route";
 import { appleMapsUrl, googleMapsUrl, inSentence, type Route } from "@/shared/lib/wayfinding";
 import { StepIcon } from "./step-icon";
 
@@ -45,6 +45,8 @@ interface ListProps {
   onStep: (i: number | null) => void;
   /** Distances and times are being worked out. */
   pending: boolean;
+  /** So is which lounges are the closest: keep their places, rather than name one that may turn out not to be. */
+  waiting: boolean;
   miles: boolean;
 }
 
@@ -69,6 +71,8 @@ function Badge({ way, chosen }: { way: LoungeWay; chosen: boolean }) {
 }
 
 function Access({ way }: { way: LoungeWay }) {
+  // Your card may well open it, but that's no use from here.
+  if (way.offLimits) return <span className="mt-1 block text-xs font-medium text-warn">{way.offLimits === "lounges" ? "Only for flights from other gates" : "Can't be reached from where you are"}</span>;
   if (way.state === "closed")
     return (
       <span className="mt-1 flex items-center gap-1 text-xs font-semibold text-warn">
@@ -101,9 +105,34 @@ function Time({ way, pending, miles }: { way: LoungeWay; pending: boolean; miles
   );
 }
 
+const Bar = ({ className }: { className: string }) => <span className={cn("block animate-pulse rounded bg-line", className)} />;
+const Waiting = () => (
+  <span className="sr-only" role="status">
+    Finding the closest lounges…
+  </span>
+);
+
 /** Lounges with the closest first. The chosen one opens to show the way, step by step. */
 export function WayList(props: ListProps) {
-  const { groups, selected } = props;
+  const { groups, selected, waiting } = props;
+  if (waiting)
+    return (
+      <div className="divide-y divide-line">
+        <Waiting />
+        {[52, 40, 60, 46, 56].slice(0, groups.flatMap((g) => g.ways).length).map((w, i) => (
+          <div key={i} className="flex items-start gap-3 px-4 py-3" aria-hidden>
+            <Bar className="h-7 w-7 shrink-0 rounded-full" />
+            <span className="flex-1 space-y-2 pt-1">
+              <span className="block" style={{ width: `${w}%` }}>
+                <Bar className="h-3.5" />
+              </span>
+              <Bar className="h-3 w-2/3" />
+            </span>
+            <Bar className="mt-1 h-4 w-12" />
+          </div>
+        ))}
+      </div>
+    );
   // With nothing in the main group, the others are all there is to see.
   const only = !groups.some((g) => g.title === null && g.ways.length);
   return (
@@ -197,7 +226,13 @@ export function WayDetails({
       )}
       {way.offLimits && (
         <p className="mb-2 flex items-start gap-1.5 rounded-md bg-warn/10 px-3 py-2 text-[13px] leading-snug text-warn">
-          <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden /> {way.offLimits === "lounges" ? "This one is for passengers flying from its own part of the airport, so you can't use it from yours." : "You can't get to this one from where you are: here you can only clear security in the terminal you fly from."} This is where it is.
+          <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden /> {way.offLimits === "lounges" ? "This one is for passengers flying from its own part of the airport, so you can't use it from yours." : "You can't get to this one from where you are: here you can only clear security for the gates you fly from."} This is where it is.
+        </p>
+      )}
+      {/* First, since it may say to check before you go. */}
+      {lounge.notes && (
+        <p className="mb-2 flex items-start gap-1.5 text-[13px] leading-snug text-ink-2">
+          <Info className="mt-0.5 h-3.5 w-3.5 shrink-0 text-brand" aria-hidden /> {lounge.notes}
         </p>
       )}
       {!pending && steps.length > 0 && (
@@ -219,15 +254,15 @@ export function WayDetails({
                 <span className="min-w-0 pt-0.5">
                   <span className={cn("block text-sm leading-snug font-medium group-hover:text-brand", on ? "text-brand" : "text-ink")}>{s.text}</span>
                   <span className="mt-0.5 block text-xs text-ink-2">
-                    {s.meters !== undefined && s.meters > 8 ? `${formatWalk(s.meters, miles)} · ` : ""}
-                    {s.minutes} min{s.note ? ` · ${s.note}` : ""}
+                    {stepTime(s, miles)}
+                    {s.note ? ` · ${s.note}` : ""}
                   </span>
                 </span>
               </>
             );
             return (
               <li key={i} className="relative">
-                {s.span ? (
+                {stretchOf(steps, i) ? (
                   <button type="button" onClick={() => onStep(on ? null : i)} aria-pressed={on} title="Show this part on the map" className="group relative flex w-full cursor-pointer gap-3 rounded-md pt-1 pb-2 text-left">
                     {line}
                   </button>
@@ -260,7 +295,7 @@ export function WayDetails({
 }
 
 /** The same lounges as cards to swipe through under the map, for phones. */
-export function WayStrip({ groups, selected, onPick, pending, miles }: Pick<ListProps, "groups" | "selected" | "onPick" | "pending" | "miles">) {
+export function WayStrip({ groups, selected, onPick, pending, waiting, miles }: Pick<ListProps, "groups" | "selected" | "onPick" | "pending" | "waiting" | "miles">) {
   const strip = useRef<HTMLOListElement>(null);
   const id = selected?.lounge.id;
   const ways = groups.flatMap((g) => g.ways);
@@ -272,6 +307,22 @@ export function WayStrip({ groups, selected, onPick, pending, miles }: Pick<List
     if (el && card) el.scrollTo({ left: card.offsetLeft - 16, behavior: "smooth" });
   }, [id, at]);
   if (!ways.length) return null;
+  if (waiting)
+    return (
+      <div className="flex gap-2.5 overflow-hidden px-4 pb-2">
+        <Waiting />
+        {ways.slice(0, 2).map((w) => (
+          <div key={w.lounge.id} className={cn("flex h-[86px] shrink-0 items-start gap-2.5 rounded-xl border-2 border-transparent bg-white p-3 shadow-[var(--shadow-card)]", ways.length === 1 ? "w-full" : "w-[82%] max-w-[330px]")} aria-hidden>
+            <Bar className="h-7 w-7 shrink-0 rounded-full" />
+            <span className="flex-1 space-y-2 pt-1">
+              <Bar className="h-3.5 w-3/4" />
+              <Bar className="h-3 w-1/2" />
+            </span>
+            <Bar className="mt-1 h-4 w-12" />
+          </div>
+        ))}
+      </div>
+    );
   return (
     <ol ref={strip} className="relative flex snap-x snap-mandatory scroll-px-4 gap-2.5 overflow-x-auto px-4 pb-2 [scrollbar-width:none]">
       {ways.map((w) => {

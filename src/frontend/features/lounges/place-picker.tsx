@@ -1,12 +1,12 @@
 "use client";
 
-import { useEffect, useId, useMemo, useRef, useState } from "react";
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Armchair, DoorOpen, LoaderCircle, LocateFixed, MapPin, Plane, Search, X } from "lucide-react";
 import type { Airport, Lounge } from "@/shared/data/types";
 import type { AirportNav } from "@/shared/data/airport-nav";
 import { cn } from "@/shared/lib/format";
 import { allPlaces, clearWinner, findPlaces, type PlaceMatch } from "@/shared/lib/place-search";
-import type { OriginResult } from "@/shared/lib/wayfinding";
+import { nearestNeedsOrigin, type OriginResult } from "@/shared/lib/wayfinding";
 
 const KIND_ICON = { gate: Plane, zone: MapPin, landside: DoorOpen, lounge: Armchair } as const;
 
@@ -32,6 +32,7 @@ export function PlacePicker({
   lounges,
   value,
   label,
+  note,
   result,
   onPick,
   locating,
@@ -43,6 +44,8 @@ export function PlacePicker({
   value: string;
   /** Where they are, when that's known ("Gate B22 · Terminal 4, Concourse B"). */
   label: string | null;
+  /** Something to know about it: a gate that isn't on the map. */
+  note: string | null;
   result: OriginResult;
   onPick: (value: string) => void;
   locating: Locating;
@@ -60,7 +63,8 @@ export function PlacePicker({
   };
   const [open, setOpen] = useState(false);
   const [active, setActive] = useState(-1);
-  const places = useMemo(() => (text === null ? allPlaces(nav) : findPlaces(nav, text, lounges)).slice(0, 9), [nav, text, lounges]);
+  // Everywhere there is until something is typed, then the best few.
+  const places = useMemo(() => (text?.trim() ? findPlaces(nav, text, lounges).slice(0, 9) : allPlaces(nav)), [nav, text, lounges]);
   const shown = text ?? label ?? value;
   // While typing, the first suggestion is what Enter picks.
   const at = active >= 0 ? active : text?.trim() ? 0 : -1;
@@ -100,17 +104,27 @@ export function PlacePicker({
     const best = words ? clearWinner(findPlaces(nav, words, lounges)) : null;
     setText(null);
     const next = best?.value ?? words;
-    if (next !== value) onPick(next);
+    // An emptied box takes away an exact spot too, which has no value of its own.
+    if (next !== value || !next) onPick(next);
   };
 
-  const asking = !result.ok && result.reason !== "empty" && text === null;
+  // "Before security" is only half an answer where each terminal has its own.
+  const whichSecurity = text === null && result.ok && result.origin.kind === "landside" && !result.origin.zone && nearestNeedsOrigin(nav);
+  const asking = text === null && (whichSecurity || (!result.ok && result.reason !== "empty"));
   // What it could be, one tap each: gates by their terminals when it's one gate in several.
-  const could = asking ? findPlaces(nav, value, lounges).slice(0, 6) : [];
+  const could = !asking ? [] : whichSecurity ? findPlaces(nav, "before security", lounges).filter((p) => p.value !== value) : findPlaces(nav, value, lounges).slice(0, 6);
   const oneGate = could.length > 1 && could.every((p) => p.kind === "gate" && p.title === could[0].title);
   const chips = could.length
-    ? could.map((p) => ({ value: p.value, text: oneGate ? p.detail : p.kind === "gate" ? `${p.title} · ${p.detail}` : p.title }))
+    ? could.map((p) => ({ value: p.value, text: oneGate || whichSecurity ? p.detail : p.kind === "gate" ? `${p.title} · ${p.detail}` : p.title }))
     : allPlaces(nav).map((p) => ({ value: p.value, text: p.title }));
   const listId = `${id}-places`;
+
+  // The arrow keys can go past the end of what shows. (Not for the first one while typing: the page would jump on a phone.)
+  useEffect(() => {
+    if (open && active >= 0) document.getElementById(`${id}-place-${active}`)?.scrollIntoView({ block: "nearest" });
+  }, [open, active, id]);
+  // A page that's left is kept as it was: come back to it with the list closed.
+  useLayoutEffect(() => () => setOpen(false), []);
 
   return (
     <div ref={box}>
@@ -173,7 +187,7 @@ export function PlacePicker({
           maxLength={60}
         />
         <div className="absolute inset-y-0 right-1.5 flex items-center">
-          {(value || text) && (
+          {(label || value || text) && (
             <button
               type="button"
               className="grid h-9 w-9 place-items-center rounded-md text-ink-3 hover:bg-canvas hover:text-ink"
@@ -188,7 +202,7 @@ export function PlacePicker({
               <X className="h-[18px] w-[18px]" />
             </button>
           )}
-          {locating.available && !value && !text && (
+          {locating.available && !label && !value && !text && (
             <button
               type="button"
               className="grid h-9 w-9 place-items-center rounded-md text-brand hover:bg-sky"
@@ -245,9 +259,12 @@ export function PlacePicker({
 
       <div id={`${id}-hint`} aria-live="polite">
         {locating.problem && <p className="mt-2 text-sm text-warn">{locating.problem}</p>}
+        {note && text === null && <p className="mt-2 text-[13px] leading-snug text-ink-2">{note}</p>}
         {asking && (
           <p className="mt-2 text-sm text-warn">
-            {oneGate
+            {whichSecurity
+              ? `${airport.code} has more than one security checkpoint. Which one will you go through?`
+              : oneGate
               ? `${could[0].title} is in more than one terminal at ${airport.code}. Which one?`
               : could.length
                 ? "That could be more than one place. Which one?"
@@ -257,7 +274,12 @@ export function PlacePicker({
       </div>
       {/* One tap, without the keyboard, until we know where you are. */}
       {(asking || (!result.ok && !label)) && (
-        <div className="-mx-1 mt-2.5 flex gap-1.5 overflow-x-auto px-1 pb-1 [scrollbar-width:none] lg:flex-wrap" role="group" aria-label="Pick where you are">
+        // One row that scrolls, so the lounges below keep their room; it fades out at the end while there's more.
+        <div
+          className="-mx-1 mt-2.5 flex gap-1.5 overflow-x-auto py-1 pr-8 pl-1 [mask-image:linear-gradient(90deg,#000_calc(100%-2rem),transparent)] [scrollbar-color:var(--color-line)_transparent] [scrollbar-width:none] pointer-fine:[scrollbar-width:thin]"
+          role="group"
+          aria-label="Pick where you are"
+        >
           {chips.map((c) => (
             <button
               key={c.value}
