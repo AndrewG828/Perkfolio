@@ -4,7 +4,7 @@ import { MAX_TILT, clampView, groundAt, metersPerPixel, type Frame, type Pt, typ
  * Moving the 3D map by hand. A mouse drags it, and turns and tilts it with the right button or Ctrl; the wheel zooms
  * once you've clicked the map (or with Ctrl or ⌘, which is also a trackpad's pinch), so scrolling the page past it
  * doesn't get stuck. On a touchscreen two fingers move, zoom, turn and tilt it, and one finger scrolls the page, except
- * in full screen, where it moves the map.
+ * in full screen, where it moves the map. A drag or a pinch can start on a lounge's pin; a tap there is the pin's own.
  */
 
 export interface GestureHost {
@@ -51,12 +51,19 @@ export function turnAt(v: View, f: Frame, deg: number, px: number, py: number): 
   return after ? { ...next, x: next.x + at[0] - after[0], y: next.y + at[1] - after[1] } : next;
 }
 
+/** How far a press may stray, in pixels, and still be a click or a tap. */
+const SLOP = (type: string) => (type === "mouse" ? 3 : 8);
+
 export function attachGestures(el: HTMLElement, host: GestureHost): () => void {
   const pointers = new Map<number, { x: number; y: number; type: string }>();
   let grab: Pt | null = null;
   let turning = false;
   let moved = 0;
   let downAt: Pt = [0, 0];
+  /** The press began on a lounge's pin. */
+  let onPin = false;
+  /** When a drag or a pinch last let go. */
+  let letGo = -Infinity;
   let active = false;
   /** Two fingers: the last distance, angle and middle, and whether they tilt or turn. */
   let pinch: { d: number; a: number; x: number; y: number; mode: "none" | "move" | "tilt"; turned: number; sum: number; zoomed: number } | null = null;
@@ -65,8 +72,13 @@ export function attachGestures(el: HTMLElement, host: GestureHost): () => void {
     const r = el.getBoundingClientRect();
     return [e.clientX - r.left, e.clientY - r.top];
   };
-  /** Buttons, pins and menus over the map handle their own clicks. */
-  const onControl = (e: Event) => (e.target as Element | null)?.closest("button, a, [data-map-ui]") !== null;
+  const pinAt = (e: Event) => (e.target as Element | null)?.closest("[data-map-pin]") ?? null;
+  /** Buttons, links and menus over the map handle their own presses. */
+  const onControl = (e: Event) => !pinAt(e) && (e.target as Element | null)?.closest("button, a, [data-map-ui]") !== null;
+  /** Follow this pointer wherever it goes from here on; the pin it began on then gets no click. */
+  const hold = (id: number) => {
+    if (!el.hasPointerCapture(id)) el.setPointerCapture(id);
+  };
 
   const down = (e: PointerEvent) => {
     if (onControl(e)) return;
@@ -76,33 +88,40 @@ export function attachGestures(el: HTMLElement, host: GestureHost): () => void {
     if (pointers.size === 1) {
       moved = 0;
       downAt = [x, y];
+      onPin = pinAt(e) !== null;
       turning = (e.button === 2 || e.ctrlKey || e.metaKey || e.shiftKey) && !host.flat();
       grab = groundAt(host.view(), host.frame(), x, y);
-      if (e.pointerType === "mouse") {
-        el.setPointerCapture(e.pointerId);
+      if (e.pointerType === "mouse" && !onPin) {
+        hold(e.pointerId);
         el.style.cursor = "grabbing";
       }
     } else {
       grab = null;
       pinch = null;
       moved = 99;
-      for (const id of pointers.keys()) if (pointers.get(id)!.type !== "mouse") el.setPointerCapture(id);
+      for (const [id, p] of pointers) if (p.type !== "mouse") hold(id);
     }
   };
 
   const move = (e: PointerEvent) => {
     const p = pointers.get(e.pointerId);
     if (!p) return;
+    // Let go of outside the map, before it was held.
+    if (p.type === "mouse" && !e.buttons) return up(e);
     const [x, y] = local(e);
     const [dx, dy] = [x - p.x, y - p.y];
     p.x = x;
     p.y = y;
     if (pointers.size === 1) {
       moved = Math.max(moved, Math.hypot(x - downAt[0], y - downAt[1]));
-      if (moved < (p.type === "mouse" ? 3 : 8)) return;
+      if (moved < SLOP(p.type)) return;
       if (p.type !== "mouse" && !host.full()) {
         host.onHint("touch");
         return;
+      }
+      if (onPin) {
+        hold(e.pointerId);
+        if (p.type === "mouse") el.style.cursor = "grabbing";
       }
       if (turning) {
         const v = host.view();
@@ -144,7 +163,8 @@ export function attachGestures(el: HTMLElement, host: GestureHost): () => void {
     if (!pointers.delete(e.pointerId)) return;
     if (el.hasPointerCapture(e.pointerId)) el.releasePointerCapture(e.pointerId);
     el.style.cursor = "";
-    if (pointers.size === 0 && e.type === "pointerup" && moved < (e.pointerType === "mouse" ? 3 : 8) && !turning) host.onTap(local(e));
+    if (moved >= SLOP(e.pointerType)) letGo = performance.now();
+    else if (pointers.size === 0 && e.type === "pointerup" && !turning && !onPin) host.onTap(local(e));
     pinch = null;
     // One finger left: go on from where it is.
     if (pointers.size === 1) {
@@ -168,12 +188,20 @@ export function attachGestures(el: HTMLElement, host: GestureHost): () => void {
   const leave = (e: PointerEvent) => {
     if (e.pointerType === "mouse" && pointers.size === 0) active = false;
   };
-  // Two fingers are for the map: keep the browser from scrolling or zooming the page with them.
+  // Two fingers are for the map: keep the browser from scrolling or zooming the page with them. One finger on a pin may
+  // yet be a tap, which the browser only turns into a click when it's left alone.
   const touch = (e: TouchEvent) => {
-    if ((e.touches.length > 1 || host.full()) && !onControl(e) && e.cancelable) e.preventDefault();
+    if (onControl(e) || !e.cancelable) return;
+    if (e.touches.length > 1 || (host.full() && !(e.type === "touchstart" && pinAt(e)))) e.preventDefault();
   };
   const menu = (e: MouseEvent) => {
     if (!onControl(e)) e.preventDefault();
+  };
+  // Letting go of the map over a pin isn't a click on it, whichever element the browser gives that click to.
+  const click = (e: MouseEvent) => {
+    if (performance.now() - letGo > 80 || !pinAt(e)) return;
+    e.preventDefault();
+    e.stopPropagation();
   };
 
   el.addEventListener("pointerdown", down);
@@ -185,6 +213,7 @@ export function attachGestures(el: HTMLElement, host: GestureHost): () => void {
   el.addEventListener("touchstart", touch, { passive: false });
   el.addEventListener("touchmove", touch, { passive: false });
   el.addEventListener("contextmenu", menu);
+  el.addEventListener("click", click, true);
   return () => {
     el.removeEventListener("pointerdown", down);
     el.removeEventListener("pointermove", move);
@@ -195,5 +224,6 @@ export function attachGestures(el: HTMLElement, host: GestureHost): () => void {
     el.removeEventListener("touchstart", touch);
     el.removeEventListener("touchmove", touch);
     el.removeEventListener("contextmenu", menu);
+    el.removeEventListener("click", click, true);
   };
 }

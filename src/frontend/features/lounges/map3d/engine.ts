@@ -73,6 +73,9 @@ export interface EngineOptions {
   still: boolean;
 }
 
+/** How a preview ended: it was over (or stopped), or something else took the camera, like a drag or another route. */
+export type WalkEnd = "over" | "taken";
+
 /** Buildings are drawn taller the further out you zoom, so the map keeps its depth. */
 export function liftFor(mpp: number): number {
   return Math.min(2.6, Math.max(1, (11.5 * mpp) / WALL_HEIGHT));
@@ -98,6 +101,8 @@ export class MapEngine {
   private route: RouteMesh | null = null;
   private onRoute = new Set<number>();
   private target: Pt | null = null;
+  /** Nobody says where in its terminal the lounge is: the map shows about where. */
+  private roughly = false;
   private start: Pt | null = null;
   private startHeading: number | null = null;
   private focus: [number, number] | null = null;
@@ -105,7 +110,9 @@ export class MapEngine {
   private revealFrom = 0;
   private flight: Flight | null = null;
   private walk: { at: number; speed: number; heading: number; hold: number } | null = null;
-  private onWalkEnd: (() => void) | null = null;
+  /** The preview is flying to where it starts. */
+  private leadIn = false;
+  private onWalkEnd: ((how: WalkEnd) => void) | null = null;
   private sunHeading = 0;
   private clock = 0;
   private last = 0;
@@ -160,7 +167,9 @@ export class MapEngine {
     this.meshes = {};
     this.setup();
     if (this.data) this.setAirport(this.data, this.scene);
-    this.setRoute(this.geo, this.target, { redraw: false });
+    const step = this.focus;
+    this.setRoute(this.geo, this.target, { redraw: false, roughly: this.roughly });
+    this.setFocus(step);
   };
 
   // --- What to draw ---------------------------------------------------------------------------------------------
@@ -190,12 +199,13 @@ export class MapEngine {
   }
 
   /** The route to show (or none), and the lounge it goes to. Drawn from its start unless it's the same one again. */
-  setRoute(geo: RouteGeometry | null, target: Pt | null, { redraw = true }: { redraw?: boolean } = {}) {
+  setRoute(geo: RouteGeometry | null, target: Pt | null, { redraw = true, roughly = false }: { redraw?: boolean; roughly?: boolean } = {}) {
     this.geo = geo;
     this.target = target;
+    this.roughly = roughly;
     this.focus = null;
     this.start = geo?.start ?? null;
-    this.stopWalk(false);
+    this.stopWalk("taken");
     this.drop("route");
     this.route = geo && geo.segments.length ? routeMesh(geo.segments) : null;
     if (this.route && !this.lost) this.putLines("route", this.route.lines);
@@ -256,14 +266,14 @@ export class MapEngine {
   /** Moves the camera at once (dragging, zooming), stopping any flight or preview. */
   setView(v: View) {
     this.flight = null;
-    this.stopWalk(false);
+    this.stopWalk("taken");
     this.view = clampView(v);
     this.enliven(4000);
   }
 
   flyTo(v: View, ms = 900, done?: () => void) {
     const to = clampView(v);
-    this.stopWalk(false);
+    this.stopWalk("taken");
     if (this.options.still || ms <= 0 || this.lost) {
       this.flight = null;
       this.view = to;
@@ -281,36 +291,44 @@ export class MapEngine {
     return this.flight?.to ?? this.view;
   }
 
-  /** Plays the way from where you are to the lounge, following it from behind. */
-  playWalk(onEnd: () => void) {
+  /**
+   * Plays the way from where you are to the lounge, following it from behind. `onEnd` hears how it ended, even when that's
+   * before it has flown to its start.
+   */
+  playWalk(onEnd: (how: WalkEnd) => void) {
     if (!this.route) return;
     const length = this.route.length;
     const seconds = Math.min(24, Math.max(6, length / 42));
     const first = alongRoute(this.route.path, 0)!;
     this.focus = null;
     this.reveal = Infinity;
-    const begin = () => {
+    this.flyTo(this.walkView(first.x, first.z, first.heading), 900, () => {
+      this.leadIn = false;
       this.walk = { at: 0, speed: length / seconds, heading: first.heading, hold: 0 };
-      this.onWalkEnd = onEnd;
       this.invalidate();
-    };
-    this.flyTo(this.walkView(first.x, first.z, first.heading), 900, begin);
+    });
+    // After the flight has begun, which ends any preview before this one.
+    this.onWalkEnd = onEnd;
+    this.leadIn = !this.walk;
   }
 
   private walkView(x: number, y: number, heading: number): View {
     return { x, y, dist: this.frame.height < 480 ? 210 : 260, heading, tilt: 58 };
   }
 
+  /** A preview is playing, or on its way to the start. */
   get walking() {
-    return this.walk !== null;
+    return this.walk !== null || this.leadIn;
   }
 
-  stopWalk(ended: boolean) {
-    if (!this.walk) return;
+  stopWalk(how: WalkEnd = "over") {
+    if (!this.walking) return;
+    if (this.leadIn) this.flight = null;
+    this.leadIn = false;
     this.walk = null;
     const end = this.onWalkEnd;
     this.onWalkEnd = null;
-    if (ended || end) end?.();
+    end?.(how);
     this.invalidate();
   }
 
@@ -366,7 +384,7 @@ export class MapEngine {
       moving = true;
       if (w.at >= L) {
         w.hold += dt;
-        if (w.hold > 1.3) this.stopWalk(true);
+        if (w.hold > 1.3) this.stopWalk();
       }
     }
     if (this.route && this.reveal < this.route.length) {
@@ -578,10 +596,10 @@ export class MapEngine {
       gl.uniform2f(u.uRange, p.from, p.to);
       gl.uniform1f(u.uArrows, 1);
       if (pass === "glow" && ride) {
-        // A ride's shadow on the ground, so its arc reads as high.
+        // A ride's shadow on the ground, so its arc reads as high. Only just there: any darker and it's a second way.
         gl.uniform1f(u.uFlat, 1);
-        gl.uniform1f(u.uHalf, half * 1.5);
-        gl.uniform4f(u.uColor, 0.05, 0.16, 0.36, 0.34);
+        gl.uniform1f(u.uHalf, half * 1.3);
+        gl.uniform4f(u.uColor, 0.05, 0.16, 0.36, 0.1);
       } else gl.uniform4f(u.uColor, ...unit(color), pass === "glow" ? 0.34 : pass === "hidden" ? 0.32 : 1);
       this.drawMesh("route", p.start, p.count);
       if (pass === "glow" && ride) {
@@ -606,7 +624,7 @@ export class MapEngine {
       this.drawMesh("quad");
     };
     const size = Math.max(9, 40 * mpp * (1 - 0.38 * Math.min(1, Math.max(0, (mpp - 1) / 2.5))));
-    if (this.target) put(this.target, 1, size, BRAND, [0, 0]);
+    if (this.target) put(this.target, this.roughly ? 2 : 1, this.roughly ? Math.max(38, size) : size, BRAND, [0, 0]);
     if (this.start && !this.walk) {
       const h = this.startHeading === null ? null : (this.startHeading * Math.PI) / 180;
       put(this.start, 0, size, BRAND, h === null ? [0, 0] : [Math.sin(h), -Math.cos(h)]);

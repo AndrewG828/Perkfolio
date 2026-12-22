@@ -19,6 +19,7 @@ import {
 import { terminalHoles, terminalRings } from "@/shared/lib/walkable";
 import { cn } from "@/shared/lib/format";
 import { gateText } from "@/shared/lib/gate-refs";
+import { MapCredit } from "./map-credit";
 import { CAPS_TRACKING, lineBoxes, placeLabels, segmentDistance, shortLoungeName, zoneLabels, type Box, type LabelItem } from "./map-labels";
 
 type View = { x: number; y: number; w: number; h: number };
@@ -95,23 +96,7 @@ function along(pts: Pt[], spacing: number): { p: Pt; deg: number }[] {
   return out.filter(({ p }) => Math.hypot(p[0] - pts[pts.length - 1][0], p[1] - pts[pts.length - 1][1]) > spacing * 0.4);
 }
 
-/**
- * The flat airport map, for browsers that can't draw the 3D one (map3d/): terminal outlines, runways and gates from
- * OpenStreetMap, with lounge pins and the current route on top, inside the buildings. Pan by dragging, zoom with the
- * wheel, pinch or the buttons; pins pick a destination.
- */
-export default function AirportMap({
-  data,
-  nav,
-  lounges,
-  grants,
-  closed = () => false,
-  checking,
-  origin,
-  route,
-  target,
-  onPick,
-}: {
+export interface AirportMapProps {
   /** The airport's map, already worked out (useAirportMap). */
   data: AirportMapData;
   nav: AirportNav;
@@ -124,7 +109,14 @@ export default function AirportMap({
   route: Route | null;
   target: Lounge | null;
   onPick: (l: Lounge) => void;
-}) {
+}
+
+/**
+ * The flat airport map, for browsers that can't draw the 3D one (map3d/): terminal outlines, runways and gates from
+ * OpenStreetMap, with lounge pins and the current route on top, inside the buildings. Pan by dragging, zoom with the
+ * wheel, pinch or the buttons; pins pick a destination.
+ */
+export default function AirportMap({ data, nav, lounges, grants, closed = () => false, checking, origin, route, target, onPick }: AirportMapProps) {
   /** A pan/zoom the user made, remembered for the route it was made on. */
   const [manual, setManual] = useState<{ key: string; view: View } | null>(null);
   const [size, setSize] = useState({ w: 800, h: 420 });
@@ -267,7 +259,7 @@ export default function AirportMap({
   const names = zoneLabels(nav.zones);
   const zoneName = (id: string) => names.get(id) ?? id;
   const startGate = origin?.kind === "gate" ? origin.gate : undefined;
-  // When the gate isn't on the map the marker is at the zone's middle: say so, and don't label it with the gate.
+  // When the gate isn't on the map the marker is at the zone's middle (the page says so): don't label it with the gate.
   const gateMissing = Boolean(startGate && geo?.startAt === "zone");
   // "Gate 3" rather than a bare number; from security, where you come out (the zone's middle), not the checkpoint.
   const youLabel =
@@ -276,14 +268,6 @@ export default function AirportMap({
         ? `${startGate.prefix ? "" : "Gate "}${startGate.label}`
         : zoneName(origin.zone)
       : "After security";
-  const startNote =
-    startGate && origin?.kind === "gate"
-      ? gateMissing
-        ? `Gate ${startGate.label} isn't on the map yet, so you're shown in the middle of ${zoneName(origin.zone)}.`
-        : geo?.startAt === "near-gate"
-          ? `Gate ${startGate.label} isn't on the map yet, so it's placed by the gates numbered next to it.`
-          : null
-      : null;
   const isOpen = (l: Lounge) => (grants.get(l.id)?.length ?? 0) > 0;
   // Zoomed far out (a long route on a phone), smaller pins and no gate dots, so the concourses stay readable.
   const far = scale < 0.3;
@@ -593,7 +577,6 @@ export default function AirportMap({
           </button>
         </div>
       </div>
-      {startNote && <p className="text-xs text-ink-2">{startNote}</p>}
       <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-ink-3">
         <span className={cn("flex items-center gap-1.5", !hasMode("walk") && "hidden")}>
           <span className="h-1 w-5 rounded bg-brand" /> Walk
@@ -610,10 +593,10 @@ export default function AirportMap({
           <span className="h-1 w-5 rounded bg-[repeating-linear-gradient(90deg,var(--color-warn)_0_2px,transparent_2px_7px)]" /> Outside security
         </span>
         <span className="ml-auto">
-          <span className="hidden pointer-fine:inline">Drag to move · scroll to zoom · </span>
-          <span className="pointer-fine:hidden">Two fingers to move or zoom · </span>
-          Map data {data.attribution}
+          <span className="hidden pointer-fine:inline">Drag to move · scroll to zoom</span>
+          <span className="pointer-fine:hidden">Two fingers to move or zoom</span>
         </span>
+        <MapCredit />
       </div>
     </div>
   );
