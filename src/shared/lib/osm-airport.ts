@@ -28,8 +28,15 @@ export function overpassQuery(code: string): string {
   return `[out:json][timeout:170];(way["aeroway"="terminal"](${b});relation["aeroway"="terminal"](${b});way["building"="terminal"](${b});node["aeroway"="gate"](${b});way["aeroway"="runway"](${b}););out geom;`;
 }
 
+/** Projects positions to meters from the airport's reference point: x east, y south. */
+export function projector(code: string): (p: LatLon) => [number, number] {
+  const g = airportGeo[code];
+  const k = Math.cos((g.lat * Math.PI) / 180);
+  return (p) => [Math.round((p.lon - g.lon) * 111_320 * k), Math.round(-(p.lat - g.lat) * 110_540)];
+}
+
 /** Douglas–Peucker in meters. */
-function simplify(pts: [number, number][], tol: number): [number, number][] {
+export function simplify(pts: [number, number][], tol: number): [number, number][] {
   if (pts.length < 3) return pts;
   const [a, b] = [pts[0], pts[pts.length - 1]];
   let maxD = 0;
@@ -46,7 +53,7 @@ function simplify(pts: [number, number][], tol: number): [number, number][] {
 }
 
 /** Simplifies a closed ring by splitting it at the point farthest from the start (DP needs distinct ends). */
-function simplifyRing(pts: [number, number][], tol: number): [number, number][] {
+export function simplifyRing(pts: [number, number][], tol: number): [number, number][] {
   const closed = pts.length > 3 && pts[0][0] === pts[pts.length - 1][0] && pts[0][1] === pts[pts.length - 1][1];
   if (!closed) return simplify(pts, tol);
   let far = 1;
@@ -69,8 +76,7 @@ const normRef = (ref: string) => ref.toUpperCase().replace(/^GATE\s*/, "").repla
 
 export function build(code: string, raw: { elements: OsmElement[] }): AirportMapData {
   const g = airportGeo[code];
-  const k = Math.cos((g.lat * Math.PI) / 180);
-  const proj = (p: LatLon): [number, number] => [Math.round((p.lon - g.lon) * 111_320 * k), Math.round(-(p.lat - g.lat) * 110_540)];
+  const proj = projector(code);
   const seen = new Set<string>();
   const terminals: AirportMapData["terminals"] = [];
   const runways: AirportMapData["runways"] = [];

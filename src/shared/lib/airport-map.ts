@@ -56,8 +56,10 @@ const norm = (s: string) =>
     .replace(/\b(concourse|terminal|gate|pier|satellite)s\b/g, "$1")
     .replace(/[^a-z0-9]/g, "");
 
-/** The places one OSM building name stands for: "Concourse A & B" is Concourse A and Concourse B. */
+/** The places one OSM building name stands for: "Concourse A & B" is Concourse A and Concourse B, "A Gates" Concourse A. */
 function nameParts(name: string): string[] {
+  const gates = /^([A-Z]) gates$/i.exec(name.trim());
+  if (gates) return [`Concourse ${gates[1]}`];
   const parts = name
     .split(/\s*(?:&|\/|\+|\band\b)\s*/i)
     .map((p) => p.trim())
@@ -1557,43 +1559,32 @@ function untangle(g: WalkGrid, segments: RouteGeometry["segments"]) {
 }
 
 /**
- * Where you leave the secure area from zone k: a zone with a checkpoint (where the exits are) that's a walk away, the
- * nearest by the nav's minutes (JFK's Terminal 4 main hall, from either concourse). The zones on the way there, k
- * first; just [k] when k has a checkpoint itself or none is a walk away.
+ * A trip outside security that's a walk through the terminal's public halls (`landside.indoors`, Miami): the stretch
+ * of the way there, inside the buildings, from where it leaves zone a to where it enters zone b, at least MIN_ACCESS
+ * from either end while there's room. Null when the buildings don't connect the two.
  */
-function exitPath(ix: ZoneIndex, nav: AirportNav, k: number): number[] {
-  if (ix.zones[k].zone.checkpoint) return [k];
-  const cost = new Map<number, number>([[k, 0]]);
-  const prev = new Map<number, number>();
-  const todo = new Set([k]);
-  while (todo.size) {
-    const cur = [...todo].reduce((x, y) => (cost.get(x)! <= cost.get(y)! ? x : y));
-    todo.delete(cur);
-    if (ix.zones[cur].zone.checkpoint) {
-      const path = [cur];
-      for (let z = cur; z !== k; ) path.unshift((z = prev.get(z)!));
-      return path;
-    }
-    for (const l of nav.links) {
-      if (l.mode !== "walk" || (l.a !== ix.zones[cur].zone.id && l.b !== ix.zones[cur].zone.id)) continue;
-      const next = ix.byId.get(l.a === ix.zones[cur].zone.id ? l.b : l.a);
-      if (next === undefined) continue;
-      const c = cost.get(cur)! + l.minutes;
-      if (c < (cost.get(next) ?? Infinity)) {
-        cost.set(next, c);
-        prev.set(next, cur);
-        todo.add(next);
-      }
-    }
-  }
-  return [k];
+function indoorTrip(ix: ZoneIndex, a: number, b: number, from: Pt, to: Pt): Pt[] | null {
+  const { g, label } = ix;
+  const [s, t] = [nearestCell(g, from, 60), nearestCell(g, to, 60)];
+  const cells = s < 0 || t < 0 ? null : cellPath(g, s, t);
+  if (!cells || cells.length < 3) return null;
+  let out = 0;
+  while (out + 1 < cells.length && label[cells[out + 1]] === a) out++;
+  let back = cells.length - 1;
+  while (back - 1 > out && label[cells[back - 1]] === b) back--;
+  // Next-door zones meet at a line: the trip outside security still has to show as one.
+  const want = Math.ceil(MIN_ACCESS / g.cell);
+  const room = Math.max(1, Math.floor(cells.length / 4));
+  out = Math.max(Math.min(room, out), out - Math.max(0, want - (back - out)));
+  back = Math.min(cells.length - 1 - Math.min(room, cells.length - 1 - back), back + Math.max(0, want - (back - out)));
+  return back > out ? smoothCells(g, cells.slice(out, back + 1)) : null;
 }
 
 /** The route on the walkable grid, or null if a point can't be placed on it. */
 function walkableRoute(ix: ZoneIndex, data: AirportMapData, nav: AirportNav, origin: Origin, route: Route, lounge: Lounge): RouteGeometry | null {
   const ks = route.zones.map((id) => ix.byId.get(id));
   if (!ks.length || ks.some((k) => k === undefined)) return null;
-  let zs = ks as number[];
+  const zs = ks as number[];
   const spot = origin.kind === "gate" && origin.gate ? gateSpot(ix, data, zs[0], origin.gate.label) : null;
   const start = spot?.p ?? ix.zones[zs[0]].anchor;
   const startAt: RouteGeometry["startAt"] = spot ? (spot.exact ? "gate" : "near-gate") : "zone";
@@ -1601,24 +1592,17 @@ function walkableRoute(ix: ZoneIndex, data: AirportMapData, nav: AirportNav, ori
   if (!start || !end || cellAt(ix.g, end) < 0 || !ix.g.walk[cellAt(ix.g, end)]) return null;
   /** Where you are and the lounge, without the way between, when it can't be drawn inside the buildings. */
   const markersOnly: RouteGeometry = { segments: [], start, end, startAt };
-  let modes: SegmentMode[] = [];
+  const modes: SegmentMode[] = [];
   for (let i = 0; i < zs.length - 1; i++) {
     const key = linkKey(route.zones[i], route.zones[i + 1]);
     const link = route.links.includes(key) ? nav.links.find((l) => linkKey(l.a, l.b) === key) : undefined;
     modes.push(link ? link.mode : "landside");
   }
-  // Leaving the secure area: walk to the zone with the exits first (JFK's concourses through Terminal 4's main hall).
-  const out = modes.indexOf("landside");
-  if (out >= 0) {
-    const path = exitPath(ix, nav, zs[out]);
-    zs = [...zs.slice(0, out), ...path, ...zs.slice(out + 1)];
-    modes = [...modes.slice(0, out), ...path.slice(1).map((): SegmentMode => "walk"), ...modes.slice(out)];
-  }
   const n = zs.length;
 
   // The route as walks (runs of zones joined by walkways) between rides: runs[r] comes before rides[r].
   const runs: number[][] = [];
-  const rides: { mode: SegmentMode; from: number; to: number; pts: Pt[] }[] = [];
+  const rides: { mode: SegmentMode; from: number; to: number; pts: Pt[]; indoors?: boolean }[] = [];
   /** Where the run of walkways from zone index i ends (the next ride's first zone, or the last zone). */
   const runEnd = (i: number) => {
     let j = i;
@@ -1642,7 +1626,9 @@ function walkableRoute(ix: ZoneIndex, data: AirportMapData, nav: AirportNav, ori
     const k2 = runEnd(k);
     const to = firstWaypoint(ix, zs.slice(k, k2 + 1)) ?? (k2 === n - 1 ? end : ix.zones[zs[k2]].anchor!);
     let line = pts;
-    if (mode === "train") {
+    const hall = mode === "landside" && nav.landside.indoors ? indoorTrip(ix, zs[j], zs[k], from, to) : null;
+    if (hall) line = hall;
+    else if (mode === "train") {
       // Trains are straight hops between stations and stop only there: of a zone's several stations (DFW's), the ones
       // that make the walks either side shortest.
       [pts[0], pts[pts.length - 1]] = pickStations(ix, data, zs[j], zs[k], from, to);
@@ -1662,7 +1648,7 @@ function walkableRoute(ix: ZoneIndex, data: AirportMapData, nav: AirportNav, ori
           if (score < least) [least, line] = [score, arcs.flatMap((x, i) => x.pts.slice(i ? 1 : 0))];
         }
     }
-    rides.push({ mode, from: zs[j], to: zs[k], pts: line });
+    rides.push({ mode, from: zs[j], to: zs[k], pts: line, indoors: Boolean(hall) });
     i = k;
   }
   // Get on and off a bus or a trip outside security where the walks meet it (not past the lounge, or back past your
@@ -1670,7 +1656,7 @@ function walkableRoute(ix: ZoneIndex, data: AirportMapData, nav: AirportNav, ori
   // ride) of the walk after. Getting on in the zone the walk comes through (or off in the one it goes on to) leaves the
   // zone of the stop out of that walk. Trains stop at their stations.
   rides.forEach((ride, r) => {
-    if (ride.mode === "train") return;
+    if (ride.mode === "train" || ride.indoors) return;
     const [run, next] = [runs[r], runs[r + 1]];
     const before = r === 0 ? start : rides[r - 1].pts[rides[r - 1].pts.length - 1];
     const on = boardAt(ix, ride.pts, [ride.from, ...run.slice(-2, -1)], lastWaypoint(ix, run) ?? before);

@@ -19,9 +19,6 @@ import { gatePoint, loungePoint, prepareMapStep, routeGeometry, trainStations, z
  * doesn't draw, like ORD's B–C tunnel) only joins zones that have a walkway between them, always in the same place;
  * and pins and zone middles sit well inside the buildings (as roomy as the building within 50 m allows), pins by
  * their gates.
- *
- * The maps the browser builds from OpenStreetMap when there's no file (LAS, MIA, PHL, PHX) aren't covered: there's
- * no OSM data to build them from here.
  */
 
 const dir = join(__dirname, "..", "public", "airport-maps");
@@ -180,6 +177,10 @@ for (const code of maps) {
           if (s.mode === "train") {
             // Trains stop only at stations (a zone's middle, or one of its stations).
             for (const p of s.pts) assert.ok(stations.some((q) => dist(p, q) < 1), `${where}: the train stops at ${p.map(Math.round)}, not a station`);
+          } else if (s.mode === "landside" && nav.landside.indoors) {
+            // A walk through the terminal's public halls stays inside it, as a clean polyline.
+            for (let k = 1; k < s.pts.length; k++) for (const p of along(s.pts[k - 1], s.pts[k])) assert.ok(isWalkable(g, p), `${where}: the walk outside security leaves the buildings at ${p.map(Math.round)}`);
+            assert.ok(length(s.pts) >= 20, `${where}: the walk outside security is ${Math.round(length(s.pts))} m long`);
           } else {
             // A bus or a trip outside security keeps off the buildings between its stops; a walk never runs back over one
             // it leaves or meets (an arc past the lounge, or set off back over the walk to the exit), or turns straight
