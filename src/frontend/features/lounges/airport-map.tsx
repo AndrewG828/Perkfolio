@@ -19,7 +19,7 @@ import {
 import { terminalHoles, terminalRings } from "@/shared/lib/walkable";
 import { cn } from "@/shared/lib/format";
 import { gateText } from "@/shared/lib/gate-refs";
-import { CAPS_TRACKING, lineBoxes, placeLabels, segmentDistance, shortLoungeName, shortZoneName, type Box, type LabelItem } from "./map-labels";
+import { CAPS_TRACKING, lineBoxes, placeLabels, segmentDistance, shortLoungeName, zoneLabels, type Box, type LabelItem } from "./map-labels";
 
 type View = { x: number; y: number; w: number; h: number };
 
@@ -264,7 +264,8 @@ export default function AirportMap({
     if (drag.current && drag.current.pointers.size < 2) drag.current.dist = undefined;
   };
 
-  const zoneName = (id: string) => shortZoneName(nav.zones.find((z) => z.id === id)?.name ?? id);
+  const names = zoneLabels(nav.zones);
+  const zoneName = (id: string) => names.get(id) ?? id;
   const startGate = origin?.kind === "gate" ? origin.gate : undefined;
   // When the gate isn't on the map the marker is at the zone's middle: say so, and don't label it with the gate.
   const gateMissing = Boolean(startGate && geo?.startAt === "zone");
@@ -346,7 +347,7 @@ export default function AirportMap({
     }
     labelItems.push({
       id: `zone:${m.zone.id}`,
-      text: shortZoneName(m.zone.name).toUpperCase(),
+      text: zoneName(m.zone.id).toUpperCase(),
       x,
       y,
       r: 6,

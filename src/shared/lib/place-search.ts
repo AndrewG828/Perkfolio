@@ -90,6 +90,8 @@ export function readPlace(text: string): Query {
     .filter(Boolean)
     .map((t) => NUMBER_WORDS[t] ?? t);
   const q: Query = { pairs: [], gate: null, types: [], words: [], landside };
+  /** The gate so far is only the "T2" of a terminal, so a number after it is the gate ("T2 81"). */
+  let half = false;
   const isDes = (t: string | undefined) => t !== undefined && /^(?:[a-z]|\d{1,3}[a-z]?|[a-z]\d{1,3}[a-z]?)$/.test(t);
   for (let i = 0; i < tokens.length; i++) {
     const t = tokens[i];
@@ -124,7 +126,10 @@ export function readPlace(text: string): Query {
     const t4 = /^t(\d{1,2}[a-z]?)$/.exec(t === "t" && /^\d{1,2}[a-z]?$/.test(next ?? "") ? t + next : t);
     if (t4) {
       q.pairs.push({ type: "terminal", des: t4[1] });
-      q.gate ??= { label: `t${t4[1]}`, explicit: false };
+      if (!q.gate) {
+        q.gate = { label: `t${t4[1]}`, explicit: false };
+        half = true;
+      }
       if (t === "t") i++;
       continue;
     }
@@ -139,7 +144,8 @@ export function readPlace(text: string): Query {
     }
     if (/^\d{1,3}[a-z]?$/.test(t)) {
       if (t.length <= 2 || /[a-z]$/.test(t)) q.pairs.push({ type: null, des: t });
-      q.gate ??= { label: t, explicit: false };
+      if (!q.gate || half) q.gate = { label: t, explicit: false };
+      half = false;
       continue;
     }
     if (/^[a-z]$/.test(t)) {
@@ -270,8 +276,8 @@ export function findPlaces(nav: AirportNav, text: string, lounges: readonly Loun
             const g = parseGate(`${r.prefix}${typed.number}`);
             if (g && zonesForGate(nav, g).includes(z)) add(z, g, 23);
           }
-      // Zones whose gate numbers aren't known (Heathrow): any of them could have it.
-      if (!found.length) for (const z of context.length ? context : nav.zones) if (!z.gates?.length && (context.length || nav.zones.every((x) => !x.gates?.length))) add(z, typed, 15);
+      // Zones whose gate numbers aren't known: any of them could have it (but "T4" at JFK is just Terminal 4).
+      if (!found.length && (q.gate.explicit || !zones.length)) for (const z of context.length ? context : nav.zones) if (!z.gates?.length && (context.length || nav.zones.every((x) => !x.gates?.length))) add(z, typed, 15);
       // A bare "5" is Terminal 5 where there is one, before gate 5.
       const weak = q.gate.explicit ? 0 : 13;
       for (const { z, g, s } of found)
@@ -286,6 +292,15 @@ export function findPlaces(nav: AirportNav, text: string, lounges: readonly Loun
     }
   }
   if (!q.gate?.explicit || !out.length) out.push(...zones.map(({ z, s }) => zonePlace(z, s)));
+  // A gate that isn't in the terminal they named: either could be the slip, so offer both.
+  const g = q.gate && (q.gate.explicit || !out.length) && !out.some((p) => p.kind === "gate") ? parseGate(q.gate.label.replace(/[a-z]$/, "")) : null;
+  const homes = g ? zonesForGate(nav, g) : [];
+  if (g && homes.length) {
+    const named = q.pairs.filter((p) => !(p.type === null && p.des === q.gate!.label));
+    if (!out.length && (named.length || q.words.length)) out.push(...nav.zones.filter((z) => zoneScore(z, { ...q, pairs: named }) > 0).map((z) => zonePlace(z, 8)));
+    const score = Math.max(8, ...out.map((p) => p.score));
+    for (const z of homes) out.push({ value: homes.length === 1 ? g.label : `@${z.id}:${g.label}`, kind: "gate", title: gateTitle(g), detail: z.name, zone: z.id, score });
+  }
 
   // "At the Centurion Lounge": next to one of the lounges.
   if (q.words.length)

@@ -199,7 +199,8 @@ export function AirportView({ code, nav, photo }: { code: string; nav: AirportNa
   const wayGroups: WayGroup[] = [
     { title: null, ways: mine.map(wayOf) },
     { title: "Not with your cards", ways: rest.map(wayOf) },
-    { title: "In other terminals", ways: elsewhere.map(wayOf) },
+    // Toronto's are for passengers of other gates, some in the same terminal; Heathrow's are in other terminals.
+    { title: nav?.ownTerminalOnly === "lounges" ? "For flights from other gates" : "In other terminals", ways: elsewhere.map(wayOf) },
     { title: "Closed for now", ways: shut.map(wayOf) },
   ];
   const listed = wayGroups.flatMap((g) => g.ways);
@@ -258,7 +259,9 @@ export function AirportView({ code, nav, photo }: { code: string; nav: AirportNa
     </p>
   );
   /** Why there's no lounge to show the way to yet, or what the list is going by. */
-  const notice = !nav ? null : otherTerminalsOnly ? (
+  const notice = !nav ? null : !openToday.length ? (
+    `${all.length === 1 ? "The lounge here is" : "The lounges here are all"} closed for now. Pick ${all.length === 1 ? "it" : "one"} to see where it is.`
+  ) : otherTerminalsOnly ? (
     "Your cards open lounges here only in other terminals, and you can't reach those from yours after security. Pick any lounge to see where it is."
   ) : checking && hydrated && !open.length ? (
     closedHere.some(canEnter) ? (
@@ -266,16 +269,18 @@ export function AirportView({ code, nav, photo }: { code: string; nav: AirportNa
     ) : (
       "None of your cards gets you into a lounge here. Pick any lounge to see the way."
     )
-  ) : nearestUnknown ? (
-    separate ? (
-      <>
-        {code}&apos;s terminals aren&apos;t connected after security, so the closest lounge depends on where you are. <strong className="font-semibold">Say where, and we&apos;ll sort these.</strong>
-      </>
+  ) : ownTerminalOnly && !ranked.length && origin && origin.zone ? (
+    all.length === 1 ? (
+      `The lounge here is in ${all[0].terminal}, and you can't use it from ${zoneName(origin.zone)}. Pick it to see where it is.`
     ) : (
-      <>
-        {code} has more than one security checkpoint, so the closest lounge depends on where you are. <strong className="font-semibold">Say where, and we&apos;ll sort these.</strong>
-      </>
+      `You can't use any of these lounges from ${zoneName(origin.zone)}. Pick one to see where it is.`
     )
+  ) : nearestUnknown && !(explicit && all.length === 1) ? (
+    <>
+      {separate ? `${code}'s terminals aren't all connected after security` : `${code} has more than one security checkpoint`}, so{" "}
+      {openToday.length > 1 ? "the closest lounge" : "the way to the lounge"} depends on where you are.{" "}
+      <strong className="font-semibold">{openToday.length > 1 ? "Say where, and we'll sort these." : "Say where, and we'll show it."}</strong>
+    </>
   ) : null;
 
   return (
@@ -312,7 +317,7 @@ export function AirportView({ code, nav, photo }: { code: string; nav: AirportNa
               <div className="flex items-end justify-between gap-3 px-4 pt-1 lg:border-t lg:border-line lg:px-5 lg:pt-4 lg:pb-3">
                 <div className="min-w-0">
                   <h2 id="closest-title" className="text-base font-semibold text-navy">
-                    {nearestUnknown ? `Lounges at ${code}` : known ? "Closest lounges" : "Closest lounges after security"}
+                    {all.length === 1 ? `The lounge at ${code}` : nearestUnknown || !ranked.length ? `Lounges at ${code}` : known ? "Closest lounges" : "Closest lounges after security"}
                   </h2>
                   {cardsLine}
                   {noCards && (

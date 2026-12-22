@@ -99,3 +99,19 @@ test("from outside security at a terminal, its own checkpoint counts first", () 
   assert.ok(t5.ok);
   assert.ok(rankByDistance(airportNav.LHR, t5.origin, loungesAt("LHR")).every((r) => r.lounge.terminal.startsWith("Terminal 5")));
 });
+
+test("gates and terminals written together, in either order, are read together", () => {
+  assert.equal(where("NRT", "T2 81"), "Gate 81 · Terminal 2 Satellite", "a terminal's number, then a gate's");
+  assert.equal(where("NRT", "terminal 2, 81"), "Gate 81 · Terminal 2 Satellite");
+  assert.ok(!findPlaces(airportNav.JFK, "JFK T4").some((p) => /Gate T/.test(p.title)), "T4 is a terminal at JFK, not a gate");
+  assert.equal(first("LHR", "T5 A10"), "@5:A10");
+});
+
+test("a gate that isn't in the terminal they named asks which they meant, instead of guessing", () => {
+  const offered = (code: string, text: string) => findPlaces(airportNav[code], text, loungesAt(code)).map((p) => p.value);
+  assert.deepEqual(offered("DEN", "concourse b gate c32"), ["@B", "C32"]);
+  assert.deepEqual(offered("ATL", "concourse a gate t4"), ["@A", "T4"]);
+  assert.ok(offered("NRT", "T2 12").includes("12") && offered("NRT", "T2 12").includes("@2"), "Narita's gate 12 is in Terminal 1");
+  for (const [code, text] of [["DEN", "concourse b gate c32"], ["NRT", "T2 12"]]) assert.equal(where(code, text), "ambiguous", `${code} ${text}`);
+  assert.equal(where("DEN", "concourse b gate b32"), "Gate B32 · Concourse B", "one that is in it doesn't ask");
+});

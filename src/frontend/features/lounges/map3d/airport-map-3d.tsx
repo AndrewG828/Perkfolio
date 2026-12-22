@@ -1,11 +1,11 @@
 "use client";
 
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { ChevronLeft, ChevronRight, Compass, Footprints, ListOrdered, LocateFixed, Maximize2, Minimize2, Minus, Navigation, Play, Plus, Square, X } from "lucide-react";
+import { ChevronLeft, ChevronRight, Compass, ListOrdered, LocateFixed, Maximize2, Minimize2, Minus, Navigation, Play, Plus, Square, X } from "lucide-react";
 import type { Lounge } from "@/shared/data/types";
 import type { AirportNav } from "@/shared/data/airport-nav";
 import { loungeNetworks } from "@/shared/data/networks";
-import { loungePoint, placeAt, terminalGates, zoneMarkers, type AirportMapData, type Pt, type RouteGeometry } from "@/shared/lib/airport-map";
+import { loungePoint, originGeometry, placeAt, terminalGates, zoneMarkers, type AirportMapData, type Pt, type RouteGeometry } from "@/shared/lib/airport-map";
 import type { AirportScene } from "@/shared/lib/airport-scene";
 import { cn } from "@/shared/lib/format";
 import { gateText, refCovers } from "@/shared/lib/gate-refs";
@@ -13,12 +13,12 @@ import { gateOf } from "@/shared/lib/lounge-directory";
 import { formatWalk } from "@/shared/lib/measured-route";
 import { parseGate, type Origin } from "@/shared/lib/wayfinding";
 import type { LoungeWay } from "../lounge-ways";
-import { shortLoungeName, shortZoneName } from "../map-labels";
-import { STEP_ICON } from "../step-icon";
+import { shortLoungeName, zoneLabels } from "../map-labels";
+import { StepIcon } from "../step-icon";
 import type { Spot } from "../use-location";
 import { clampView, fitView, groundAt, metersPerPixel, project, routeHeading, type Frame, type View } from "./camera";
 import { MapEngine, type FrameInfo } from "./engine";
-import { alongRoute } from "./geometry";
+import { alongRoute, inRing } from "./geometry";
 import { attachGestures, turnAt, zoomAt } from "./gestures";
 import { PIN_R, PIN_R_SELECTED, Space, drawLabels, placePins, type LabelScene, type PlacedPin } from "./overlay";
 
@@ -57,7 +57,7 @@ const PAD = { top: 92, right: 58, bottom: 58, left: 22 };
 /** From the chosen lounge's spot on the floor to the top of its pin, and a little air. */
 const PIN_HEIGHT = 2 * PIN_R_SELECTED + 48;
 
-const zoneName = (nav: AirportNav, id: string) => shortZoneName(nav.zones.find((z) => z.id === id)?.name ?? id);
+const zoneName = (nav: AirportNav, id: string) => zoneLabels(nav.zones).get(id) ?? id;
 
 /** What to call where you are on the map. */
 function youLabel(nav: AirportNav, origin: Origin | null, geo: RouteGeometry | null, here: boolean): string {
@@ -72,9 +72,13 @@ function youLabel(nav: AirportNav, origin: Origin | null, geo: RouteGeometry | n
  * The airport in 3D: its terminals cut open, with you, every lounge and the way to the chosen one. Drawn by MapEngine;
  * this holds the pins, labels and controls over it.
  */
-export default function AirportMap3D(props: AirportMap3DProps) {
-  const { data, scene, nav, ways, selected, geo, pending, miles, step, onStep, onPick, onStart } = props;
+export default function AirportMap3D(given: AirportMap3DProps) {
+  const { data, scene, nav, ways, selected, origin, pending, miles, step, onStep, onPick, onStart } = given;
   const target = selected?.lounge ?? null;
+  // With no lounge to go to, still where you are.
+  const alone = useMemo(() => (target || !origin ? null : originGeometry(data, nav, origin)), [target, origin, data, nav]);
+  const geo = target ? given.geo : alone;
+  const props = { ...given, geo };
   const steps = useMemo(() => selected?.steps ?? [], [selected]);
   const stage = useRef<HTMLDivElement>(null);
   const glCanvas = useRef<HTMLCanvasElement>(null);
@@ -107,7 +111,10 @@ export default function AirportMap3D(props: AirportMap3DProps) {
     }
     return m;
   }, [data, nav, ways]);
-  const markers = useMemo(() => zoneMarkers(data, nav), [data, nav]);
+  const markers = useMemo(() => {
+    const names = zoneLabels(nav.zones);
+    return zoneMarkers(data, nav).map((m) => ({ id: m.zone.id, text: names.get(m.zone.id)!, spots: [m.p, ...m.alt] }));
+  }, [data, nav]);
   const end = target ? (spots.get(target.id) ?? geo?.end ?? null) : null;
   const pinList = useMemo(() => ways.filter((w) => spots.has(w.lounge.id)), [ways, spots]);
 
@@ -190,7 +197,7 @@ export default function AirportMap3D(props: AirportMap3DProps) {
       {
         you: you ? { x: you[0], y: you[1], text: youLabel(q.nav, q.origin, q.geo, q.here) } : null,
         rides,
-        zones: zonesHere.map((z) => ({ text: shortZoneName(z.zone.name), main: onWay.has(z.zone.id), spots: [z.p, ...z.alt] })),
+        zones: zonesHere.map((z) => ({ text: z.text, main: onWay.has(z.id), spots: z.spots })),
         gates: q.data.gates.map((g) => {
           const mine = gate && refCovers(g.ref, gate) && you && Math.hypot(g.x - you[0], g.y - you[1]) < 60;
           return { ref: gateText(g.ref), x: g.x, y: g.y, main: Boolean(mine || (near && refCovers(g.ref, near) && spot && Math.hypot(g.x - spot[0], g.y - spot[1]) < 60)) };
@@ -229,10 +236,12 @@ export default function AirportMap3D(props: AirportMap3DProps) {
     const L = e.routeLength;
     const path = e.path.filter((p) => !span || (p.at >= span[0] * L - 1 && p.at <= span[1] * L + 1));
     const pts: [number, number, number][] = path.map((p) => [p.x, p.z, p.y * 1.6]);
-    if (!none && (!span || pts.length < 2)) for (const p of [q.geo?.start, to]) if (p) pts.push([p[0], p[1], 0]);
+    if (!none && to && (!span || pts.length < 2)) for (const p of [q.geo?.start, to]) if (p) pts.push([p[0], p[1], 0]);
     if (!pts.length) {
-      // Nothing chosen: the terminals and the lounges in them.
+      // Nothing chosen: the terminals, to their far ends, and the lounges in them.
       const all: Pt[] = [...terminalGates(q.data, q.nav).map((g): Pt => [g.x, g.y]), ...list.map((p) => at.get(p.lounge.id)!)];
+      const inUse = (ring: readonly Pt[]) => all.some((p) => inRing(p, ring));
+      all.push(...q.data.terminals.flatMap((t) => t.rings).filter(inUse).flat());
       // There's no card at the top then, just the pins' height to allow for.
       return fitView(all, 0, isFlat ? 0 : 50, f, 20, 500, { ...f.pad, top: 44 });
     }
@@ -490,7 +499,6 @@ export default function AirportMap3D(props: AirportMap3DProps) {
   // Steps with a stretch on the map, to page through on the card.
   const walkable = steps.flatMap((s, i) => (s.span ? [i] : []));
   const now = step !== null ? steps[step] : null;
-  const NowIcon = now ? STEP_ICON[now.kind] : null;
   const canPlay = Boolean(geo?.segments.length) && (selected?.meters === null || (selected?.meters ?? 0) > 30 || steps.some((s) => s.kind === "train" || s.kind === "bus"));
   /** The step before or after this one; past either end, the whole way. */
   const page = (by: 1 | -1) => {
@@ -581,7 +589,7 @@ export default function AirportMap3D(props: AirportMap3DProps) {
       {target && !pending && selected?.minutes != null && (
         <div ref={cardEl} className="absolute top-3 left-3 z-10 max-w-[calc(100%-4.75rem)] sm:max-w-[360px]" aria-live="polite">
           <div className="flex items-center gap-2.5 rounded-xl bg-white/95 p-2 shadow-[var(--shadow-lift)] backdrop-blur-sm">
-            <span className="grid h-10 w-10 shrink-0 place-items-center rounded-lg bg-brand text-white">{NowIcon ? <NowIcon className="h-5 w-5" /> : <Footprints className="h-5 w-5" />}</span>
+            <span className="grid h-10 w-10 shrink-0 place-items-center rounded-lg bg-brand text-white"><StepIcon step={now ?? { kind: "walk" }} className="h-5 w-5" /></span>
             {now ? (
               <div className="min-w-0 flex-1 py-0.5">
                 <p className="text-[13px] leading-snug font-semibold text-ink sm:text-sm">{now.text}</p>
