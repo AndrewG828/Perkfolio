@@ -35,7 +35,8 @@ export const MAP_FIXES: Record<
   DEL: { add: { w35261858: "Terminal 2" } },
   // A bus station.
   MEX: { drop: ["Terminal ADO"] },
-  // Closed: flights that use its stands board by bus from Terminal 1.
+  // Not in the directions: it's a one-way bus ride after security (torontopearson.com, "Infield Concourse"), and which
+  // flights use it isn't confirmed.
   YYZ: { drop: ["Infield Concourse"] },
   // The data has Terminal 2F's gates and the walkways in it, but not the building: this is drawn around them.
   CDG: {
