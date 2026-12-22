@@ -81,7 +81,7 @@ export function LoungeFinder() {
 
         <div className="contents lg:block lg:min-w-0 lg:space-y-8">
           <div className="panel relative order-1 min-w-0 p-5">
-            <p className="mb-2 text-sm font-semibold text-ink">Find an airport</p>
+            <p className="mb-2 text-sm font-semibold text-ink">Where are you?</p>
             <AirportSearch carry={access.carry} />
             {checking && (
               <p className="mt-4 text-sm text-ink-2">
@@ -93,7 +93,7 @@ export function LoungeFinder() {
 
           <section className="order-3 min-w-0">
             <h2 className="mb-1 text-lg font-semibold text-navy">Big airports</h2>
-            <p className="mb-4 text-sm text-ink-2">Each has a terminal map showing where every lounge is.</p>
+            <p className="mb-4 text-sm text-ink-2">Each has a 3D map of its terminals, with the way to every lounge from your gate.</p>
             <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
               {bigAirports.map((a) => {
                 const nets = Array.from(new Set(loungesAt(a.code).map((l) => l.network)));

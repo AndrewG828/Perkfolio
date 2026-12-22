@@ -47,7 +47,7 @@ test("closed lounges aren't counted, ranked or offered as the nearest, and say u
   const aspire = lounges.find((l) => l.id === "pp-lhr-club-aspire-t3")!;
   // A closure is always explained in the lounge's notes.
   for (const l of lounges.filter((x) => x.closed)) assert.match(l.notes ?? "", /closed/i, l.id);
-  assert.deepEqual(lounges.filter((l) => l.closed).map((l) => l.id).sort(), ["centurion-bom-t2", "centurion-phl-a", "pp-lhr-club-aspire-t3"]);
+  assert.deepEqual(lounges.filter((l) => l.closed).map((l) => l.id).sort(), ["centurion-bom-t2", "centurion-phl-a", "plaza-premium-yyz-t1-intl", "pp-lhr-club-aspire-t3"]);
   assert.ok(isClosed(phl) && isClosed(phl, "2026-11-24"));
   assert.ok(!isClosed(phl, "2026-10-15"), "not before it closes");
   assert.ok(!isClosed(phl, "2028-01-01"), "the expected reopening ends it");

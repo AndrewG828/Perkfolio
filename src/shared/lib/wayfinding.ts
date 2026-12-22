@@ -1,16 +1,17 @@
 import type { Lounge } from "@/shared/data/types";
-import { airportNav, type AirportNav, type LinkMode, type NavLink, type NavZone } from "@/shared/data/airport-nav";
+import type { AirportNav, LinkMode, NavLink, NavZone } from "@/shared/data/airport-nav";
 import { gateOf } from "./lounge-directory";
 
 /**
- * Gate-to-lounge routing over the zone graph in airport-nav.ts. Pure functions: the airport page and tests share them.
+ * Gate-to-lounge routing over the zone graph in airport-nav.ts. Pure functions: the airport page and tests share them,
+ * and they're given the airport's graph (the page gets only its own, not every airport's).
  * Times are estimates; the UI always pairs a route with "follow airport signs".
  */
 
-export const navFor = (code: string): AirportNav | null => airportNav[code] ?? null;
-
 /** Typical time to clear security, used when a route has to leave and re-enter. */
 export const SECURITY_MINUTES = 15;
+/** An easy walking pace with a bag, in meters a minute (about 2.6 mph). */
+export const WALK_PACE = 70;
 /** Walking within a zone when we don't know both gates. */
 const ZONE_WALK = 3;
 
@@ -59,8 +60,15 @@ function loungeGateNumber(l: Lounge): number | null {
   return p ? p.number : null;
 }
 
-/** Where the traveler is starting: a gate (in a zone) or before security. */
-export type Origin = { kind: "gate"; zone: string; gate?: ParsedGate } | { kind: "zone"; zone: string } | { kind: "landside" };
+/**
+ * Where the traveler is starting: a gate (in a zone), or before security, at a terminal if they said which. `at` is an
+ * exact spot on the map (tapped, or the phone's location), in the map's meters; without one, or a gate, routes start in
+ * the zone's middle.
+ */
+export type Origin =
+  | { kind: "gate"; zone: string; gate?: ParsedGate; at?: [number, number] }
+  | { kind: "zone"; zone: string }
+  | { kind: "landside"; zone?: string };
 
 export type StepKind = LinkMode | "security" | "exit" | "landside" | "arrive";
 
@@ -69,6 +77,10 @@ export interface RouteStep {
   text: string;
   minutes: number;
   caution?: string;
+  /** The zone this step ends in, for a walk or ride to another one. */
+  to?: string;
+  /** The walk from your gate to the first train, bus or walkway. */
+  leaving?: boolean;
 }
 
 export interface Route {
@@ -80,6 +92,10 @@ export interface Route {
   links: string[];
   /** Route leaves and re-clears security. */
   reclearsSecurity: boolean;
+  /** Route goes to another terminal outside security. */
+  changesTerminal: boolean;
+  /** Why you can't go this way, if you can't: see `ownTerminalOnly`. */
+  offLimits: "security" | "lounges" | null;
 }
 
 export const linkKey = (a: string, b: string) => [a, b].sort().join("|");
@@ -143,7 +159,7 @@ function rideSteps(nav: AirportNav, zones: string[], links: NavLink[]): RouteSte
     }
     segs.push({ link: l, to, hops: 1, through: [], minutes: l.minutes });
   }
-  return segs.map(({ link: l, to, hops, through, minutes }) => {
+  return segs.map(({ link: l, to, hops, through, minutes }, i) => {
     const dest = zoneName(nav, to);
     const text =
       l.mode === "train"
@@ -151,7 +167,8 @@ function rideSteps(nav: AirportNav, zones: string[], links: NavLink[]): RouteSte
         : l.mode === "bus"
           ? `Take the ${l.via ?? "bus"} to ${dest}`
           : `Walk to ${dest}${l.via ? ` via ${l.via}` : through.length ? `, through ${through.map((z) => zoneName(nav, z)).join(" and ")}` : ""}`;
-    return { kind: l.mode, text, minutes, caution: l.caution };
+    // Said once when it's the same all the way.
+    return { kind: l.mode, text, minutes, caution: l.caution === segs[i - 1]?.link.caution ? undefined : l.caution, to };
   });
 }
 
@@ -209,10 +226,12 @@ export function routeTo(nav: AirportNav, origin: Origin, lounge: Lounge): Route 
   const zones: string[] = [];
   const used: NavLink[] = [];
   let reclears = false;
+  let changesTerminal = false;
   const startGate = origin.kind === "gate" ? (origin.gate?.number ?? null) : null;
 
-  const enter = () => {
-    const cp = bestCheckpoint(nav, dest.id);
+  /** Through security at a checkpoint (the best one for the lounge unless given) and on to the lounge's zone. */
+  const enter = (at?: { zone: NavZone; path: { zones: string[]; links: NavLink[] } }) => {
+    const cp = at ?? bestCheckpoint(nav, dest.id);
     if (!cp) return false;
     steps.push({ kind: "security", text: `Clear ${cp.zone.checkpoint}`, minutes: SECURITY_MINUTES, caution: "Security lines vary; allow 15–30 minutes, more at peak times." });
     steps.push(...rideSteps(nav, cp.path.zones, cp.path.links));
@@ -221,8 +240,22 @@ export function routeTo(nav: AirportNav, origin: Origin, lounge: Lounge): Route 
     return true;
   };
 
+  /** Outside security, over to the terminal whose checkpoint leads to the lounge. */
+  const goAcross = () => {
+    const cp = bestCheckpoint(nav, dest.id);
+    changesTerminal = true;
+    steps.push({ kind: "landside", text: `Go to ${cp?.zone.name ?? zoneName(nav, dest.id)}: ${nav.landside.how}`, minutes: nav.landside.minutes });
+  };
+
   if (origin.kind === "landside") {
-    if (!enter()) return null;
+    // At a terminal: in by its own checkpoint when that leads to the lounge, else over to the one that does.
+    const own = origin.zone ? nav.zones.find((z) => z.id === exitPath(nav, origin.zone!).zones.at(-1) && z.checkpoint) : undefined;
+    const path = own ? airsidePath(nav, own.id, dest.id) : null;
+    if (own && !path) {
+      zones.push(own.id);
+      goAcross();
+    }
+    if (!enter(own && path ? { zone: own, path } : undefined)) return null;
     steps.push(finalWalk(lounge, null, false));
   } else {
     const path = airsidePath(nav, origin.zone, dest.id);
@@ -230,7 +263,7 @@ export function routeTo(nav: AirportNav, origin: Origin, lounge: Lounge): Route 
       zones.push(...path.zones);
       used.push(...path.links);
       if (path.links.length > 0 && origin.kind === "gate" && origin.gate) {
-        steps.push({ kind: "walk", text: `From gate ${origin.gate.label}, head to the ${path.links[0].mode === "train" ? "train" : path.links[0].mode === "bus" ? "bus" : "connector"}`, minutes: ZONE_WALK });
+        steps.push({ kind: "walk", text: `From gate ${origin.gate.label}, head to the ${path.links[0].mode === "train" ? "train" : path.links[0].mode === "bus" ? "bus" : "connector"}`, minutes: ZONE_WALK, leaving: true });
       }
       steps.push(...rideSteps(nav, path.zones, path.links));
       steps.push(finalWalk(lounge, startGate, path.links.length === 0));
@@ -246,12 +279,7 @@ export function routeTo(nav: AirportNav, origin: Origin, lounge: Lounge): Route 
         minutes: ZONE_WALK,
         caution: "This lounge isn't connected to you after security.",
       });
-      const cp = bestCheckpoint(nav, dest.id);
-      steps.push({
-        kind: "landside",
-        text: `Go to ${cp?.zone.name ?? zoneName(nav, dest.id)}: ${nav.landside.how}`,
-        minutes: nav.landside.minutes,
-      });
+      goAcross();
       if (!enter()) return null;
       steps.push(finalWalk(lounge, null, false));
     }
@@ -262,6 +290,8 @@ export function routeTo(nav: AirportNav, origin: Origin, lounge: Lounge): Route 
     zones: Array.from(new Set(zones)),
     links: used.map((l) => linkKey(l.a, l.b)),
     reclearsSecurity: reclears || origin.kind === "landside",
+    changesTerminal,
+    offLimits: changesTerminal ? (nav.ownTerminalOnly ?? null) : null,
   };
 }
 
@@ -274,7 +304,7 @@ export function rankByDistance(nav: AirportNav, origin: Origin, ls: Lounge[]): {
   return ls
     .map((lounge) => ({ lounge, route: routeTo(nav, origin, lounge) }))
     .filter((x): x is { lounge: Lounge; route: Route } => x.route !== null)
-    .filter((x) => !(nav.ownTerminalOnly && origin.kind !== "landside" && x.route.reclearsSecurity))
+    .filter((x) => !x.route.offLimits)
     .sort((a, b) => Number(a.route.reclearsSecurity) - Number(b.route.reclearsSecurity) || a.route.minutes - b.route.minutes);
 }
 
@@ -310,7 +340,7 @@ export const isConnected = (nav: AirportNav, a: string, b: string) => a === b ||
 
 /**
  * Resolves what the traveler typed into an origin, or explains what's missing: `ambiguous` when the gate is in more
- * than one zone, `terminal` at an airport whose zones have no gate rules (Heathrow, LaGuardia), so we ask which.
+ * than one zone, `terminal` at an airport whose zones have no gate rules, so we ask which.
  */
 export type OriginResult =
   | { ok: true; origin: Origin; label: string }
@@ -319,6 +349,11 @@ export type OriginResult =
 export function resolveOrigin(nav: AirportNav, from: string): OriginResult {
   if (!from) return { ok: false, reason: "empty", options: nav.zones };
   if (from === "landside") return { ok: true, origin: { kind: "landside" }, label: "Before security" };
+  if (from.startsWith("landside:")) {
+    const zone = nav.zones.find((z) => z.id === from.slice(9));
+    if (!zone) return { ok: false, reason: "unknown", options: nav.zones };
+    return { ok: true, origin: { kind: "landside", zone: zone.id }, label: `Before security · ${zone.name}` };
+  }
   if (from.startsWith("@")) {
     const [zoneId, gateText] = from.slice(1).split(":");
     const zone = nav.zones.find((z) => z.id === zoneId);

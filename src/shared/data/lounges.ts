@@ -117,21 +117,21 @@ export const lounges: Lounge[] = [
   // ---------------------------------------------------------------------------
   lounge("centurion-lhr-t3", "The Centurion Lounge", "centurion", "LHR", "Terminal 3", "Level 2, Area A: after security, follow the Level 1 signs for Flight Connection Area A, then take the lift in the main shopping and dining area", "A second London Centurion Lounge is planned for Terminal 5 (2028)"),
   lounge("centurion-ams", "The Centurion Lounge", "centurion", "AMS", "Main terminal", "Between Piers E and F", "Opened Sept 17, 2026; first Centurion Lounge in continental Europe; no showers. Check Schengen/non-Schengen access rules"),
-  lounge("centurion-hkg-t1", "The Centurion Lounge", "centurion", "HKG", "Terminal 1", "Airside"),
+  lounge("centurion-hkg-t1", "The Centurion Lounge", "centurion", "HKG", "Terminal 1", "Level 7, near gate 60"),
   lounge("centurion-hnd-t3", "The Centurion Lounge", "centurion", "HND", "Terminal 3", "4th floor, near gate 114", "Opened July 2025; first Centurion Lounge in Japan"),
   lounge("centurion-del-t1", "The Centurion Lounge", "centurion", "DEL", "Terminal 1", "Level 4, near gate 2 (security hold area)", "Opened March 30, 2026; open 24 hours; replaced the former Terminal 3 lounge"),
   closedLounge(
-    lounge("centurion-bom-t2", "The Centurion Lounge", "centurion", "BOM", "Terminal 2", "Domestic departures area", "Amex's lounge finder lists it as temporarily closed, with no reopening date"),
+    lounge("centurion-bom-t2", "The Centurion Lounge", "centurion", "BOM", "Terminal 2", "Domestic departures, Level 3, near gate 65, across from Burger King", "Amex's lounge finder lists it as temporarily closed, with no reopening date"),
     {},
   ),
-  lounge("centurion-syd-t1", "The Centurion Lounge", "centurion", "SYD", "Terminal 1 (International)", "After security"),
-  lounge("centurion-mel-t2", "The Centurion Lounge", "centurion", "MEL", "Terminal 2 (International)", "After security"),
-  lounge("centurion-eze-a", "The Centurion Lounge", "centurion", "EZE", "Terminal A"),
-  lounge("centurion-mex-t1-domestic", "The Centurion Lounge", "centurion", "MEX", "Terminal 1", "Domestic departures"),
-  lounge("centurion-mex-t1-international", "The Centurion Lounge", "centurion", "MEX", "Terminal 1", "International departures"),
-  lounge("centurion-mex-t2", "The Centurion Lounge", "centurion", "MEX", "Terminal 2"),
+  lounge("centurion-syd-t1", "The Centurion Lounge", "centurion", "SYD", "Terminal 1 (International)", "Level 1, near gates 50–63"),
+  lounge("centurion-mel-t2", "The Centurion Lounge", "centurion", "MEL", "Terminal 2 (International)", "Downstairs, near gate 9"),
+  lounge("centurion-eze-a", "The Centurion Lounge", "centurion", "EZE", "Terminal B", "Level 2, near gate 15"),
+  lounge("centurion-mex-t1-domestic", "The Centurion Lounge", "centurion", "MEX", "Terminal 1", "Domestic departures, between gates 17 and 18"),
+  lounge("centurion-mex-t1-international", "The Centurion Lounge", "centurion", "MEX", "Terminal 1", "International departures, after duty free, by gate 23"),
+  lounge("centurion-mex-t2", "The Centurion Lounge", "centurion", "MEX", "Terminal 2", "Mezzanine level, after security", "Reported closed for renovation until the end of 2026; check the Amex app before you go"),
   lounge("centurion-mty-a", "The Centurion Lounge", "centurion", "MTY", "Terminal A", "Near gate 4"),
-  lounge("centurion-mty-b", "The Centurion Lounge", "centurion", "MTY", "Terminal B", "Near the food court"),
+  lounge("centurion-mty-b", "The Centurion Lounge", "centurion", "MTY", "Terminal B", "Near the food court", "The airport lists it as before security, so check before you go through"),
 
   // Other American Express lounges outside the US
   lounge("amex-arn-t5", "American Express Lounge by Pontus Frithiof", "amex-international", "ARN", "Terminal 5", "Marketplace, between piers E and F", "Separate Centurion and Platinum rooms; reopened April 2024 after doubling in size"),
@@ -144,21 +144,21 @@ export const lounges: Lounge[] = [
   lounge("capital-one-iad", "Capital One Lounge", "capital-one", "IAD", "Main Terminal", "Past the TSA PreCheck/CLEAR checkpoints; reachable from the Z gates", "Not near the gates; allow time to reach your concourse"),
   lounge("capital-one-las-d", "Capital One Lounge", "capital-one", "LAS", "Terminal 1, Concourse D", "Concourse D atrium, 2nd level, near gate D50"),
   lounge("capital-one-jfk-t4", "Capital One Lounge", "capital-one", "JFK", "Terminal 4", "Retail hall, level 3", "Flagship location; opened June 19, 2025; open 24 hours"),
-  lounge("capital-one-landing-dca-t2", "Capital One Landing", "capital-one", "DCA", "Terminal 2", "Post-security, center of Terminal 2", "First Capital One Landing (opened Nov 2024); dining-focused concept with José Andrés Group"),
+  lounge("capital-one-landing-dca-t2", "Capital One Landing", "capital-one", "DCA", "Terminal 2", "In National Hall, just before Concourse D", "First Capital One Landing (opened Nov 2024); dining-focused concept with José Andrés Group"),
   lounge("capital-one-landing-lga-b", "Capital One Landing", "capital-one", "LGA", "Terminal B", "On a Terminal B skybridge", "Opened Feb 18, 2026; 12,500 sq ft flagship Landing with José Andrés Group. A Capital One Lounge at CLT is announced but not yet open"),
 
   // ---------------------------------------------------------------------------
   // Chase Sapphire Lounges by The Club
   // (Chase Sapphire Lounges left Priority Pass/LoungeKey on Aug 15, 2026)
   // ---------------------------------------------------------------------------
-  lounge("chase-sapphire-bos", "Chase Sapphire Lounge by The Club", "chase-sapphire", "BOS", "Terminals B/C", "Post-security, on the B–C connector"),
+  lounge("chase-sapphire-bos", "Chase Sapphire Lounge by The Club", "chase-sapphire", "BOS", "Terminals B/C", "Between gates B39 and B40, on the B–C connector"),
   lounge("chase-sapphire-dfw-d", "Chase Sapphire Lounge by The Club", "chase-sapphire", "DFW", "Terminal D", "Near gate D25", "Opened July 16, 2026; 18,000 sq ft with a whiskey lounge"),
   lounge("chase-sapphire-jfk-t4", "Chase Sapphire Lounge by The Club with Etihad Airways", "chase-sapphire", "JFK", "Terminal 4", undefined, "Operated with Etihad. Late-2026 reports say it is temporarily closed or at limited capacity; verify before visiting"),
   lounge("chase-sapphire-las", "Chase Sapphire Lounge by The Club", "chase-sapphire", "LAS", "Terminal 1, Concourse C", "Near gate C23, after security"),
   lounge("chase-sapphire-lga-b", "Chase Sapphire Lounge by The Club", "chase-sapphire", "LGA", "Terminal B", "After security, next to the Centurion Lounge"),
   lounge("chase-sapphire-phl-de", "Chase Sapphire Lounge by The Club", "chase-sapphire", "PHL", "Terminals D/E", "D/E connector, just past security"),
   lounge("chase-sapphire-phx-t4", "Chase Sapphire Lounge by The Club", "chase-sapphire", "PHX", "Terminal 4", "S1 concourse, on the left on the way to gates D11–D18 (past the first D gates)"),
-  lounge("chase-sapphire-san-t2", "Chase Sapphire Lounge by The Club", "chase-sapphire", "SAN", "Terminal 2 West", "After security"),
+  lounge("chase-sapphire-san-t2", "Chase Sapphire Lounge by The Club", "chase-sapphire", "SAN", "Terminal 2 West", "Level 3, near gate 47"),
   lounge("chase-sapphire-iad-etihad", "Etihad Lounge (Chase Sapphire partner)", "chase-sapphire", "IAD", "Concourse A", "Near gate A14", "Etihad-operated partner lounge open to Sapphire Reserve cardmembers; not a Chase-run lounge"),
 
   // ---------------------------------------------------------------------------
@@ -180,18 +180,18 @@ export const lounges: Lounge[] = [
   lounge("delta-sky-club-jfk-t4-a", "Delta Sky Club", "delta-sky-club", "JFK", "Terminal 4, Concourse A", "Near gate A8"),
   lounge("delta-sky-club-jfk-t4-b", "Delta Sky Club", "delta-sky-club", "JFK", "Terminal 4, Concourse B", "Near gate B31", "Sky Deck"),
   lounge("delta-sky-club-lga-c", "Delta Sky Club", "delta-sky-club", "LGA", "Terminal C", "Just past security, to the left of the checkpoint exit"),
-  lounge("delta-sky-club-bos-a", "Delta Sky Club", "delta-sky-club", "BOS", "Terminal A", "Main terminal", "BOS has multiple Delta clubs (Terminal A and its satellite); Delta One Lounge in Terminal E is separate"),
+  lounge("delta-sky-club-bos-a", "Delta Sky Club", "delta-sky-club", "BOS", "Terminal A", "Main terminal, across from gate A6", "BOS has multiple Delta clubs (Terminal A and its satellite); Delta One Lounge in Terminal E is separate"),
   lounge("delta-sky-club-lax-t2", "Delta Sky Club", "delta-sky-club", "LAX", "Terminal 2", "Mezzanine level"),
   lounge("delta-sky-club-lax-t3", "Delta Sky Club", "delta-sky-club", "LAX", "Terminal 3", "In the Sky Way corridor connecting Terminals 2 and 3"),
   lounge("delta-sky-club-sea-a", "Delta Sky Club", "delta-sky-club", "SEA", "Concourse A", "Near gate A11"),
-  lounge("delta-sky-club-slc-a", "Delta Sky Club", "delta-sky-club", "SLC", "Concourse A"),
-  lounge("delta-sky-club-slc-b", "Delta Sky Club", "delta-sky-club", "SLC", "Concourse B", undefined, "Opened Oct 28, 2025"),
+  lounge("delta-sky-club-slc-a", "Delta Sky Club", "delta-sky-club", "SLC", "Concourse A", "Just east of the Airport Plaza, around the corner from Starbucks"),
+  lounge("delta-sky-club-slc-b", "Delta Sky Club", "delta-sky-club", "SLC", "Concourse B", "Near gate B26", "Opened Oct 28, 2025"),
   lounge("delta-sky-club-sfo-t1", "Delta Sky Club", "delta-sky-club", "SFO", "Harvey Milk Terminal 1", "Near gate C3, immediately to the left after security"),
   lounge("delta-sky-club-ord-t5", "Delta Sky Club", "delta-sky-club", "ORD", "Terminal 5, Concourse M", "Between gates M11 and M14", "Showers available"),
   lounge("delta-sky-club-dca-b", "Delta Sky Club", "delta-sky-club", "DCA", "Terminal 2, Concourse B", "Above gate 15"),
   lounge("delta-sky-club-mco-4", "Delta Sky Club", "delta-sky-club", "MCO", "Terminal A/B, Airside 4", "Near gate 71"),
   lounge("delta-sky-club-mia-h", "Delta Sky Club", "delta-sky-club", "MIA", "Concourse H", "Airside in the H–J connector, left of the Concourse H security checkpoint"),
-  lounge("delta-sky-club-aus", "Delta Sky Club", "delta-sky-club", "AUS", "Barbara Jordan Terminal", "After security"),
+  lounge("delta-sky-club-aus", "Delta Sky Club", "delta-sky-club", "AUS", "Barbara Jordan Terminal", "Mezzanine level, near gate 4"),
   lounge("delta-sky-club-den-a", "Delta Sky Club", "delta-sky-club", "DEN", "Concourse A", "Center core of Concourse A, 4th floor; reached directly via the pedestrian bridge (A Bridge) from security", "Reopened March 4, 2026 at ~13,000 sq ft (nearly 3x larger)"),
   lounge("delta-sky-club-phl-de", "Delta Sky Club", "delta-sky-club", "PHL", "Terminals D/E", undefined, "Renovated Feb 2026; capacity doubled to 140+ seats. Note: Delta has no airport Sky Club at LAS yet (planned ~2029)"),
 
@@ -202,8 +202,8 @@ export const lounges: Lounge[] = [
   lounge("united-club-ord-b18", "United Club", "united-club", "ORD", "Terminal 1, Concourse B", "Near gate B18"),
   lounge("united-club-ord-c10", "United Club", "united-club", "ORD", "Terminal 1, Concourse C", "Near gate C10"),
   lounge("united-club-ord-t2", "United Club", "united-club", "ORD", "Terminal 2", "Near gate E7"),
-  lounge("united-club-ewr-c1", "United Club", "united-club", "EWR", "Terminal C", "C1 concourse", "Several United Clubs in Terminal C (C1, C2, C3)"),
-  lounge("united-club-ewr-c3", "United Club", "united-club", "EWR", "Terminal C", "C3 concourse"),
+  lounge("united-club-ewr-c1", "United Club", "united-club", "EWR", "Terminal C", "Near gate C74", "Several United Clubs in Terminal C (C1, C2, C3)"),
+  lounge("united-club-ewr-c3", "United Club", "united-club", "EWR", "Terminal C", "Near gate C123"),
   lounge("united-club-iah-e", "United Club", "united-club", "IAH", "Terminal E", "Between gates E11 and E12"),
   lounge("united-club-iah-c", "United Club", "united-club", "IAH", "Terminal C"),
   lounge("united-club-fly-iah-b", "United Club Fly", "united-club", "IAH", "Terminal B", "Near gates B12–B20", "Grab-and-go club concept"),
@@ -238,7 +238,7 @@ export const lounges: Lounge[] = [
   lounge("admirals-club-lga-b", "Admirals Club", "admirals-club", "LGA", "Terminal B"),
   lounge("admirals-club-phl-bc", "Admirals Club", "admirals-club", "PHL", "Terminals B/C"),
   lounge("admirals-club-phx-t4", "Admirals Club", "admirals-club", "PHX", "Terminal 4", "Above gates A7 and A9", "Terminal 4 has two more Admirals Clubs: between gates A19 and A21, and above gates B5 and B7"),
-  lounge("admirals-club-dca-t2", "Admirals Club", "admirals-club", "DCA", "Terminal 2"),
+  lounge("admirals-club-dca-t2", "Admirals Club", "admirals-club", "DCA", "Terminal 2", "Mezzanine level, near gate C24", "There's another Admirals Club near gate E46; the one in Concourse D is closed for renovation"),
 
   // ---------------------------------------------------------------------------
   // Alaska Lounges
@@ -246,11 +246,11 @@ export const lounges: Lounge[] = [
   lounge("alaska-lounge-sea-c", "Alaska Lounge", "alaska-lounge", "SEA", "Concourse C", "Mezzanine level"),
   lounge("alaska-lounge-sea-d", "Alaska Lounge", "alaska-lounge", "SEA", "Concourse D", "Near gate D1"),
   lounge("alaska-lounge-sea-n", "Alaska Lounge", "alaska-lounge", "SEA", "North Satellite (N gates)", undefined, "Largest Alaska Lounge; a new premium flagship at SEA is planned for 2027"),
-  lounge("alaska-lounge-pdx", "Alaska Lounge", "alaska-lounge", "PDX", "Main Terminal", "After security", "Opened June 4, 2026 (~14,000 sq ft); replaced the former Concourse B and C lounges"),
+  lounge("alaska-lounge-pdx", "Alaska Lounge", "alaska-lounge", "PDX", "Main Terminal", "Mezzanine level, near gate C4, just past B/C security", "Opened June 4, 2026 (~14,000 sq ft); replaced the former Concourse B and C lounges"),
   lounge("alaska-lounge-anc-c", "Alaska Lounge", "alaska-lounge", "ANC", "Concourse C", "Near gate C1"),
   lounge("alaska-lounge-sfo-t1", "Alaska Lounge", "alaska-lounge", "SFO", "Harvey Milk Terminal 1", "Across from gate B6", "Also accessible via Priority Pass ($15 co-pay)"),
   lounge("alaska-lounge-lax-t6", "Alaska Lounge", "alaska-lounge", "LAX", "Terminal 6", "Mezzanine level near gate 64"),
-  lounge("alaska-plumeria-lounge-hnl", "The Plumeria Lounge", "alaska-lounge", "HNL", "Terminal 1", "Third floor", "Hawaiian Airlines lounge included with Alaska Lounge membership"),
+  lounge("alaska-plumeria-lounge-hnl", "The Plumeria Lounge", "alaska-lounge", "HNL", "Terminal 1", "Third floor, near gate A18, by the Wiki Wiki stop", "Hawaiian Airlines lounge included with Alaska Lounge membership"),
 
   // ---------------------------------------------------------------------------
   // Plaza Premium Lounges
@@ -267,27 +267,30 @@ export const lounges: Lounge[] = [
   lounge("plaza-premium-hkg-gate1", "Plaza Premium Lounge (Gate 1)", "plaza-premium", "HKG", "Terminal 1", "Near gate 1", PP_NOTE),
   lounge("plaza-premium-hkg-gate35", "Plaza Premium Lounge (Gate 35)", "plaza-premium", "HKG", "Terminal 1", "Near gate 35", PP_NOTE),
   lounge("plaza-premium-hkg-gate60", "Plaza Premium Lounge (Gate 60)", "plaza-premium", "HKG", "Terminal 1", "Level 7, near gate 60", `${PP_NOTE}; open 6:00am–1:00am`),
-  lounge("plaza-premium-sin-t1", "Plaza Premium Lounge", "plaza-premium", "SIN", "Terminal 1", "Transit area", PP_NOTE),
-  lounge("plaza-premium-yyz-t1-intl", "Plaza Premium Lounge (International)", "plaza-premium", "YYZ", "Terminal 1", "International departures", PP_NOTE),
-  lounge("plaza-premium-yyz-t1-domestic", "Plaza Premium Lounge (Domestic)", "plaza-premium", "YYZ", "Terminal 1", "Domestic departures", PP_NOTE),
-  lounge("plaza-premium-yyz-t3-intl", "Plaza Premium Lounge (International)", "plaza-premium", "YYZ", "Terminal 3", "International departures", PP_NOTE),
-  lounge("plaza-premium-yyz-t3-transborder", "Plaza Premium Lounge (Transborder)", "plaza-premium", "YYZ", "Terminal 3", "U.S. departures gates", PP_NOTE),
+  lounge("plaza-premium-sin-t1", "Plaza Premium Lounge", "plaza-premium", "SIN", "Terminal 1", "Level 3, near gate C1", PP_NOTE),
+  closedLounge(
+    lounge("plaza-premium-yyz-t1-intl", "Plaza Premium Lounge (International)", "plaza-premium", "YYZ", "Terminal 1", "Level 3, opposite gate E77", "Closed since Dec 27, 2025, with no reopening date. The airport sends its guests to the domestic lounge near gate D20"),
+    { from: "2025-12-27" },
+  ),
+  lounge("plaza-premium-yyz-t1-domestic", "Plaza Premium Lounge (Domestic)", "plaza-premium", "YYZ", "Terminal 1", "Level 3, near gate D20", PP_NOTE),
+  lounge("plaza-premium-yyz-t3-intl", "Plaza Premium Lounge (International)", "plaza-premium", "YYZ", "Terminal 3", "Near gate C32, one level up by elevator", PP_NOTE),
+  lounge("plaza-premium-yyz-t3-transborder", "Plaza Premium Lounge (Transborder)", "plaza-premium", "YYZ", "Terminal 3", "Near gate A10, past duty free", PP_NOTE),
 
   // ---------------------------------------------------------------------------
   // Escape Lounges (US)
   // ---------------------------------------------------------------------------
-  lounge("escape-msp-t1", "Escape Lounge – The Centurion Studio Partner", "escape", "MSP", "Terminal 1", "Mezzanine level", "Amex Platinum access; most US Escape Lounges joined Priority Pass in 2024 (check the Priority Pass app for this one)"),
+  lounge("escape-msp-t1", "Escape Lounge – The Centurion Studio Partner", "escape", "MSP", "Terminal 1", "Mezzanine level, above the entrance to Concourse E", "Amex Platinum access; most US Escape Lounges joined Priority Pass in 2024 (check the Priority Pass app for this one)"),
   lounge("escape-phx-t3", "Escape Lounge", "escape", "PHX", "Terminal 3", "Level 4, airside between the E and F gates", PP_NOTE),
   lounge("escape-phx-t4", "Escape Lounge – The Centurion Studio Partner", "escape", "PHX", "Terminal 4", "Concourse B, level 3, across from gate B22", "Shares its entrance with The Centurion Lounge. Not in Priority Pass"),
-  lounge("escape-cvg-b", "Escape Lounge – The Centurion Studio Partner", "escape", "CVG", "Concourse B", undefined, PP_NOTE),
-  lounge("escape-bdl-a", "Escape Lounge – The Centurion Studio Partner", "escape", "BDL", "Terminal A", undefined, PP_NOTE),
-  lounge("escape-smf-a", "Escape Lounge", "escape", "SMF", "Terminal A", undefined, PP_NOTE),
-  lounge("escape-smf-b", "Escape Lounge", "escape", "SMF", "Terminal B", undefined, PP_NOTE),
+  lounge("escape-cvg-b", "Escape Lounge – The Centurion Studio Partner", "escape", "CVG", "Concourse B", "Mezzanine level, near gate B12", PP_NOTE),
+  lounge("escape-bdl-a", "Escape Lounge – The Centurion Studio Partner", "escape", "BDL", "Terminal A", "Past security, near gate 1", PP_NOTE),
+  lounge("escape-smf-a", "Escape Lounge", "escape", "SMF", "Terminal A", "Near gate A10", PP_NOTE),
+  lounge("escape-smf-b", "Escape Lounge", "escape", "SMF", "Terminal B", "Just past security, on the left", PP_NOTE),
 
   // ---------------------------------------------------------------------------
   // Airspace
   // ---------------------------------------------------------------------------
-  lounge("airspace-san-t2", "Airspace Lounge", "airspace", "SAN", "Terminal 2", "After security", `${PP_NOTE}. Recent reports say it has been rebranded as an Aspire Lounge`),
+  lounge("airspace-san-t2", "Airspace Lounge", "airspace", "SAN", "Terminal 2", "Between gates 23 and 33, in the corridor to Terminal 2 West", `${PP_NOTE}. Recent reports say it has been rebranded as an Aspire Lounge`),
 
   // ---------------------------------------------------------------------------
   // Priority Pass lounges — United States
@@ -298,7 +301,7 @@ export const lounges: Lounge[] = [
   lounge("pp-atl-minute-suites-b", "Minute Suites", "priority-pass", "ATL", "Concourse B", undefined, "Private suites; 1 hour via Priority Pass"),
   lounge("pp-atl-minute-suites-e", "Minute Suites", "priority-pass", "ATL", "Concourse E", undefined, "Private suites; 1 hour via Priority Pass"),
   lounge("pp-atl-minute-suites-f", "Minute Suites", "priority-pass", "ATL", "Concourse F", undefined, "Private suites; 1 hour via Priority Pass"),
-  lounge("pp-bos-air-france-e", "Air France Lounge", "priority-pass", "BOS", "Terminal E", undefined, "Priority Pass participation has varied; verify in app"),
+  lounge("pp-bos-air-france-e", "Air France Lounge", "priority-pass", "BOS", "Terminal E", "Near gate E4, up the lounge elevator or stairs", "Priority Pass participation has varied; verify in app"),
   lounge("pp-bwi-the-club-d", "The Club BWI", "priority-pass", "BWI", "Concourse D", "Near gate D10"),
   lounge("pp-clt-the-club-a", "The Club CLT", "priority-pass", "CLT", "Concourse A", "Just before gates A21 and A22, on the left as you walk toward gates A21–A29", "Showers no longer included with access from July 1, 2026"),
   lounge("pp-clt-minute-suites", "Minute Suites", "priority-pass", "CLT", "Atrium", "Main Atrium between Concourses B and C, next to the food court", "Private suites; 1 hour via Priority Pass"),
@@ -323,7 +326,7 @@ export const lounges: Lounge[] = [
   lounge("pp-sea-the-club-s", "The Club SEA", "priority-pass", "SEA", "South Satellite (S gates)", "Mezzanine level, above gate S9", "Showers available. S Concourse construction closure was postponed; open as of Nov 2026, check before visiting"),
   lounge("pp-sfo-the-club-t1", "The Club SFO", "priority-pass", "SFO", "Harvey Milk Terminal 1", "Just before gate B4, Boarding Area B, after security"),
   lounge("pp-sfo-british-airways-intl", "British Airways Lounge", "priority-pass", "SFO", "International Terminal A", undefined, "Priority Pass access mornings only (approx. 5:00–11:30am)"),
-  lounge("pp-sjc-the-club-a", "The Club SJC", "priority-pass", "SJC", "Terminal A", "Near gate A8"),
+  lounge("pp-sjc-the-club-a", "The Club SJC", "priority-pass", "SJC", "Terminal A", "Third floor, near gate A15"),
 
   // ---------------------------------------------------------------------------
   // Priority Pass lounges — International hubs
@@ -333,16 +336,16 @@ export const lounges: Lounge[] = [
     lounge("pp-lhr-club-aspire-t3", "Club Aspire", "priority-pass", "LHR", "Terminal 5", "To the left of gate A18, main departure building (5A)", "Temporarily closed for refurbishment (reported Nov 2, 2026–Apr 16, 2027), due to reopen as a No1 Lounge. Terminal 3's Club Aspire became My Lounge in July 2025"),
     { from: "2026-11-02", until: "2027-04-16", untilLabel: "Apr 16, 2027 (reported)" },
   ),
-  lounge("pp-cdg-star-alliance-t1", "Star Alliance Lounge", "priority-pass", "CDG", "Terminal 1", "Airside"),
-  lounge("pp-fra-priority-lounge-t3", "Priority Lounge", "priority-pass", "FRA", "Terminal 3", "Level 5", "Terminal 3 opened April 2026; open approx. 6:15am–9:15pm"),
-  lounge("pp-ams-aspire-26", "Aspire Lounge 26", "priority-pass", "AMS", "Main terminal (Schengen)", "Lounge 26"),
-  lounge("pp-ams-aspire-41", "Aspire Lounge 41", "priority-pass", "AMS", "Main terminal (non-Schengen)", "Lounge 41", "Verify current Priority Pass participation"),
+  lounge("pp-cdg-star-alliance-t1", "Star Alliance Lounge", "priority-pass", "CDG", "Terminal 1", "Upper floor, to the right after security"),
+  lounge("pp-fra-priority-lounge-t3", "Priority Lounge", "priority-pass", "FRA", "Terminal 3", "Level 5, up from the non-Schengen Marketplace by the J gates", "Terminal 3 opened April 2026; open approx. 6:15am–9:15pm"),
+  lounge("pp-ams-aspire-26", "Aspire Lounge 26", "priority-pass", "AMS", "Main terminal (Schengen)", "Upstairs in Lounge 1, after Departures 1 security"),
+  lounge("pp-ams-aspire-41", "Aspire Lounge 41", "priority-pass", "AMS", "Main terminal (non-Schengen)", "Level 3 of Lounge 2 (Panorama Deck), by Pier E", "Verify current Priority Pass participation"),
   lounge("pp-dxb-marhaba-t1", "marhaba Lounge", "priority-pass", "DXB", "Terminal 1", "Concourse D"),
-  lounge("pp-dxb-ahlan-business-t1", "Ahlan Business Lounge", "priority-pass", "DXB", "Terminal 1", "Concourse D"),
-  lounge("pp-nrt-kocoo-t2", "I.A.S.S Superior Lounge -KoCoo-", "priority-pass", "NRT", "Terminal 2", "4th floor, airside international departures", "2-hour maximum stay; ANA and KAL lounges no longer in Priority Pass"),
-  lounge("pp-sin-sats-premier-t1", "SATS Premier Lounge", "priority-pass", "SIN", "Terminal 1", "Transit area"),
-  lounge("pp-sin-marhaba-t1", "Marhaba Lounge", "priority-pass", "SIN", "Terminal 1", "Transit area"),
-  lounge("pp-sin-sats-premier-t3", "SATS Premier Lounge", "priority-pass", "SIN", "Terminal 3", "Transit area"),
-  lounge("pp-cun-mera-t3", "Mera Business Lounge", "priority-pass", "CUN", "Terminal 3", undefined, "Priority Pass participation reported inconsistently; verify in app"),
-  lounge("pp-mex-grand-lounge-elite-t1", "The Grand Lounge Elite", "priority-pass", "MEX", "Terminal 1", "International departures"),
+  lounge("pp-dxb-ahlan-business-t1", "Ahlan Business Lounge", "priority-pass", "DXB", "Terminal 1", "Level 2 of Concourse D, above the departure gates"),
+  lounge("pp-nrt-kocoo-t2", "I.A.S.S Superior Lounge -KoCoo-", "priority-pass", "NRT", "Terminal 2", "Main building, 4th floor, by the elevator near the north passport control", "2-hour maximum stay; ANA and KAL lounges no longer in Priority Pass"),
+  lounge("pp-sin-sats-premier-t1", "SATS Premier Lounge", "priority-pass", "SIN", "Terminal 1", "Upstairs, first escalator on the left after immigration"),
+  lounge("pp-sin-marhaba-t1", "Marhaba Lounge", "priority-pass", "SIN", "Terminal 1", "Level 3, above departure immigration: turn right and go up one level"),
+  lounge("pp-sin-sats-premier-t3", "SATS Premier Lounge", "priority-pass", "SIN", "Terminal 3", "Level 3, left after immigration and up the first escalator"),
+  lounge("pp-cun-mera-t3", "Mera Business Lounge", "priority-pass", "CUN", "Terminal 3", "Upper floor, near gate C17", "Priority Pass participation reported inconsistently; verify in app"),
+  lounge("pp-mex-grand-lounge-elite-t1", "The Grand Lounge Elite", "priority-pass", "MEX", "Terminal 1", "International departures, near gate 19, down the escalators in waiting area H"),
 ];

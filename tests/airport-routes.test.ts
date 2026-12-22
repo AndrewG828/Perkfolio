@@ -2,11 +2,11 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
-import { airportNav } from "../src/shared/data/airport-nav";
+import { airportNav, type AirportNav } from "../src/shared/data/airport-nav";
 import { gateOf, loungesAt } from "../src/shared/lib/lounge-access";
-import { linkKey, parseGate, routeTo, zoneForLounge, zonesForGate, type Origin, type ParsedGate } from "../src/shared/lib/wayfinding";
-import { cellAt, isWalkable, rasterize, terminalRings, walkGrid, type Pt, type WalkGrid } from "../src/shared/lib/walkable";
-import { gatePoint, loungePoint, prepareMapStep, routeGeometry, trainStations, zoneAt, zoneMarkers, type AirportMapData } from "../src/shared/lib/airport-map";
+import { linkKey, parseGate, routeTo, WALK_PACE, zoneForLounge, zonesForGate, type Origin, type ParsedGate } from "../src/shared/lib/wayfinding";
+import { cellAt, isWalkable, rasterize, terminalHoles, terminalRings, walkGrid, type Pt, type WalkGrid } from "../src/shared/lib/walkable";
+import { gatePoint, isInZone, loungePoint, prepareMapStep, routeGeometry, trainStations, zoneAt, zoneMarkers, type AirportMapData } from "../src/shared/lib/airport-map";
 
 /**
  * Every pre-built airport map with wayfinding data, from security, from each zone, from every gate OSM has (each
@@ -24,6 +24,9 @@ import { gatePoint, loungePoint, prepareMapStep, routeGeometry, trainStations, z
 const dir = join(__dirname, "..", "public", "airport-maps");
 /** Longest allowed connector: LAX's Midfield Satellite tunnel to Tom Bradley is about 280 m on the map. */
 const MAX_CONNECTOR = 300;
+/** A walkway the nav data names ("the underground walkway") can be as long as its minutes say (Heathrow's satellites). */
+const walkwayLimits = (nav: AirportNav) =>
+  new Map(nav.links.flatMap((l) => (l.mode === "walk" && l.via ? [[linkKey(l.a, l.b), Math.max(MAX_CONNECTOR, l.minutes * WALK_PACE)] as const] : [])));
 
 const dist = (a: Pt, b: Pt) => Math.hypot(a[0] - b[0], a[1] - b[1]);
 const length = (pts: Pt[]) => pts.slice(1).reduce((s, p, i) => s + dist(pts[i], p), 0);
@@ -80,6 +83,34 @@ function roomNear(g: WalkGrid, p: Pt, r: number): number {
   return m;
 }
 
+/**
+ * True in the middle of a corridor that goes on both ways (San Jose's gates 29 to 36 are along one 10 m wide): not in a
+ * stub, which ends. Without the floor right around the point, two good-sized parts of the building are left near it.
+ */
+function inCorridor(g: WalkGrid, p: Pt): boolean {
+  const i = cellAt(g, p);
+  if (i < 0 || g.room[i] < roomNear(g, p, 12) - 1.5) return false;
+  const [c0, r0] = [i % g.cols, Math.floor(i / g.cols)];
+  const from = (j: number) => Math.hypot((j % g.cols) - c0, Math.floor(j / g.cols) - r0) * g.cell;
+  const seen = new Set<number>();
+  let parts = 0;
+  const R = Math.ceil(60 / g.cell);
+  for (let y = r0 - R; y <= r0 + R; y++)
+    for (let x = c0 - R; x <= c0 + R; x++) {
+      const todo = [y * g.cols + x];
+      let size = 0;
+      while (todo.length) {
+        const j = todo.pop()!;
+        if (seen.has(j) || !g.walk[j] || g.room[j] < 1 || from(j) > 60 || from(j) <= g.room[i] + 4) continue;
+        seen.add(j);
+        size++;
+        todo.push(j - 1, j + 1, j - g.cols, j + g.cols);
+      }
+      if (size * g.cell ** 2 >= 200) parts++;
+    }
+  return parts >= 2;
+}
+
 /** Degrees between two directions (0 the same way, 180 straight back). */
 function angle(u: Pt, v: Pt): number {
   const [lu, lv] = [Math.hypot(u[0], u[1]), Math.hypot(v[0], v[1])];
@@ -108,7 +139,7 @@ for (const code of maps) {
     assert.ok(g, "map has terminal outlines");
     // The real outlines (the walkable grid is a cell wider all round).
     const inside = new Uint8Array(g.cols * g.rows);
-    for (const rs of terminalRings(data)) rasterize(g, rs, inside, 1);
+    terminalRings(data).forEach((rs, i) => rasterize(g, rs, inside, 1, terminalHoles(data)[i]));
     const inOutline = (p: Pt) => inside[cellAt(g, p)] === 1;
     /** Well inside the building: as far from the real wall as `want` meters, or nearly as far as it's wide there. */
     const wellInside = (p: Pt, want: number, r: number) => isWalkable(g, p) && g.room[cellAt(g, p)] >= Math.min(want, roomNear(g, p, r) - 2);
@@ -118,10 +149,10 @@ for (const code of maps) {
       const p = loungePoint(data, nav, l);
       // As roomy as the building within 50 m allows: never in a jet bridge or a gate's stub off the concourse.
       assert.ok(p && wellInside(p, 6, 50), `${l.id} pin at ${p} is on a wall, in a stub or outside`);
-      // By its gate, when the gate is on the map (Heathrow's lounges too, whose terminals have no gate rules).
+      // By its gate, when the gate is on the map.
       const gate = gateOf(l);
       const zone = zoneForLounge(nav, l);
-      const at = gate && zone ? gatePoint(data, zone, gate) : null;
+      const at = gate && zone ? gatePoint(data, nav, zone, gate) : null;
       if (at) assert.ok(dist(p, at) <= 60, `${l.id} is ${Math.round(dist(p, at))} m from gate ${gate}`);
     }
     for (const m of zoneMarkers(data, nav)) assert.ok(wellInside(m.p, 8, 20), `${m.zone.id} middle at ${m.p} is on a wall or outside`);
@@ -150,6 +181,7 @@ for (const code of maps) {
     }
 
     const walkLinks = new Set(nav.links.filter((l) => l.mode === "walk").map((l) => linkKey(l.a, l.b)));
+    const limits = walkwayLimits(nav);
     const stations = nav.zones.flatMap((z) => trainStations(data, nav, z));
     /** Meters of a polyline over the buildings' real outlines, but for its runs out of (or into) the buildings at its ends. */
     const overBuildings = (pts: Pt[]) => {
@@ -159,18 +191,21 @@ for (const code of maps) {
     };
     const crossings = new Map<string, string>();
     let [walked, outside, nearWall, rides, ridesAtMarker, slowest] = [0, 0, 0, 0, 0, 0];
+    /** Along a wall: within 3 m of it, or in a corridor too narrow for that (San Jose's), nearer it than the middle. */
+    const alongWall = (p: Pt) => g.room[cellAt(g, p)] < 3 && g.room[cellAt(g, p)] < 0.45 * roomNear(g, p, 9);
     for (const { origin, name, to } of origins) {
       for (const l of to) {
         const route = routeTo(nav, origin, l);
-        if (!route) continue;
+        // No way is drawn to a lounge you can't get to (from another of Heathrow's terminals).
+        if (!route || (route.offLimits && !routeGeometry(data, nav, origin, route, l).segments.length)) continue;
         const t0 = performance.now();
         const geo = routeGeometry(data, nav, origin, route, l);
         slowest = Math.max(slowest, performance.now() - t0);
         const where = `${name} → ${l.id}`;
         for (const p of [geo.start, geo.end]) assert.ok(p && isWalkable(g, p), `${where}: end point ${p} is outside`);
         // The start is in the zone you said (at your gate, or its middle when the gate isn't on the map).
-        if (origin.kind === "gate") assert.equal(zoneAt(data, nav, geo.start!), origin.zone, `${where}: starts in ${zoneAt(data, nav, geo.start!)} at ${geo.start}`);
-        if (origin.kind === "gate" && geo.startAt !== "zone") assert.ok(wellInside(geo.start!, 6, 50), `${where}: You at ${geo.start} is on a wall or in a stub`);
+        if (origin.kind === "gate") assert.ok(isInZone(data, nav, geo.start!, origin.zone), `${where}: starts in ${zoneAt(data, nav, geo.start!)} at ${geo.start}`);
+        if (origin.kind === "gate" && geo.startAt !== "zone") assert.ok(wellInside(geo.start!, 6, 50) || inCorridor(g, geo.start!), `${where}: You at ${geo.start} is on a wall or in a stub`);
         geo.segments.forEach((s, i) => {
           if (s.mode === "walk" || s.mode === "connector" || s.mode === "seam") return;
           const [prev, next] = [geo.segments[i - 1], geo.segments[i + 1]];
@@ -206,9 +241,11 @@ for (const code of maps) {
         for (const s of geo.segments) {
           if (s.mode === "connector") {
             const [a, b] = [s.pts[0], s.pts[s.pts.length - 1]];
-            assert.ok(dist(a, b) <= MAX_CONNECTOR, `${where}: ${Math.round(dist(a, b))} m connector`);
             const [za, zb] = [zoneAt(data, nav, a), zoneAt(data, nav, b)];
             assert.ok(za && zb, `${where}: connector end outside every zone`);
+            assert.ok(dist(a, b) <= (limits.get(linkKey(za, zb)) ?? MAX_CONNECTOR), `${where}: ${Math.round(dist(a, b))} m connector`);
+            // It leaves from the concourse, not from a jet bridge.
+            for (const p of [a, b]) assert.ok(wellInside(p, 4, 20), `${where}: the walkway starts or ends in a jet bridge at ${p.map(Math.round)}`);
             if (za !== zb) assert.ok(walkLinks.has(linkKey(za, zb)), `${where}: connector between ${za} and ${zb}, which have no walkway`);
             // One walkway, one place, whatever the route.
             const key = [za, zb].sort().join("|");
@@ -232,7 +269,7 @@ for (const code of maps) {
                 routeWalked++;
                 run = inOutline(p) ? 0 : run + 1;
                 if (run) outside++;
-                if (g.room[cellAt(g, p)] < 3) {
+                if (alongWall(p)) {
                   nearWall++;
                   routeNear++;
                 }
@@ -247,7 +284,7 @@ for (const code of maps) {
       }
     }
     assert.ok(outside / Math.max(walked, 1) < 0.02, `${((100 * outside) / walked).toFixed(1)}% of the walking is outside the real outlines`);
-    assert.ok(nearWall / Math.max(walked, 1) < 0.1, `${((100 * nearWall) / walked).toFixed(1)}% of the walking is within 3 m of a wall`);
+    assert.ok(nearWall / Math.max(walked, 1) < 0.1, `${((100 * nearWall) / walked).toFixed(1)}% of the walking is along a wall`);
     assert.ok(ridesAtMarker <= Math.max(2, rides * 0.01), `${ridesAtMarker} of ${rides} rides start at the You marker or end on the pin`);
     // Once the map is prepared, a route is quick (no grid-wide search while the page renders).
     assert.ok(slowest < 150, `slowest route took ${Math.round(slowest)} ms`);

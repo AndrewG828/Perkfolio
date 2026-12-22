@@ -3,7 +3,8 @@ import { projector, type OsmElement } from "../src/shared/lib/osm-airport";
 /**
  * Which buildings make up an airport's terminals, for airports whose map is built from Overture data (it keeps every
  * building but not OpenStreetMap's "aeroway=terminal" tag): the buildings gates are at, the ones named like a terminal
- * next to them, and the halls and connectors that touch those. Per-airport exceptions are listed by OpenStreetMap id.
+ * next to them or as big as one, and the halls and connectors that touch those. What this gets wrong at one airport
+ * goes in map-fixes.ts.
  */
 
 type Pt = [number, number];
@@ -14,15 +15,17 @@ interface Building {
   rings: Pt[][];
   box: [number, number, number, number];
   area: number;
+  /** Gates this is the closest building to. */
   gates: number;
+  /** Gates it's close to, whatever stands between (a canopy, a walkway). */
+  near: number;
 }
-
-/** Buildings to add or leave out, by OpenStreetMap id ("w123", "r123"), where the rule below gets it wrong. */
-export const TERMINAL_EXCEPTIONS: Record<string, { add?: string[]; drop?: string[] }> = {};
 
 const TERMINAL_NAME = /\b(terminal|concourse|pier|satellite|gates?|airside|boarding area|flugsteig|halle?)\b/i;
 const PART_NAME = /\b(ticketing|baggage|bag claim|customs|arrivals?|departures?|lobby|atrium|connector|security|rotunda|check-?in|main hall|skywalk|walkway|bridge)\b/i;
 const NOT_TERMINAL = /\b(parking|garage|cargo|freight|fedex|ups|dhl|executive|fbo|hotel|cruise|ferry|bus|coach|rental|fire|police|maintenance|catering|hangar|airmail|post|private|general aviation|signature|warehouse|office|hall of|town hall|city hall|station)\b/i;
+/** "Terminal C" and nothing more: a terminal even when no gate is mapped at it (Monterrey's). */
+const IS_TERMINAL = /^(?:passenger |finger )?terminal [0-9a-z]{1,2}$/i;
 const NOT_CLASS = new Set(["parking", "garage", "hotel", "hangar", "warehouse", "house", "residential", "apartments", "retail", "industrial", "train_station", "roof", "shed", "storage_tank", "carport", "school", "church", "office"]);
 
 const inRing = ([x, y]: Pt, r: Pt[]) => {
@@ -60,7 +63,7 @@ export function terminalBuildings(code: string, elements: OsmElement[]): OsmElem
     if (!boxesNear(box, gateBox, 700)) continue;
     const area = rings.reduce((s, r) => s + Math.abs(r.reduce((t, [x, y], i) => t + x * r[(i + 1) % r.length][1] - r[(i + 1) % r.length][0] * y, 0)) / 2, 0);
     if (area < 60) continue;
-    all.push({ e, id: e.tags.osm ?? "", name: e.tags.name ?? "", rings, box, area, gates: 0 });
+    all.push({ e, id: e.tags.osm ?? "", name: e.tags.name ?? "", rings, box, area, gates: 0, near: 0 });
   }
   // Each gate counts for the building it's at.
   for (const g of gates) {
@@ -68,14 +71,19 @@ export function terminalBuildings(code: string, elements: OsmElement[]): OsmElem
     for (const b of all) {
       if (!boxesNear(b.box, [g[0], g[1], g[0], g[1]], 25)) continue;
       const d = distance(g, b);
+      if (d < 25) b.near++;
       if (d < best.d || (d === best.d && best.b && b.area < best.b.area)) best = { d, b };
     }
     if (best.b) best.b.gates++;
   }
-  const rule = TERMINAL_EXCEPTIONS[code] ?? {};
-  const drop = new Set(rule.drop ?? []);
-  const bad = (b: Building) => drop.has(b.id) || NOT_TERMINAL.test(b.name) || NOT_CLASS.has(b.e.tags!.building);
-  const picked = new Set<Building>(all.filter((b) => (rule.add ?? []).includes(b.id) || (!bad(b) && (b.gates >= 2 || (b.gates === 1 && (b.area > 800 || TERMINAL_NAME.test(b.name)))))));
+  const bad = (b: Building) => NOT_TERMINAL.test(b.name) || (NOT_CLASS.has(b.e.tags!.building) && !(b.near >= 2 && TERMINAL_NAME.test(b.name)));
+  const picked = new Set<Building>(
+    all.filter(
+      (b) =>
+        !bad(b) &&
+        (b.gates >= 2 || (b.gates === 1 && (b.area > 800 || TERMINAL_NAME.test(b.name))) || (b.near >= 2 && TERMINAL_NAME.test(b.name)) || (b.area >= 5000 && IS_TERMINAL.test(b.name.trim()))),
+    ),
+  );
   for (let grew = true; grew; ) {
     grew = false;
     for (const b of all) {

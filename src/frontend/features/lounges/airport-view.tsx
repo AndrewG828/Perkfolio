@@ -1,9 +1,10 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useSearchParams } from "next/navigation";
 import { ExternalLink } from "lucide-react";
+import type { AirportNav } from "@/shared/data/airport-nav";
 import type { Lounge, LoungeNetwork } from "@/shared/data/types";
 import { loungeNetworks } from "@/shared/data/networks";
 import { osmEmbedUrl, osmLink } from "@/shared/data/airport-geo";
@@ -17,30 +18,39 @@ import {
   terminalsAt,
   type LoungeAccessGrant,
 } from "@/shared/lib/lounge-access";
+import { rankMeasured } from "@/shared/lib/measured-route";
+import { resolvePlace } from "@/shared/lib/place-search";
 import {
   isConnected,
   linkKey,
-  navFor,
   rankByDistance,
-  resolveOrigin,
   routeTo,
   nearestNeedsOrigin,
   terminalsSeparate,
   zoneForLounge,
   type Origin,
 } from "@/shared/lib/wayfinding";
+import { shortCardName } from "@/shared/lib/card-name";
 import { isoDate } from "@/shared/lib/dates";
 import { useHydrated } from "@/frontend/state/wallet-store";
 import { cn } from "@/shared/lib/format";
 import { AccessPicker, useAccessSelection } from "./access-picker";
 import { LoungeRow } from "./lounge-row";
-import { AirportMap } from "./airport-map";
-import { DirectionsPanel } from "./directions-panel";
+import { LoungeMap } from "./lounge-map";
+import { WayDetails, WayList, WayStrip, type LoungeWay, type WayGroup, type WayState } from "./lounge-ways";
+import { MapAppsPanel } from "./map-apps-panel";
+import { PlacePicker } from "./place-picker";
 import { TerminalMap, type MapRoute, type MapRow } from "./terminal-map";
+import { useAirportMap, useMeasuredRoutes } from "./use-airport-map";
+import { useLocation, type Spot } from "./use-location";
 
-/** One airport: terminal map of its lounges, which ones your cards open, the real map, and the full list. */
-export function AirportView({ code }: { code: string }) {
+/**
+ * One airport: say where you are and see the closest lounges, with the way to any of them on a 3D map; then which ones
+ * your cards open, the concourse overview and the full list.
+ */
+export function AirportView({ code, nav, photo }: { code: string; nav: AirportNav | null; photo?: ReactNode }) {
   const airport = airportByCode.get(code)!;
+  const miles = airport.country === "United States";
   const access = useAccessSelection();
   const hydrated = useHydrated();
   const [onlyMine, setOnlyMine] = useState(false);
@@ -54,7 +64,7 @@ export function AirportView({ code }: { code: string }) {
   const closed = (l: Lounge) => isClosed(l, today);
 
   const groups = useMemo(() => terminalsAt(code), [code]);
-  const all = groups.flatMap((g) => g.lounges);
+  const all = useMemo(() => groups.flatMap((g) => g.lounges), [groups]);
   const selectedKey = access.selected.map((c) => c.id).join(",");
   const grants = useMemo(() => {
     const m = new Map<string, LoungeAccessGrant[]>();
@@ -78,11 +88,13 @@ export function AirportView({ code }: { code: string }) {
   const embed = osmEmbedUrl(code);
   const others = bigAirports.filter((a) => a.code !== code).slice(0, 12);
 
-  // --- Directions -------------------------------------------------------------------------------------------
+  // --- Where you are, and where to ---------------------------------------------------------------------------
   const params = useSearchParams();
-  const nav = navFor(code);
   const [from, setFrom] = useState(() => params.get("from") ?? "");
   const [toId, setToId] = useState(() => params.get("to") ?? "");
+  /** An exact spot, tapped on the map or from the phone. It stays here: the address bar only gets a tapped gate or zone. */
+  const [spot, setSpot] = useState<Spot | null>(null);
+  const [step, setStep] = useState<number | null>(null);
   useEffect(() => {
     // Keep the route in the URL (shareable) without a navigation.
     const sp = new URLSearchParams(window.location.search);
@@ -95,43 +107,120 @@ export function AirportView({ code }: { code: string }) {
   }, [from, toId]);
 
   // Memoized on what was typed (the map redraws its route only when the origin or route really changes).
-  const resolved = useMemo(() => (nav ? resolveOrigin(nav, from) : null), [nav, from]);
-  // Until the traveler gives a gate, show the route from security so directions are always visible.
-  const origin = useMemo<Origin | null>(() => (nav ? (resolved?.ok ? resolved.origin : { kind: "landside" }) : null), [nav, resolved]);
-  const fromSecurityDefault = Boolean(nav) && !resolved?.ok;
+  const resolved = useMemo(() => (nav ? resolvePlace(nav, from, all) : null), [nav, from, all]);
+  // Until the traveler says where they are, routes start at security so there's always a way to show.
+  const origin = useMemo<Origin | null>(() => {
+    if (!nav) return null;
+    if (spot) return { kind: "gate", zone: spot.zone, gate: spot.gate ?? undefined, at: spot.at };
+    return resolved?.ok ? resolved.origin : { kind: "landside" };
+  }, [nav, resolved, spot]);
+  const known = Boolean(spot || resolved?.ok);
+  const zoneName = (id: string) => nav?.zones.find((z) => z.id === id)?.name ?? id;
+  const label = spot
+    ? `${spot.source === "phone" ? "Your location" : spot.gate ? `Gate ${spot.gate.label}` : "Your spot"} · ${zoneName(spot.zone)}`
+    : resolved?.ok
+      ? resolved.label
+      : null;
   // Before you say where you are, at an airport with more than one checkpoint (or terminals that aren't connected after
   // security), each lounge is timed from its own checkpoint and they tie: the first one isn't "nearest".
-  const nearestUnknown = Boolean(nav && origin?.kind === "landside" && nearestNeedsOrigin(nav));
+  const nearestUnknown = Boolean(nav && origin?.kind === "landside" && !origin.zone && nearestNeedsOrigin(nav));
   const separate = Boolean(nav && terminalsSeparate(nav));
-  const isOpen = (l: Lounge) => !closed(l) && (grants.get(l.id)?.length ?? 0) > 0;
-  // Closed lounges are never ranked or picked for you (you can still choose one to see where it is).
-  const ranked =
-    nav && origin
-      ? rankByDistance(
-          nav,
-          origin,
-          all.filter((l) => !closed(l)),
-        ).map((r) => ({ ...r, open: isOpen(r.lounge) }))
-      : [];
+  const stateOf = (l: Lounge): WayState => (closed(l) ? "closed" : !checking || !hydrated ? "any" : (grants.get(l.id)?.length ?? 0) > 0 ? "open" : "no");
+
+  /** The lounge they picked, if any. */
   const explicit = all.find((l) => l.id === toId) ?? null;
-  const firstOpenToAll = all.find((l) => !closed(l)) ?? null;
+  /** A change of place keeps the lounge you chose while you can still walk to it; from elsewhere it's back to the closest. */
+  const moved = (zone?: string) => {
+    setStep(null);
+    if (!explicit || !known || !nav || !zone) return;
+    if (routeTo(nav, { kind: "zone", zone }, explicit)?.reclearsSecurity ?? true) setToId("");
+  };
+
+  // Every lounge's way, measured on the map once it's here; our own estimates until then, or without one.
+  const map = useAirportMap(code, nav);
+  const measured = useMeasuredRoutes(map.data, nav, origin, all);
+  const pending = Boolean(map.data && !measured);
+  const locating = useLocation(code, map.data, nav, miles, (s) => {
+    setSpot(s);
+    setFrom("");
+    moved(s.zone);
+  });
+
+  // Closest first. Closed lounges are never ranked or picked for you (you can still choose one to see where it is).
+  const openToday = all.filter((l) => !closed(l));
+  const ranked: Lounge[] =
+    nav && origin
+      ? measured
+        ? rankMeasured(openToday.flatMap((l) => measured.get(l.id) ?? [])).map((m) => m.lounge)
+        : rankByDistance(nav, origin, openToday).map((r) => r.lounge)
+      : [];
+  const order = nearestUnknown ? all.filter((l) => ranked.includes(l)) : ranked;
+  const seen = order.filter(visible);
+  const mine = seen.filter((l) => stateOf(l) !== "no");
+  const rest = seen.filter((l) => stateOf(l) === "no");
+  /** Ones the ranking leaves out: in terminals you can't use from yours (Heathrow), or closed for now. */
+  const elsewhere = openToday.filter((l) => !ranked.includes(l) && visible(l));
+  const shut = all.filter((l) => closed(l) && visible(l));
+
+  const numbers = new Map([...mine, ...rest].map((l, i) => [l.id, i + 1]));
+  const wayOf = (l: Lounge): LoungeWay => {
+    const m = measured?.get(l.id);
+    const r = m?.route ?? (nav && origin ? routeTo(nav, origin, l) : null);
+    const offLimits = r?.offLimits ?? null;
+    const timed = (!nearestUnknown || l.id === toId) && !offLimits;
+    return {
+      lounge: l,
+      state: stateOf(l),
+      n: nearestUnknown ? null : (numbers.get(l.id) ?? null),
+      minutes: timed ? (m?.minutes ?? r?.minutes ?? null) : null,
+      meters: timed ? (m?.meters ?? null) : null,
+      security: Boolean(r?.reclearsSecurity),
+      offLimits,
+      steps: offLimits ? [] : (m?.steps ?? r?.steps ?? []),
+      cards: Array.from(new Set((grants.get(l.id) ?? []).map((g) => shortCardName(g.card.name)))),
+    };
+  };
+
   // The automatic destination, when checking cards, is only ever a lounge they open: the nearest one the ranking
   // reaches (at Heathrow, in your own terminal), or with no directions here, the first one. None: no destination, and
-  // the panel says why. Without cards to check, the nearest lounge (or the first open one).
-  const ownTerminalOnly = Boolean(nav?.ownTerminalOnly && origin?.kind !== "landside");
+  // the panel says why. Without cards to check, the nearest lounge (or the first open one). Where nothing is nearest yet
+  // the map shows the whole airport until you say where you are or pick a lounge.
+  const canEnter = (l: Lounge) => (grants.get(l.id)?.length ?? 0) > 0;
   const target =
     explicit ??
-    (checking && hydrated
-      ? (ranked.find((r) => r.open)?.lounge ?? (nav ? null : (open[0] ?? null)))
-      : (ranked[0]?.lounge ?? firstOpenToAll));
+    (nav ? (nearestUnknown ? null : ((checking && hydrated ? ranked.find(canEnter) : ranked[0]) ?? null)) : ((checking && hydrated ? open[0] : openToday[0]) ?? null));
   // Your cards open lounges here, but none you can use from your terminal (Heathrow: no airside connections).
-  const otherTerminalsOnly = checking && hydrated && !explicit && !target && ownTerminalOnly && open.length > 0;
+  const ownTerminalOnly = Boolean(nav?.ownTerminalOnly && !(origin?.kind === "landside" && !origin.zone));
+  const otherTerminalsOnly = checking && hydrated && ownTerminalOnly && open.length > 0 && !ranked.some(canEnter);
   const route = nav && origin && target ? routeTo(nav, origin, target) : null;
+  const selected = target ? wayOf(target) : null;
+  const geo = target ? (measured?.get(target.id)?.geo ?? null) : null;
 
+  const wayGroups: WayGroup[] = [
+    { title: null, ways: mine.map(wayOf) },
+    { title: "Not with your cards", ways: rest.map(wayOf) },
+    { title: "In other terminals", ways: elsewhere.map(wayOf) },
+    { title: "Closed for now", ways: shut.map(wayOf) },
+  ];
+  const listed = wayGroups.flatMap((g) => g.ways);
+
+  const stage = useRef<HTMLElement>(null);
+  const place = (value: string) => {
+    setSpot(null);
+    setFrom(value);
+    const next = nav && value ? resolvePlace(nav, value, all) : null;
+    moved(next?.ok ? next.origin.zone : undefined);
+  };
+  const startAt = (s: Spot) => {
+    setSpot(s);
+    setFrom(s.gate ? `@${s.zone}:${s.gate.label}` : `@${s.zone}`);
+    moved(s.zone);
+  };
   const pick = (l: Lounge) => {
     setToId(l.id);
-    const panel = document.getElementById("directions-title");
-    if (panel && panel.getBoundingClientRect().top < 0) panel.scrollIntoView({ behavior: "smooth", block: "start" });
+    setStep(null);
+    // From the lists further down, back up to the map.
+    if (stage.current && stage.current.getBoundingClientRect().bottom < 200) stage.current.scrollIntoView({ behavior: "smooth", block: "start" });
   };
 
   const rows: MapRow[] = nav
@@ -147,7 +236,7 @@ export function AirportView({ code }: { code: string }) {
       })
     : groups.map((g) => ({ id: g.terminal, title: g.terminal, lounges: g.lounges }));
   const mapRoute: MapRoute | undefined =
-    route && origin
+    route && origin && !route.offLimits
       ? {
           zones: new Set(route.zones),
           links: new Set(route.links),
@@ -160,8 +249,120 @@ export function AirportView({ code }: { code: string }) {
       : target
         ? { zones: new Set(), links: new Set(), targetId: target.id }
         : undefined;
+  const cardsLine = checking && hydrated && (
+    <p className="text-[13px] leading-snug text-ink-2">
+      Your cards open <strong className="text-navy">{open.length}</strong> of {all.length - closedHere.length} here.{" "}
+      <a href="#check-access" className="link">
+        Change cards
+      </a>
+    </p>
+  );
+  /** Why there's no lounge to show the way to yet, or what the list is going by. */
+  const notice = !nav ? null : otherTerminalsOnly ? (
+    "Your cards open lounges here only in other terminals, and you can't reach those from yours after security. Pick any lounge to see where it is."
+  ) : checking && hydrated && !open.length ? (
+    closedHere.some(canEnter) ? (
+      "The lounge your cards open here is closed for now. Pick any lounge to see where it is."
+    ) : (
+      "None of your cards gets you into a lounge here. Pick any lounge to see the way."
+    )
+  ) : nearestUnknown ? (
+    separate ? (
+      <>
+        {code}&apos;s terminals aren&apos;t connected after security, so the closest lounge depends on where you are. <strong className="font-semibold">Say where, and we&apos;ll sort these.</strong>
+      </>
+    ) : (
+      <>
+        {code} has more than one security checkpoint, so the closest lounge depends on where you are. <strong className="font-semibold">Say where, and we&apos;ll sort these.</strong>
+      </>
+    )
+  ) : null;
+
   return (
     <div className="bg-canvas">
+      {nav && resolved && (
+        <section ref={stage} aria-labelledby="closest-title" className="scroll-mt-20 pt-4 lg:pt-6 lg:[@media(max-height:800px)]:pt-4">
+          {/* Large screens: the box and the list beside the map. Phones: the box, the map, then the lounges to swipe through. */}
+          <div className="mx-auto grid w-full max-w-[1440px] gap-3 lg:h-[clamp(520px,calc(100dvh-14.5rem),860px)] lg:grid-cols-[390px_minmax(0,1fr)] lg:grid-rows-[auto_minmax(0,1fr)] lg:gap-0 lg:px-8 lg:[@media(max-height:800px)]:h-[max(440px,calc(100dvh-12rem))]">
+            <div className="relative z-20 min-w-0 px-4 lg:[grid-area:1/1/2/2] lg:rounded-tl-xl lg:border-t lg:border-l lg:border-line lg:bg-white lg:p-5 lg:pb-4">
+              <PlacePicker nav={nav} airport={airport} lounges={all} value={from} label={label} result={spot ? { ok: true, origin: origin!, label: label! } : resolved} onPick={place} locating={locating} />
+            </div>
+            <div className="h-[min(50svh,470px)] min-h-[330px] px-4 lg:[grid-area:1/2/3/3] lg:h-auto lg:min-h-0 lg:px-0 lg:[&>div]:rounded-l-none">
+              <LoungeMap
+                map={map}
+                nav={nav}
+                ways={listed}
+                selected={selected}
+                geo={geo}
+                pending={pending}
+                origin={origin}
+                here={spot?.source === "phone"}
+                zones={route?.zones ?? []}
+                miles={miles}
+                step={step}
+                onStep={setStep}
+                onPick={pick}
+                onStart={startAt}
+                route={route}
+                grants={openGrants}
+                checking={checking && hydrated}
+              />
+            </div>
+            <div className="min-w-0 lg:[grid-area:2/1/3/2] lg:flex lg:min-h-0 lg:flex-col lg:rounded-bl-xl lg:border-b lg:border-l lg:border-line lg:bg-white">
+              <div className="flex items-end justify-between gap-3 px-4 pt-1 lg:border-t lg:border-line lg:px-5 lg:pt-4 lg:pb-3">
+                <div className="min-w-0">
+                  <h2 id="closest-title" className="text-base font-semibold text-navy">
+                    {nearestUnknown ? `Lounges at ${code}` : known ? "Closest lounges" : "Closest lounges after security"}
+                  </h2>
+                  {cardsLine}
+                  {noCards && (
+                    <p className="text-[13px] leading-snug text-ink-2">
+                      <a href="#check-access" className="link">
+                        Choose your cards
+                      </a>{" "}
+                      to see which let you in.
+                    </p>
+                  )}
+                </div>
+                {networksHere.length > 1 && (
+                  <select
+                    aria-label="Lounge network"
+                    className="h-8 max-w-[9.5rem] shrink-0 cursor-pointer rounded-md border border-line bg-white px-2 text-[13px] font-medium text-ink-2"
+                    value={network}
+                    onChange={(e) => setNetwork(e.target.value as LoungeNetwork | "all")}
+                  >
+                    <option value="all">All networks</option>
+                    {networksHere.map((n) => (
+                      <option key={n} value={n}>
+                        {loungeNetworks[n].short}
+                      </option>
+                    ))}
+                  </select>
+                )}
+              </div>
+              {notice && <p className="mx-4 mt-2 rounded-md bg-sky px-3 py-2 text-[13px] leading-snug text-navy lg:mx-5 lg:mt-0 lg:mb-3">{notice}</p>}
+              <div data-ways className="hidden min-h-0 flex-1 overflow-y-auto overscroll-contain border-t border-line lg:block">
+                <WayList airport={airport} groups={wayGroups} selected={selected} onPick={pick} step={step} onStep={setStep} pending={pending} miles={miles} />
+                <p className="border-t border-line px-5 py-3 text-xs leading-relaxed text-ink-3">
+                  Times are estimates{measured ? " at an easy walking pace" : ""}. Follow airport signs; connections can change during construction.{nav.note ? ` ${nav.note}` : ""}
+                </p>
+              </div>
+              <div className="mt-2.5 lg:hidden">
+                <WayStrip groups={wayGroups} selected={selected} onPick={pick} pending={pending} miles={miles} />
+                {selected && (
+                  <div className="panel mx-4 mt-2 p-4">
+                    <WayDetails airport={airport} way={selected} step={step} onStep={setStep} pending={pending} miles={miles} />
+                    <p className="mt-3 border-t border-line pt-3 text-xs leading-relaxed text-ink-3">
+                      Times are estimates. Follow airport signs; connections can change during construction.{nav.note ? ` ${nav.note}` : ""}
+                    </p>
+                  </div>
+                )}
+              </div>
+            </div>
+          </div>
+        </section>
+      )}
+
       <div className="container-page grid gap-8 py-10 lg:grid-cols-[320px_1fr]">
         <aside className="aside-sticky order-2 min-w-0 space-y-5 lg:order-1">
           <div id="check-access" className="scroll-mt-28">
@@ -198,6 +399,7 @@ export function AirportView({ code }: { code: string }) {
               )}
             </div>
           )}
+          {photo}
         </aside>
 
         <div className="order-1 min-w-0 space-y-6 lg:order-2">
@@ -241,42 +443,7 @@ export function AirportView({ code }: { code: string }) {
             )}
           </div>
 
-          <DirectionsPanel
-            airport={airport}
-            nav={nav}
-            from={from}
-            setFrom={setFrom}
-            fromSecurityDefault={fromSecurityDefault}
-            resolved={resolved}
-            target={target}
-            setTarget={setToId}
-            autoTarget={!explicit}
-            route={route}
-            ranked={ranked}
-            lounges={all}
-            closed={closed}
-            onlyClosed={checking && hydrated && open.length === 0 && closedHere.some((l) => (grants.get(l.id)?.length ?? 0) > 0)}
-            nearestUnknown={nearestUnknown}
-            terminalsSeparate={separate}
-            otherTerminalsOnly={otherTerminalsOnly}
-            checking={checking && hydrated}
-            map={
-              nav ? (
-                <AirportMap
-                  code={code}
-                  nav={nav}
-                  lounges={all.filter(visible)}
-                  grants={openGrants}
-                  closed={closed}
-                  checking={checking && hydrated}
-                  origin={origin}
-                  route={route}
-                  target={target}
-                  onPick={pick}
-                />
-              ) : undefined
-            }
-          />
+          {!nav && <MapAppsPanel airport={airport} lounges={all} closed={closed} target={target} onPick={(l) => setToId(l.id)} />}
 
           <TerminalMap
             rows={rows}

@@ -95,9 +95,10 @@ export const clampView = (v: View): View => ({
 
 /**
  * The closest view with this heading and tilt that keeps every point (with its height, e.g. a pin's) inside the free
- * area. `margin` is the space left around them in pixels.
+ * area. `margin` is the space left around them in pixels; `pad` is for edges to keep clear this time that aren't the
+ * frame's own (a card that's only there now: the camera still looks at the middle of the frame's free area).
  */
-export function fitView(points: readonly (readonly [number, number, number?])[], heading: number, tilt: number, f: Frame, margin = 36, minDist = MIN_DIST): View {
+export function fitView(points: readonly (readonly [number, number, number?])[], heading: number, tilt: number, f: Frame, margin = 36, minDist = MIN_DIST, pad = f.pad): View {
   if (!points.length) return { x: 0, y: 0, dist: 2000, heading, tilt };
   const xs = points.map((p) => p[0]);
   const ys = points.map((p) => p[1]);
@@ -108,8 +109,9 @@ export function fitView(points: readonly (readonly [number, number, number?])[],
     heading,
     tilt,
   };
-  const w = Math.max(60, f.width - f.pad.left - f.pad.right - 2 * margin);
-  const h = Math.max(60, f.height - f.pad.top - f.pad.bottom - 2 * margin);
+  const w = Math.max(60, f.width - pad.left - pad.right - 2 * margin);
+  const h = Math.max(60, f.height - pad.top - pad.bottom - 2 * margin);
+  const [cx, cy] = freeCenter({ ...f, pad });
   const b = basis(v);
   for (let i = 0; i < 40; i++) {
     let [x0, y0, x1, y1] = [Infinity, Infinity, -Infinity, -Infinity];
@@ -127,7 +129,6 @@ export function fitView(points: readonly (readonly [number, number, number?])[],
       continue;
     }
     const scale = Math.max((x1 - x0) / w, (y1 - y0) / h);
-    const [cx, cy] = freeCenter(f);
     const k = v.dist / focal(f);
     const dx = ((x0 + x1) / 2 - cx) * k;
     const dy = ((cy - (y0 + y1) / 2) * k) / Math.max(0.35, b.cos);

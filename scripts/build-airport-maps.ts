@@ -7,7 +7,8 @@
  *   npm run maps:build -- <raw-dir> [CODE …] [--replace] # then build
  *
  * An airport that already has a map keeps it, since its routes are tested against that outline (and only its scene is
- * rebuilt); --replace rebuilds the map too. The raw data can also be Overpass JSON saved as <raw-dir>/<CODE>.json.
+ * rebuilt); --replace rebuilds the map too. Either way the map gets its fixes (map-fixes.ts). The raw data can also be
+ * Overpass JSON saved as <raw-dir>/<CODE>.json.
  *
  * Map data © OpenStreetMap contributors, ODbL. The app credits it under each map.
  */
@@ -17,6 +18,7 @@ import { airportNav } from "../src/shared/data/airport-nav";
 import type { AirportMapData } from "../src/shared/lib/airport-map";
 import { build, type OsmElement } from "../src/shared/lib/osm-airport";
 import { buildScene } from "./airport-scene";
+import { fixMap } from "./map-fixes";
 import { terminalBuildings } from "./terminal-buildings";
 
 export { build };
@@ -39,11 +41,20 @@ function main() {
     const raw = JSON.parse(readFileSync(file, "utf8")) as { elements: OsmElement[] };
     const mapFile = join(maps, `${code}.json`);
     let map: AirportMapData;
-    if (existsSync(mapFile) && !replace) map = JSON.parse(readFileSync(mapFile, "utf8")) as AirportMapData;
-    else {
-      const tagged = raw.elements.some((e) => e.tags?.aeroway === "terminal" && e.type !== "node");
-      const terminals = tagged ? [] : terminalBuildings(code, raw.elements);
-      map = build(code, { elements: [...terminals.map((e, i) => ({ ...e, id: -1 - i })), ...raw.elements.filter((e) => !e.tags?.building || tagged)] });
+    if (existsSync(mapFile) && !replace) {
+      const saved = readFileSync(mapFile, "utf8");
+      map = fixMap(JSON.parse(saved) as AirportMapData, raw.elements);
+      if (JSON.stringify(map) !== saved.trim()) {
+        writeFileSync(mapFile, JSON.stringify(map));
+        console.log(`${code}: map fixed (${map.terminals.length} terminal shapes, ${map.gates.length} gates)`);
+      }
+    } else {
+      // Overture's buildings carry their OpenStreetMap id (Overpass data has terminals already tagged as such).
+      const overture = raw.elements.some((e) => e.tags?.building && e.tags.osm);
+      const elements = overture
+        ? [...terminalBuildings(code, raw.elements).map((e, i) => ({ ...e, id: -1 - i })), ...raw.elements.filter((e) => !e.tags?.building && e.tags?.aeroway !== "terminal")]
+        : raw.elements;
+      map = fixMap(build(code, { elements }), raw.elements);
       writeFileSync(mapFile, JSON.stringify(map));
       console.log(`${code}: ${map.terminals.length} terminal shapes, ${map.gates.length} gates, ${map.runways.length} runways`);
     }
