@@ -251,3 +251,22 @@ export function formatWalk(meters: number, miles: boolean): string {
   const feet = Math.max(50, Math.round((meters * 3.28084) / 50) * 50);
   return feet < 1000 ? `${feet} ft` : `${(meters / 1609.34).toFixed(1)} mi`;
 }
+
+/** A step's distance and time: "250 ft · 1 min". */
+export function stepTime(s: Pick<MapStep, "meters" | "minutes">, miles: boolean): string {
+  const time = s.minutes > 0 ? `${s.minutes} min` : "under 1 min";
+  return s.meters !== undefined && s.meters > 8 ? `${formatWalk(s.meters, miles)} · ${time}` : time;
+}
+
+/**
+ * Where on the way a step is, as shares of its length: its own stretch or, for one without (a security line), the spot
+ * between the stretches before and after it. Null when the way isn't drawn.
+ */
+export function stretchOf(steps: readonly Pick<MapStep, "span">[], i: number): [number, number] | null {
+  const own = steps[i]?.span;
+  if (own) return own;
+  const before = steps.slice(0, i).findLast((s) => s.span)?.span?.[1];
+  const after = steps.slice(i + 1).find((s) => s.span)?.span?.[0];
+  const [a, b] = [before ?? after, after ?? before];
+  return a === undefined || b === undefined ? null : [Math.min(a, b), Math.max(a, b)];
+}

@@ -162,8 +162,9 @@ void main() {
   float s = vU / uHalf;
   vec3 white = vec3(1.0);
   float edge = smoothstep(0.78 - fv, 0.78 + fv, max(r, v));
+  // Outside the stretch that's brought out, paler.
+  c.rgb = mix(c.rgb, white, 0.55 * (1.0 - focus));
   if (uStyle == 1) {
-    c.rgb = mix(c.rgb, mix(c.rgb, white, 0.55), 1.0 - focus);
     // Arrows that point the way, moving along it.
     float period = 5.4;
     float a = mod(s - uTime * 3.6 + v * 0.95, period);
@@ -202,7 +203,10 @@ void main() {
   gl_Position = uVP * vec4(uCenter.x + aAt.x * uRadius, uCenter.y, uCenter.z + aAt.y * uRadius, 1.0);
 }`;
 
-/** uKind: 0 where you are (a ring that pulses, and a fan of light the way you head), 1 the lounge (a glowing pad). */
+/**
+ * uKind: 0 where you are (a ring that pulses, and a fan of light the way you head), 1 the lounge (a glowing pad), 2 about
+ * where the lounge is (a wide, soft circle with a broken edge).
+ */
 export const DISC_FS = `${HEAD}
 in vec2 vAt;
 uniform vec3 uColor;
@@ -232,6 +236,11 @@ void main() {
     float line = ring(r, 0.34, 0.028);
     c = mix(c, vec3(1.0), w * (1.0 - line));
     a = max(a, w);
+  } else if (uKind == 2) {
+    float turns = atan(vAt.y, vAt.x) * 0.15915494 * 20.0;
+    float dash = smoothstep(0.18, 0.24, abs(fract(turns) - 0.5));
+    a = 0.2 * (1.0 - smoothstep(0.86, 0.9, r)) + 0.16 * (1.0 - smoothstep(0.0, 0.5, r));
+    a = max(a, 0.85 * ring(r, 0.9, 0.022) * dash);
   } else {
     float breathe = 0.5 + 0.5 * sin(uTime * 2.2);
     a = 0.42 * pow(1.0 - r, 1.4) + 0.05 * breathe * (1.0 - r);

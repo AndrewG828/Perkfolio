@@ -9,6 +9,16 @@ import { WALL_HEIGHT } from "./geometry";
 
 const CELL = 6;
 
+/** What a part of the map is taken by: the way (better left clear), a pin or a label, or a card or button over the map. */
+export const TAKEN = { line: 1, mark: 2, cover: 3 } as const;
+
+export interface Box {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
+
 /** Which parts of the map are already taken, in cells of a few pixels. */
 export class Space {
   private cols: number;
@@ -31,24 +41,39 @@ export class Space {
     return false;
   }
 
-  /** Free and all on the map. */
-  free(left: number, top: number, w: number, h: number): boolean {
-    if (left < 2 || top < 2 || left + w > this.width - 2 || top + h > this.height - 2) return false;
-    return !this.each(left, top, w, h, (i) => this.taken[i] !== 0);
+  private onMap(left: number, top: number, w: number, h: number) {
+    return left >= 2 && top >= 2 && left + w <= this.width - 2 && top + h <= this.height - 2;
   }
 
-  take(left: number, top: number, w: number, h: number) {
+  /** Free and all on the map. `over` is what it may lie over all the same (the way). */
+  free(left: number, top: number, w: number, h: number, over = 0): boolean {
+    return this.onMap(left, top, w, h) && !this.each(left, top, w, h, (i) => this.taken[i] > over);
+  }
+
+  /** How much it would cover, to pick the least bad spot by: 0 is free, Infinity is off the map or under a card. */
+  covered(left: number, top: number, w: number, h: number): number {
+    if (!this.onMap(left, top, w, h)) return Infinity;
+    let sum = 0;
     this.each(left, top, w, h, (i) => {
-      this.taken[i] = 1;
+      const t = this.taken[i];
+      sum += t === TAKEN.cover ? Infinity : t === TAKEN.mark ? 4 : t;
+      return sum === Infinity;
+    });
+    return sum;
+  }
+
+  take(left: number, top: number, w: number, h: number, by: number = TAKEN.mark) {
+    this.each(left, top, w, h, (i) => {
+      this.taken[i] = Math.max(this.taken[i], by);
     });
   }
 
   /** A line's own space, `half` pixels to each side. */
-  takeLine(pts: readonly { x: number; y: number }[], half = 5) {
+  takeLine(pts: readonly { x: number; y: number }[], half = 5, by: number = TAKEN.line) {
     for (let i = 1; i < pts.length; i++) {
       const [a, b] = [pts[i - 1], pts[i]];
       const n = Math.min(400, Math.max(1, Math.ceil(Math.hypot(b.x - a.x, b.y - a.y) / CELL)));
-      for (let k = 0; k <= n; k++) this.take(a.x + ((b.x - a.x) * k) / n - half, a.y + ((b.y - a.y) * k) / n - half, 2 * half, 2 * half);
+      for (let k = 0; k <= n; k++) this.take(a.x + ((b.x - a.x) * k) / n - half, a.y + ((b.y - a.y) * k) / n - half, 2 * half, 2 * half, by);
     }
   }
 }
@@ -81,53 +106,164 @@ export interface PlacedPin {
 export const PIN_R = 14;
 export const PIN_R_SELECTED = 17;
 
+export interface Marks {
+  /** The lounges, most important first. */
+  pins: readonly PinSpec[];
+  /** Where you are on the map, and the size of the tag that says so (none while the preview walks it). */
+  you: { x: number; y: number; tag: { w: number; h: number } | null } | null;
+  /** The way, in pixels. */
+  line: readonly { x: number; y: number }[];
+  /** Name every lounge there's room for, not only the chosen one. */
+  names: boolean;
+  /** Which spot each pin took last time, to stay there while the map moves unless another is clearly better. */
+  last?: Map<string, number>;
+}
+
+const inFrame = (p: { x: number; y: number; depth: number }, f: Frame, m = 0) => p.depth > 0 && p.x > -m && p.y > -m && p.x < f.width + m && p.y < f.height + m;
+
 /**
- * Places the pins on stems above their spots, most important first: a pin that would cover another one is raised, and
- * shows only its badge when there's no room for its name. Pins under a card or the controls are left out.
+ * Places what matters most: the chosen lounge's pin and name, your tag, then the other pins, clear of each other and,
+ * wherever they can be, of the way. Every lounge in view keeps its pin: one that would cover something is raised or
+ * moved to the side, on a slanted stem, and where it's too crowded for that it goes where it covers least. Only a pin
+ * with nowhere to go but under a card or the buttons is left out. Names come last, where there's still room.
  */
-export function placePins(pins: readonly PinSpec[], view: View, frame: Frame, space: Space, names: boolean): PlacedPin[] {
-  const out: PlacedPin[] = [];
+export function placeMarks(m: Marks, view: View, frame: Frame, space: Space): { pins: PlacedPin[]; you: Box | null } {
+  const pins: PlacedPin[] = [];
   const stem = 16 + 26 * Math.sin((view.tilt * Math.PI) / 180);
-  for (const p of pins) {
+  const ground = (p: PinSpec) => {
     const g = project(view, frame, p.x, p.y);
-    if (g.depth <= 0 || g.x < -30 || g.x > frame.width + 30 || g.y < -10 || g.y > frame.height + 80) continue;
-    const r = p.selected ? PIN_R_SELECTED : PIN_R;
-    const { w, h } = p.label;
+    return g.depth <= 0 || g.x < -30 || g.x > frame.width + 30 || g.y < -10 || g.y > frame.height + 80 ? null : g;
+  };
+  const put = (p: PinSpec, g: { x: number; y: number }, r: number, at: { x: number; y: number }, name: PlacedPin["name"]) => {
+    const pin: PlacedPin = { id: p.id, x: at.x, y: at.y, gx: g.x, gy: g.y, r, name };
+    space.take(at.x - r, at.y - r, 2 * r, 2 * r);
+    if (name) space.take(name.x, name.y, p.label.w, p.label.h);
+    // Its stem, and its foot on the floor.
+    space.takeLine([at, g], 3, TAKEN.mark);
+    pins.push(pin);
+  };
+  /** Badge spots around a pin's own, as they get further from it. */
+  const around = (g: { x: number; y: number }, r: number) => {
+    const step = 2 * r + 4;
     const base = g.y - stem - r;
-    const levels = [0, 1, 2, 3, 4].map((k) => base - k * (2 * r + 4));
-    /**
-     * Beside the badge. The chosen lounge's name can also go above it (slid over to stay on a narrow map), beside its
-     * stem or below its foot, wherever the cards over the map leave room.
-     */
-    const spots = (y: number): { x: number; y: number }[] => {
+    const out: { x: number; y: number; off: number }[] = [];
+    for (const side of [0, 1, -1, 2, -2]) {
+      // Up to five heights; then low ones, for a spot near the top of the map.
+      for (const y of [0, 1, 2, 3, 4].map((k) => base - k * step).concat(g.y - r - 8, side ? [g.y] : []))
+        out.push({ x: g.x + side * step, y, off: Math.hypot(1.4 * side * step, y - base) });
+    }
+    return out;
+  };
+  /** The one of them that covers least, the nearest first; null when they're all off the map or under a card. */
+  const best = (id: string, g: { x: number; y: number }, r: number) => {
+    let least: { x: number; y: number; cost: number; i: number } | null = null;
+    const before = m.last?.get(id);
+    around(g, r).forEach((q, i) => {
+      const cost = space.covered(q.x - r, q.y - r, 2 * r, 2 * r) * 12 + q.off - (i === before ? 16 : 0);
+      if (cost < (least?.cost ?? Infinity)) least = { x: q.x, y: q.y, cost, i };
+    });
+    const found = least as { x: number; y: number; i: number } | null;
+    if (found) m.last?.set(id, found.i);
+    return found;
+  };
+
+  space.takeLine(m.line, 7);
+  const me = m.you ? project(view, frame, m.you.x, m.you.y) : null;
+  const here = me && inFrame(me, frame, 20) ? me : null;
+  if (here) space.take(here.x - 14, here.y - 42, 28, 52);
+
+  for (const p of m.pins) {
+    const g = p.selected ? ground(p) : null;
+    if (!g) continue;
+    const r = PIN_R_SELECTED;
+    const { w, h } = p.label;
+    const levels = [0, 1, 2, 3, 4].map((k) => g.y - stem - r - k * (2 * r + 4));
+    /** Slid along, to fit a narrow map and miss the buttons at its side. */
+    const xs = [0.5, 0.72, 0.28, 0.92, 0.08].map((k) => Math.min(frame.width - w - 6, Math.max(6, g.x - k * w)));
+    /** Beside the badge, above it, beside its stem or below its foot. */
+    const spots = (y: number) => {
       const beside = [
         { x: g.x + r + 4, y: y - h / 2 },
         { x: g.x - r - 4 - w, y: y - h / 2 },
       ];
       if (g.x + r + w > frame.width - frame.pad.right) beside.reverse();
-      if (!p.selected) return beside;
-      const across = Math.min(frame.width - frame.pad.right - w, Math.max(6, g.x - w / 2));
-      return [...beside, { x: across, y: y - r - 4 - h }, { x: g.x + 8, y: y + r + 2 }, { x: g.x - 8 - w, y: y + r + 2 }, { x: across, y: g.y + 10 }];
+      return [...beside, ...xs.map((x) => ({ x, y: y - r - 4 - h })), { x: g.x + 8, y: y + r + 2 }, { x: g.x - 8 - w, y: y + r + 2 }, ...xs.map((x) => ({ x, y: g.y + 10 }))];
     };
-    let put: { y: number; name: PlacedPin["name"] } | null = null;
-    if (p.selected || names)
-      for (const y of p.selected ? levels : levels.slice(0, 2)) {
-        if (put || !space.free(g.x - r, y - r, 2 * r, 2 * r)) continue;
-        const name = spots(y).find((q) => space.free(q.x, q.y, w, h));
-        if (name) put = { y, name };
-      }
-    if (!put) {
-      const y = levels.find((y) => space.free(g.x - r, y - r, 2 * r, 2 * r));
-      if (y !== undefined || p.selected) put = { y: y ?? base, name: null };
+    // Off the way if it can be, but not far up in the air for it.
+    const tries = [...levels.slice(0, 3).map((y) => ({ y, over: 0 as number })), ...levels.map((y) => ({ y, over: TAKEN.line as number }))];
+    let done = false;
+    for (const { y, over } of tries) {
+      if (!space.free(g.x - r, y - r, 2 * r, 2 * r, TAKEN.line)) continue;
+      const name = spots(y).find((q) => space.free(q.x, q.y, w, h, over));
+      if (!name) continue;
+      put(p, g, r, { x: g.x, y }, name);
+      done = true;
+      break;
     }
-    if (!put) continue;
-    space.take(g.x - r, put.y - r, 2 * r, 2 * r);
-    if (put.name) space.take(put.name.x, put.name.y, w, h);
-    // Its stem, and its foot on the floor.
-    space.take(g.x - 3, put.y, 6, g.y - put.y);
-    out.push({ id: p.id, x: g.x, y: put.y, gx: g.x, gy: g.y, r, name: put.name });
+    if (!done) put(p, g, r, best(p.id, g, r) ?? { x: g.x, y: levels[0] }, null);
   }
-  return out;
+
+  let you: Box | null = null;
+  if (here && m.you?.tag) {
+    const { w, h } = m.you.tag;
+    const side = w / 2 + 20;
+    let least = Infinity;
+    [
+      [0, 30],
+      [-side, -8],
+      [side, -8],
+      [0, 54],
+      [0, -58],
+      [-side, 24],
+      [side, 24],
+    ].forEach(([dx, dy], i) => {
+      // Kept on the map when you're near its edge.
+      const x = Math.min(frame.width - w - 4, Math.max(4, here.x + dx - w / 2));
+      const y = Math.min(frame.height - h - 4, Math.max(4, here.y + dy - h / 2));
+      const cost = space.covered(x, y, w, h) + i * 0.1;
+      if (cost < least) [least, you] = [cost, { x, y, w, h }];
+    });
+    const tag = you as Box | null;
+    if (tag) space.take(tag.x, tag.y, tag.w, tag.h);
+  }
+
+  for (const p of m.pins) {
+    const g = p.selected ? null : ground(p);
+    const at = g && best(p.id, g, PIN_R);
+    if (g && at) put(p, g, PIN_R, at, null);
+  }
+  if (m.names)
+    for (const pin of pins) {
+      const p = m.pins.find((q) => q.id === pin.id)!;
+      if (p.selected) continue;
+      const { w, h } = p.label;
+      // A cell away from its own badge, which has its space by now.
+      const out = pin.r + CELL;
+      const beside = [
+        { x: pin.x + out, y: pin.y - h / 2 },
+        { x: pin.x - out - w, y: pin.y - h / 2 },
+      ];
+      if (pin.x + out + w > frame.width - frame.pad.right) beside.reverse();
+      const spot = [...beside, { x: pin.x - w / 2, y: pin.y - out - h }].find((q) => space.free(q.x, q.y, w, h));
+      if (!spot) continue;
+      pin.name = spot;
+      space.take(spot.x, spot.y, w, h);
+    }
+  return { pins, you };
+}
+
+/**
+ * Where a button about a spot on the map goes: above the spot, or under it near the top, moved over to stay on the map
+ * and clear of the card and the other buttons. Null while the spot is out of view.
+ */
+export function placePopup(p: { x: number; y: number; depth: number }, size: { w: number; h: number }, frame: Frame, space: Space): { x: number; y: number } | null {
+  if (!inFrame(p, frame)) return null;
+  const { w, h } = size;
+  const across = (x: number) => Math.min(frame.width - w - 8, Math.max(8, x));
+  const xs = [p.x - w / 2, p.x - w * 0.8, p.x - w * 0.2, p.x - w - CELL, p.x + CELL, p.x - w - 24].map(across);
+  // Above the spot or just below it; beside the card at the top, further down.
+  const spots = [p.y - h - 12, ...[12, 30, 48, 66, 84, 102].map((d) => p.y + d)].flatMap((y) => xs.map((x) => ({ x, y })));
+  return spots.find((q) => space.free(q.x, q.y, w, h, TAKEN.mark)) ?? { x: xs[0], y: Math.min(frame.height - h - 8, Math.max(8, spots[0].y)) };
 }
 
 // --- Labels -----------------------------------------------------------------------------------------------------
@@ -149,7 +285,8 @@ export interface GateLabel {
 }
 
 export interface LabelScene {
-  you: { x: number; y: number; text: string } | null;
+  /** Your tag, where it was placed. */
+  you: (Box & { text: string }) | null;
   rides: { x: number; y: number; up: number; text: string; warn: boolean }[];
   zones: ZoneLabel[];
   gates: GateLabel[];
@@ -172,7 +309,13 @@ function pill(ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h:
   }
 }
 
-/** Draws every label for one frame. `space` already holds the pins and the route. */
+/** How big the tag that says where you are will be. */
+export function youSize(ctx: CanvasRenderingContext2D, text: string): { w: number; h: number } {
+  ctx.font = FONT(700, 12);
+  return { w: Math.ceil(ctx.measureText(text).width) + 16, h: 22 };
+}
+
+/** Draws every label for one frame. `space` already holds the pins, your tag and the route. */
 export function drawLabels(ctx: CanvasRenderingContext2D, s: LabelScene, view: View, frame: Frame, lift: number, space: Space) {
   const mpp = metersPerPixel(view, frame);
   ctx.textBaseline = "middle";
@@ -183,8 +326,11 @@ export function drawLabels(ctx: CanvasRenderingContext2D, s: LabelScene, view: V
     const chosen = p.id === s.selected;
     ctx.strokeStyle = chosen ? "#006fcf" : "rgba(31,48,78,0.55)";
     ctx.lineWidth = chosen ? 2.5 : 1.5;
+    // From the edge of the badge that faces its spot.
+    const [dx, dy] = [p.gx - p.x, p.gy - p.y];
+    const k = (p.r - 1) / (Math.hypot(dx, dy) || 1);
     ctx.beginPath();
-    ctx.moveTo(p.x, p.y + p.r - 1);
+    ctx.moveTo(p.x + dx * k, p.y + dy * k);
     ctx.lineTo(p.gx, p.gy);
     ctx.stroke();
     if (!chosen) {
@@ -199,37 +345,26 @@ export function drawLabels(ctx: CanvasRenderingContext2D, s: LabelScene, view: V
   }
 
   const at = (x: number, y: number, up = 0) => project(view, frame, x, y, up);
-  const inside = (p: { x: number; y: number; depth: number }, m = 0) => p.depth > 0 && p.x > -m && p.y > -m && p.x < frame.width + m && p.y < frame.height + m;
+  const inside = (p: { x: number; y: number; depth: number }) => inFrame(p, frame);
 
-  /** A label on a colored pill; true when it found room. */
-  const tag = (text: string, spots: { x: number; y: number }[], o: { font: string; h: number; fill: string; color: string; stroke?: string; pad?: number; force?: boolean }) => {
+  /** A label on a colored pill, where there's room for it. */
+  const tag = (text: string, spots: { x: number; y: number }[], o: { font: string; h: number; fill: string; color: string; stroke?: string; pad?: number }) => {
     ctx.font = o.font;
     const w = ctx.measureText(text).width + 2 * (o.pad ?? 8);
-    const box = (p: { x: number; y: number }): [number, number, number, number] => [p.x - w / 2, p.y - o.h / 2, w, o.h];
-    const spot = spots.find((p) => space.free(...box(p))) ?? (o.force ? spots[0] : undefined);
-    if (!spot) return false;
-    // Kept on the map when it has to show.
-    const x = Math.min(frame.width - w / 2 - 4, Math.max(w / 2 + 4, spot.x));
-    const y = Math.min(frame.height - o.h / 2 - 4, Math.max(o.h / 2 + 4, spot.y));
-    space.take(x - w / 2, y - o.h / 2, w, o.h);
-    pill(ctx, x - w / 2, y - o.h / 2, w, o.h, o.fill, o.stroke);
+    const spot = spots.find((p) => space.free(p.x - w / 2, p.y - o.h / 2, w, o.h));
+    if (!spot) return;
+    space.take(spot.x - w / 2, spot.y - o.h / 2, w, o.h);
+    pill(ctx, spot.x - w / 2, spot.y - o.h / 2, w, o.h, o.fill, o.stroke);
     ctx.fillStyle = o.color;
-    ctx.fillText(text, x, y + 0.5);
-    return true;
+    ctx.fillText(text, spot.x, spot.y + 0.5);
   };
 
   if (s.you) {
-    const p = at(s.you.x, s.you.y);
-    if (inside(p, 20)) {
-      const spots = [
-        { x: p.x, y: p.y + 30 },
-        { x: p.x - 60, y: p.y + 12 },
-        { x: p.x + 60, y: p.y + 12 },
-        { x: p.x, y: p.y + 54 },
-        { x: p.x, y: p.y - 66 },
-      ];
-      tag(s.you.text, spots, { font: FONT(700, 12), h: 22, fill: "#00175a", color: "#fff", force: true });
-    }
+    const { x, y, w, h, text } = s.you;
+    ctx.font = FONT(700, 12);
+    pill(ctx, x, y, w, h, "#00175a");
+    ctx.fillStyle = "#fff";
+    ctx.fillText(text, x + w / 2, y + h / 2 + 0.5);
   }
   for (const r of s.rides) {
     const p = at(r.x, r.y, r.up * lift);

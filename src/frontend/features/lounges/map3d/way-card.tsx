@@ -1,0 +1,84 @@
+import type { Ref } from "react";
+import { AlertTriangle, ChevronLeft, ChevronRight, ListOrdered, MapPin, X } from "lucide-react";
+import { cn } from "@/shared/lib/format";
+import { formatWalk, stepTime } from "@/shared/lib/measured-route";
+import type { LoungeWay } from "../lounge-ways";
+import { StepIcon } from "../step-icon";
+
+const PAGER = "grid h-9 w-9 shrink-0 cursor-pointer place-items-center rounded-md text-navy hover:bg-sky focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-brand";
+
+/**
+ * The card at the top of the map: the way at a glance, then step by step (and in the preview, what to do now). On a
+ * phone a step's words get the card's whole width, with its time and the arrows under them.
+ */
+export function WayCard({ ref, way, step, onStep, playing, miles, full }: { ref: Ref<HTMLDivElement>; way: LoungeWay; step: number | null; onStep: (i: number | null) => void; playing: boolean; miles: boolean; full: boolean }) {
+  const { steps, lounge } = way;
+  const now = step !== null ? (steps[step] ?? null) : null;
+  /** The step before or after this one; past either end, the whole way. */
+  const page = (by: 1 | -1) => {
+    const i = step === null ? 0 : step + by;
+    onStep(i >= 0 && i < steps.length ? i : null);
+  };
+  const [first, last] = [step === 0, step === steps.length - 1];
+  return (
+    <div ref={ref} className="absolute top-3 left-3 z-10 max-w-[calc(100%-4.75rem)] sm:max-w-[360px]" aria-live="polite">
+      {now ? (
+        <div className="grid grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-x-2.5 rounded-xl bg-white/95 p-2 shadow-[var(--shadow-lift)] backdrop-blur-sm [grid-template-areas:'icon_text_text'_'icon_time_pager'_'icon_more_more'] sm:[grid-template-areas:'icon_text_pager'_'icon_time_pager'_'icon_more_pager']">
+          <span className="grid h-10 w-10 place-items-center self-start rounded-lg bg-brand text-white [grid-area:icon] sm:self-center">
+            <StepIcon step={now} className="h-5 w-5" />
+          </span>
+          <p className={cn("text-[13px] leading-snug font-semibold text-ink [grid-area:text] sm:text-sm", !full && "max-sm:line-clamp-3")}>{now.text}</p>
+          <p className="text-xs text-ink-2 [grid-area:time] sm:mt-0.5">{stepTime(now, miles)}</p>
+          {(now.note || now.caution) && (
+            <div className="space-y-0.5 text-xs leading-snug [grid-area:more] sm:mt-0.5">
+              {now.note && <p className={cn("text-ink-2", !full && "max-sm:line-clamp-1")}>{now.note}</p>}
+              {now.caution && (
+                <p className="flex items-start gap-1 text-warn">
+                  <AlertTriangle className="mt-px h-3.5 w-3.5 shrink-0" aria-hidden />
+                  <span className={cn(!full && "max-sm:line-clamp-2")}>{now.caution}</span>
+                </p>
+              )}
+            </div>
+          )}
+          {!playing && steps.length > 1 && (
+            <div className="flex [grid-area:pager]">
+              <button type="button" className={PAGER} onClick={() => page(-1)} aria-label={first ? "Show the whole way" : "Previous step"} title={first ? "Show the whole way" : "Previous step"}>
+                {first ? <X className="h-[18px] w-[18px]" /> : <ChevronLeft className="h-5 w-5" />}
+              </button>
+              <button type="button" className={PAGER} onClick={() => page(1)} aria-label={last ? "Show the whole way" : "Next step"} title={last ? "Show the whole way" : "Next step"}>
+                {last ? <X className="h-[18px] w-[18px]" /> : <ChevronRight className="h-5 w-5" />}
+              </button>
+            </div>
+          )}
+        </div>
+      ) : (
+        <div className="flex items-center gap-2.5 rounded-xl bg-white/95 p-2 shadow-[var(--shadow-lift)] backdrop-blur-sm">
+          <span className={cn("grid h-10 w-10 shrink-0 place-items-center rounded-lg text-white", way.minutes === null ? "bg-ink-2" : "bg-brand")}>
+            {way.minutes === null ? <MapPin className="h-5 w-5" aria-hidden /> : <StepIcon step={{ kind: "walk" }} className="h-5 w-5" />}
+          </span>
+          <div className="min-w-0 flex-1 sm:pr-2">
+            {way.minutes === null ? (
+              <>
+                <p className="line-clamp-2 text-sm leading-tight font-bold text-navy">{lounge.name}</p>
+                <p className="text-[13px] text-ink-2">{way.offLimits ? "You can't get to it from where you are" : "This is where it is"}</p>
+              </>
+            ) : (
+              <>
+                <p className="text-base leading-tight font-bold whitespace-nowrap text-navy">
+                  {way.minutes} min
+                  {way.meters !== null && way.meters > 0 && <span className="ml-1.5 text-sm font-medium text-ink-2">{formatWalk(way.meters, miles)} walk</span>}
+                </p>
+                <p className="truncate text-[13px] text-ink-2">to {lounge.name}</p>
+              </>
+            )}
+          </div>
+          {!playing && steps.length > 1 && (
+            <button type="button" className="inline-flex h-9 shrink-0 cursor-pointer items-center gap-1 rounded-md px-2.5 text-[13px] font-semibold text-brand hover:bg-sky focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-brand" onClick={() => page(1)}>
+              <ListOrdered className="hidden h-4 w-4 sm:block" aria-hidden /> Steps
+            </button>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}

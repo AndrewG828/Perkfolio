@@ -4,8 +4,8 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { clampView, fitView, freeCenter, groundAt, metersPerPixel, mixView, project, routeHeading, turn, viewProjection, type Frame, type View } from "../src/frontend/features/lounges/map3d/camera";
 import { alongRoute, inRing, lengthOf, routeMesh, shapesOf, terminalMesh, terminalShapes, VERTEX_BYTES, type MeshData } from "../src/frontend/features/lounges/map3d/geometry";
-import { dragTo, turnAt, zoomAt } from "../src/frontend/features/lounges/map3d/gestures";
-import { placePins, PIN_R, Space, type PinSpec } from "../src/frontend/features/lounges/map3d/overlay";
+import { attachGestures, dragTo, turnAt, zoomAt, type GestureHost } from "../src/frontend/features/lounges/map3d/gestures";
+import { placeMarks, placePopup, Space, TAKEN, type Marks, type PinSpec } from "../src/frontend/features/lounges/map3d/overlay";
 import { shortZoneName, zoneLabels } from "../src/frontend/features/lounges/map-labels";
 import { airportNav } from "../src/shared/data/airport-nav";
 import type { AirportMapData } from "../src/shared/lib/airport-map";
@@ -186,49 +186,192 @@ test("the line runs from you to the lounge: walks on the floor, rides over it", 
 // --- What's written over it ---------------------------------------------------------------------------------------
 
 const pin = (id: string, x: number, y: number, selected = false): PinSpec => ({ id, x, y, selected, label: { w: 130, h: 24 } });
-const badge = (p: { x: number; y: number; r: number }) => ({ left: p.x - p.r, top: p.y - p.r, w: 2 * p.r, h: 2 * p.r });
-const overlap = (a: ReturnType<typeof badge>, b: ReturnType<typeof badge>) => Math.min(a.left + a.w, b.left + b.w) - Math.max(a.left, b.left) > 6 && Math.min(a.top + a.h, b.top + b.h) - Math.max(a.top, b.top) > 6;
+type Rect = { x: number; y: number; w: number; h: number };
+const badge = (p: { x: number; y: number; r: number }): Rect => ({ x: p.x - p.r, y: p.y - p.r, w: 2 * p.r, h: 2 * p.r });
+/** Overlapping by more than the grid's rounding. */
+const overlap = (a: Rect, b: Rect) => Math.min(a.x + a.w, b.x + b.w) - Math.max(a.x, b.x) > 6 && Math.min(a.y + a.h, b.y + b.h) - Math.max(a.y, b.y) > 6;
+const above: View = { x: 0, y: 0, dist: 800, heading: 0, tilt: 50 };
+const place = (f: Frame, marks: Partial<Marks>, cards: Rect[] = []) => {
+  const space = new Space(f.width, f.height);
+  for (const c of cards) space.take(c.x, c.y, c.w, c.h, TAKEN.cover);
+  return { ...placeMarks({ pins: [], you: null, line: [], names: true, ...marks }, above, f, space), space };
+};
+const card: Rect = { x: 0, y: 0, w: 300, h: 90 };
 
-test("pins never cover each other or the cards, and the chosen lounge always has one", () => {
-  const flat: View = { x: 0, y: 0, dist: 800, heading: 0, tilt: 50 };
+test("every lounge in view has a pin, clear of the cards and, where there's room, of each other", () => {
   for (const f of [wide, phone]) {
-    // Lounges on top of each other, as in a busy concourse.
-    const pins = [pin("chosen", 10, 0, true), ...Array.from({ length: 14 }, (_, i) => pin(`p${i}`, (i % 5) * 14 - 30, Math.floor(i / 5) * 16 - 20))];
-    const space = new Space(f.width, f.height);
-    const card = { left: 0, top: 0, w: 300, h: 90 };
-    space.take(card.left, card.top, card.w, card.h);
-    const placed = placePins(pins, flat, f, space, true);
-    assert.equal(placed[0].id, "chosen");
-    assert.ok(placed.length > 1, "others show too");
-    placed.forEach((p, i) => {
+    const some = [pin("chosen", 10, 0, true), ...Array.from({ length: 6 }, (_, i) => pin(`p${i}`, (i % 3) * 14 - 20, Math.floor(i / 3) * 16 - 10))];
+    const { pins } = place(f, { pins: some }, [card]);
+    assert.deepEqual(pins.map((p) => p.id).sort(), some.map((p) => p.id).sort());
+    pins.forEach((p, i) => {
       assert.ok(!overlap(badge(p), card), `${p.id} is under the card`);
-      for (const q of placed.slice(i + 1)) {
-        assert.ok(!overlap(badge(p), badge(q)), `${p.id} covers ${q.id}`);
-        if (p.name) assert.ok(!overlap({ left: p.name.x, top: p.name.y, w: 130, h: 24 }, badge(q)), `${p.id}'s name covers ${q.id}`);
+      for (const q of pins) {
+        if (q !== p && pins.indexOf(q) > i) assert.ok(!overlap(badge(p), badge(q)), `${p.id} covers ${q.id}`);
+        if (q !== p && p.name) assert.ok(!overlap({ ...p.name, w: 130, h: 24 }, badge(q)), `${p.id}'s name covers ${q.id}`);
       }
-      assert.ok(p.y <= p.gy - p.r, `${p.id} stands above its spot`);
     });
+    // Far too many for the room there is, in one spot: still every one of them.
+    const crowd = [pin("chosen", 10, 0, true), ...Array.from({ length: 24 }, (_, i) => pin(`p${i}`, (i % 5) * 6, Math.floor(i / 5) * 6))];
+    const all = place(f, { pins: crowd }, [card]).pins;
+    assert.equal(all.length, crowd.length);
+    for (const p of all) assert.ok(!overlap(badge(p), card), `${p.id} is under the card`);
+  }
+  // The only ones left out: off the map, or with nothing but a card to go under.
+  assert.equal(place(wide, { pins: [pin("far", 4000, 0)] }).pins.length, 0);
+  assert.equal(place(wide, { pins: [pin("under", 0, 0)] }, [{ x: 0, y: 0, w: wide.width, h: wide.height }]).pins.length, 0);
+});
+
+test("the chosen lounge, you and the way come first, and the other pins make room", () => {
+  for (const f of [wide, phone]) {
+    const at = (x: number, y: number) => project(above, f, x, y);
+    // From just below the lounge up to it, with other lounges all along the way.
+    const line = [at(0, 90), at(0, 30), at(60, 30), at(60, -40)];
+    const { pins, you } = place(f, {
+      pins: [pin("chosen", 60, -40, true), pin("a", 0, 80), pin("b", 4, 60), pin("c", 20, 30), pin("d", 58, 0), pin("e", 62, -36)],
+      you: { x: 0, y: 90, tag: { w: 110, h: 22 } },
+      line,
+    });
+    assert.equal(pins.length, 6);
+    const chosen = pins.find((p) => p.id === "chosen")!;
+    assert.ok(chosen.name, "the chosen lounge has its name");
+    assert.ok(you, "you have your tag");
+    const figure = { x: line[0].x - 10, y: line[0].y - 38, w: 20, h: 44 };
+    const others = pins.filter((p) => p !== chosen);
+    for (const p of others) {
+      assert.ok(!overlap(badge(p), you!), `${p.id} covers your tag`);
+      assert.ok(!overlap(badge(p), figure), `${p.id} covers you`);
+      assert.ok(!overlap(badge(p), badge(chosen)), `${p.id} covers the chosen lounge`);
+      assert.ok(!overlap(badge(p), { ...chosen.name!, w: 130, h: 24 }), `${p.id} covers its name`);
+    }
+    // The way shows between them: no pin sits right on it.
+    for (const p of others)
+      for (let i = 1; i < line.length; i++)
+        for (let t = 0; t <= 1; t += 0.05) {
+          const q = { x: line[i - 1].x + (line[i].x - line[i - 1].x) * t, y: line[i - 1].y + (line[i].y - line[i - 1].y) * t };
+          assert.ok(Math.hypot(q.x - p.x, q.y - p.y) > p.r - 2, `${p.id} is on the way`);
+        }
   }
 });
 
-test("the chosen lounge's name moves to where there's room, or is left off rather than hidden behind a card", () => {
-  const flat: View = { x: 0, y: 0, dist: 800, heading: 0, tilt: 50 };
+test("names give way: the chosen one moves to where there's room, the others are left off", () => {
   const f = phone;
-  const g = project(flat, f, 0, 0);
-  const place = (cards: [number, number, number, number][]) => {
-    const space = new Space(f.width, f.height);
-    for (const c of cards) space.take(...c);
-    return placePins([pin("chosen", 0, 0, true)], flat, f, space, true)[0];
-  };
-  const free = place([]);
+  const g = project(above, f, 0, 0);
+  const one = (cards: Rect[]) => place(f, { pins: [pin("chosen", 0, 0, true)] }, cards).pins[0];
+  const free = one([]);
   assert.ok(free.name && free.name.x > free.x, "beside the badge when it can");
   // Both sides taken at every height it could be raised to: below its foot.
-  const boxed = place([[0, 0, f.width / 2 - 24, g.y], [f.width / 2 + 24 - 20, 0, f.width / 2, g.y]]);
+  const boxed = one([
+    { x: 0, y: 0, w: f.width / 2 - 24, h: g.y },
+    { x: f.width / 2 + 4, y: 0, w: f.width / 2, h: g.y },
+  ]);
   if (boxed.name) assert.ok(boxed.name.y > g.y - 1 || boxed.name.y + 24 <= boxed.y - boxed.r, "clear of what's there");
-  const nowhere = place([[0, 0, f.width, f.height]]);
+  const nowhere = one([{ x: 0, y: 0, w: f.width, h: f.height }]);
   assert.equal(nowhere.name, null);
   assert.equal(nowhere.id, "chosen", "its pin still shows");
-  assert.ok(PIN_R > 8);
+  // Only the chosen one is named while the others would get in the way.
+  const two = [pin("chosen", 0, 0, true), pin("other", 60, 30)];
+  assert.ok(place(wide, { pins: two }).pins.every((p) => p.name));
+  assert.deepEqual(place(wide, { pins: two, names: false }).pins.map((p) => Boolean(p.name)), [true, false]);
+});
+
+test("a pin keeps its side while the map moves a little", () => {
+  const last = new Map<string, number>();
+  const pins = [pin("chosen", 0, 0, true), pin("a", 3, 2), pin("b", -3, 2)];
+  const sides = [0, 1, 2, 3, 4, 5].map((k) => {
+    const v = { ...above, x: k * 1.5, heading: k * 1.2 };
+    return placeMarks({ pins, you: null, line: [], names: false, last }, v, wide, new Space(wide.width, wide.height)).pins.map((p) => `${p.id}:${Math.round((p.x - p.gx) / 32)}`).join();
+  });
+  assert.equal(new Set(sides).size, 1, sides.join(" | "));
+});
+
+test("a button about a spot stays on the map, clear of the cards and other buttons", () => {
+  const f = phone;
+  const size = { w: 190, h: 44 };
+  const buttons: Rect = { x: f.width - 54, y: 0, w: 54, h: 236 };
+  const put = (x: number, y: number) => {
+    const space = new Space(f.width, f.height);
+    for (const c of [card, buttons]) space.take(c.x, c.y, c.w, c.h, TAKEN.cover);
+    return placePopup({ x, y, depth: 100 }, size, f, space);
+  };
+  for (let x = 4; x < f.width - 54; x += 7)
+    for (let y = 12; y < f.height; y += 14) {
+      const at = put(x, y)!;
+      const r = { ...at, ...size };
+      assert.ok(at.x >= 2 && at.y >= 2 && at.x + size.w <= f.width - 2 && at.y + size.h <= f.height - 2, `${x},${y}: on the map`);
+      assert.ok(!overlap(r, card) && !overlap(r, buttons), `${x},${y}: clear of the card and the buttons`);
+      assert.ok(at.y + size.h <= y - 6 || at.y >= y + 6, `${x},${y}: beside its spot, not over it`);
+    }
+  assert.equal(put(-20, 200), null, "gone with its spot");
+});
+
+// --- Moving it by hand ----------------------------------------------------------------------------------------------
+
+/** Just enough of an element to hand gestures to. */
+function touchpad() {
+  const on = new Map<string, ((e: unknown) => void)[]>();
+  const held = new Set<number>();
+  const el = {
+    style: { cursor: "" },
+    addEventListener: (type: string, fn: (e: unknown) => void) => on.set(type, [...(on.get(type) ?? []), fn]),
+    removeEventListener: () => {},
+    getBoundingClientRect: () => ({ left: 0, top: 0 }),
+    setPointerCapture: (id: number) => held.add(id),
+    releasePointerCapture: (id: number) => held.delete(id),
+    hasPointerCapture: (id: number) => held.has(id),
+  };
+  const map = { closest: () => null };
+  const aPin = { closest: (q: string) => (q.includes("data-map-pin") || q.includes("button") ? {} : null) };
+  const calls: string[] = [];
+  let v: View = { ...above };
+  const host: GestureHost = { view: () => v, frame: () => wide, onView: (n) => ((v = n), calls.push("view")), onTap: () => calls.push("tap"), onHint: (k) => calls.push(`hint:${k}`), full: () => false, flat: () => false };
+  attachGestures(el as unknown as HTMLElement, host);
+  /** Sends an event; true when it was stopped. */
+  const send = (type: string, x: number, y: number, o: { target?: unknown; pointerType?: string; pointerId?: number; buttons?: number } = {}) => {
+    let stopped = false;
+    const e = { type, clientX: x, clientY: y, pointerId: 1, pointerType: "mouse", button: 0, buttons: 1, target: map, preventDefault: () => (stopped = true), stopPropagation: () => {}, ...o };
+    for (const fn of on.get(type) ?? []) fn(e);
+    return stopped;
+  };
+  return { send, calls, pin: aPin, held };
+}
+
+test("a drag can start on a lounge's pin without choosing it, and a click there is only the pin's", () => {
+  const { send, calls, pin: p, held } = touchpad();
+  send("pointerdown", 300, 300, { target: p });
+  assert.equal(held.size, 0, "a press isn't taken from the pin");
+  send("pointermove", 340, 320, { target: p });
+  assert.ok(calls.includes("view"), "the map moves");
+  assert.equal(held.size, 1);
+  send("pointerup", 340, 320, { target: p, buttons: 0 });
+  assert.ok(send("click", 340, 320, { target: p }), "and the pin isn't clicked");
+  const again = touchpad();
+  again.send("pointerdown", 300, 300, { target: again.pin });
+  again.send("pointerup", 301, 300, { target: again.pin, buttons: 0 });
+  assert.ok(!again.send("click", 301, 300, { target: again.pin }), "a click on the pin gets through");
+  assert.deepEqual(again.calls, [], "and doesn't tap the map under it");
+});
+
+test("two fingers move the map even when one is on a pin", () => {
+  const { send, calls, pin: p } = touchpad();
+  const touch = { pointerType: "touch" };
+  send("pointerdown", 300, 300, { ...touch, target: p, pointerId: 1 });
+  send("pointerdown", 420, 300, { ...touch, pointerId: 2 });
+  for (let i = 1; i <= 6; i++) {
+    send("pointermove", 300 - 6 * i, 300, { ...touch, target: p, pointerId: 1 });
+    send("pointermove", 420 + 6 * i, 300, { ...touch, pointerId: 2 });
+  }
+  assert.ok(calls.includes("view") && !calls.some((c) => c.startsWith("hint")), calls.join());
+  send("pointerup", 264, 300, { ...touch, target: p, pointerId: 1 });
+  send("pointerup", 456, 300, { ...touch, pointerId: 2 });
+  assert.ok(!calls.includes("tap"));
+});
+
+test("a mouse button let go of outside the map ends the drag", () => {
+  const { send, calls, pin: p } = touchpad();
+  send("pointerdown", 300, 300, { target: p });
+  send("pointermove", 360, 300, { target: p, buttons: 0 });
+  send("pointermove", 420, 300, { buttons: 0 });
+  assert.deepEqual(calls, []);
 });
 
 test("names on the map are short, and no two areas of an airport share one", () => {

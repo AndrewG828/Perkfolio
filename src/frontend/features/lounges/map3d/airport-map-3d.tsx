@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { ChevronLeft, ChevronRight, Compass, ListOrdered, LocateFixed, Maximize2, Minimize2, Minus, Navigation, Play, Plus, Square, X } from "lucide-react";
+import { ChevronLeft, ChevronRight, Compass, LocateFixed, Maximize2, Minimize2, Minus, Navigation, Play, Plus, Square } from "lucide-react";
 import type { Lounge } from "@/shared/data/types";
 import type { AirportNav } from "@/shared/data/airport-nav";
 import { loungeNetworks } from "@/shared/data/networks";
@@ -10,17 +10,19 @@ import type { AirportScene } from "@/shared/lib/airport-scene";
 import { cn } from "@/shared/lib/format";
 import { gateText, refCovers } from "@/shared/lib/gate-refs";
 import { gateOf } from "@/shared/lib/lounge-directory";
-import { formatWalk } from "@/shared/lib/measured-route";
+import { stretchOf } from "@/shared/lib/measured-route";
 import { parseGate, type Origin } from "@/shared/lib/wayfinding";
 import type { LoungeWay } from "../lounge-ways";
+import { MapCredit } from "../map-credit";
 import { shortLoungeName, zoneLabels } from "../map-labels";
-import { StepIcon } from "../step-icon";
 import type { Spot } from "../use-location";
 import { clampView, fitView, groundAt, metersPerPixel, project, routeHeading, type Frame, type View } from "./camera";
 import { MapEngine, type FrameInfo } from "./engine";
 import { alongRoute, inRing } from "./geometry";
 import { attachGestures, turnAt, zoomAt } from "./gestures";
-import { PIN_R, PIN_R_SELECTED, Space, drawLabels, placePins, type LabelScene, type PlacedPin } from "./overlay";
+import { PIN_R, PIN_R_SELECTED, Space, TAKEN, drawLabels, placeMarks, placePopup, youSize, type LabelScene, type PlacedPin } from "./overlay";
+import { useFullScreen } from "./use-full-screen";
+import { WayCard } from "./way-card";
 
 export interface AirportMap3DProps {
   data: AirportMapData;
@@ -80,20 +82,33 @@ export default function AirportMap3D(given: AirportMap3DProps) {
   const geo = target ? given.geo : alone;
   const props = { ...given, geo };
   const steps = useMemo(() => selected?.steps ?? [], [selected]);
+  const box = useRef<HTMLDivElement>(null);
   const stage = useRef<HTMLDivElement>(null);
   const glCanvas = useRef<HTMLCanvasElement>(null);
   const textCanvas = useRef<HTMLCanvasElement>(null);
   const compass = useRef<HTMLSpanElement>(null);
-  const menuEl = useRef<HTMLDivElement>(null);
+  const menuEl = useRef<HTMLButtonElement>(null);
+  const menuDot = useRef<HTMLSpanElement>(null);
   const cardEl = useRef<HTMLDivElement>(null);
+  const sideEl = useRef<HTMLDivElement>(null);
+  const barEl = useRef<HTMLDivElement>(null);
+  const creditEl = useRef<HTMLDivElement>(null);
+  const fullButton = useRef<HTMLButtonElement>(null);
   const pinEls = useRef(new Map<string, HTMLButtonElement>());
   const pinLabels = useRef(new Map<string, { el: HTMLElement; w: number; h: number }>());
+  const pinSpots = useRef(new Map<string, number>());
   const engine = useRef<MapEngine | null>(null);
   const frame = useRef<Frame>({ width: 1, height: 1, pad: PAD });
   /** The user has moved the map since it last framed the route. */
   const moved = useRef(false);
+  /** The way that's drawn: null before anything is, "" while it's just the airport. */
   const shown = useRef<string | null>(null);
-  const [ready, setReady] = useState(false);
+  /** A step's stretch is brought out. */
+  const hadStep = useRef(false);
+  /** The step the preview has got to, which it told the page. */
+  const walkStep = useRef<number | null>(null);
+  /** Counts the engines made: a page that's come back to gets a new one, which has everything to draw again. */
+  const [ready, setReady] = useState(0);
   const [flat, setFlat] = useState(false);
   const [full, setFull] = useState(false);
   const [playing, setPlaying] = useState(false);
@@ -130,35 +145,43 @@ export default function AirportMap3D(given: AirportMap3DProps) {
     const e = engine.current;
     const canvas = textCanvas.current;
     const ctx = canvas?.getContext("2d");
-    if (!e || !canvas || !ctx) return;
+    if (!e || !canvas || !ctx || !stage.current) return;
     const { view, lift } = info;
     const f = info.frame;
     const space = new Space(f.width, f.height);
-    // The card, the buttons and the bar at the bottom.
-    if (cardEl.current) space.take(0, 0, cardEl.current.offsetWidth + 18, cardEl.current.offsetHeight + 18);
-    space.take(f.width - 54, 0, 54, 236);
-    space.take(0, f.height - 40, f.width, 40);
-    const you = q.geo?.start && info.walkAt === null ? q.geo.start : null;
-    if (you) {
-      const p = project(view, f, you[0], you[1]);
-      space.take(p.x - 14, p.y - 42, 28, 52);
+    // The card and the buttons.
+    const edge = stage.current.getBoundingClientRect();
+    for (const el of [cardEl.current, sideEl.current, barEl.current, creditEl.current]) {
+      const r = el?.getBoundingClientRect();
+      if (r?.width) space.take(r.left - edge.left - 5, r.top - edge.top - 5, r.width + 10, r.height + 10, TAKEN.cover);
     }
+    const you = q.geo?.start && info.walkAt === null ? q.geo.start : null;
+    const walker = info.walkAt !== null ? alongRoute(e.path, info.walkAt) : null;
+    const label = youLabel(q.nav, q.origin, q.geo, q.here);
     const mpp = metersPerPixel(view, f);
     const chosen = q.selected?.lounge.id ?? null;
     const order = [...list].sort((a, b) => Number(b.lounge.id === chosen) - Number(a.lounge.id === chosen) || Number(a.state === "no" || a.state === "closed") - Number(b.state === "no" || b.state === "closed"));
-    const placed = placePins(
-      order.map((p) => ({ id: p.lounge.id, x: at.get(p.lounge.id)![0], y: at.get(p.lounge.id)![1], selected: p.lounge.id === chosen, label: pinLabels.current.get(p.lounge.id) ?? { w: 120, h: 22 } })),
+    const placed = placeMarks(
+      {
+        pins: order.map((p) => ({ id: p.lounge.id, x: at.get(p.lounge.id)![0], y: at.get(p.lounge.id)![1], selected: p.lounge.id === chosen, label: pinLabels.current.get(p.lounge.id) ?? { w: 120, h: 22 } })),
+        you: you ? { x: you[0], y: you[1], tag: youSize(ctx, label) } : walker ? { x: walker.x, y: walker.z, tag: null } : null,
+        line: e.path.map((p) => project(view, f, p.x, p.z, p.y * lift)).filter((p) => p.depth > 0),
+        names: mpp < 1.7 || !chosen,
+        last: pinSpots.current,
+      },
       view,
       f,
       space,
-      mpp < 1.7,
     );
-    const where = new Map<string, PlacedPin>(placed.map((p) => [p.id, p]));
+    const where = new Map<string, PlacedPin>(placed.pins.map((p) => [p.id, p]));
     for (const [id, el] of pinEls.current) {
       const p = where.get(id);
       if (!p) {
-        // Its name too: a visible part shows even inside a hidden button.
-        el.style.visibility = "hidden";
+        // Its name too: a visible part shows even inside a hidden button. One with the focus only moves out of sight,
+        // since hiding it would send the focus back to the top of the page.
+        const kept = el === document.activeElement;
+        el.style.visibility = kept ? "visible" : "hidden";
+        if (kept) el.style.transform = "translate3d(-300px, -300px, 0)";
         el.dataset.named = "no";
         continue;
       }
@@ -172,8 +195,6 @@ export default function AirportMap3D(given: AirportMap3DProps) {
       name.el.style.transform = `translate(${nx.toFixed(1)}px, ${ny.toFixed(1)}px)`;
       el.dataset.named = p.name ? "yes" : "no";
     }
-    const line = e.path.map((p) => project(view, f, p.x, p.z, p.y * lift)).filter((p) => p.depth > 0);
-    space.takeLine(line, 7);
 
     const onWay = new Set(q.zones);
     const gate = q.origin?.kind === "gate" ? q.origin.gate?.label : undefined;
@@ -195,14 +216,14 @@ export default function AirportMap3D(given: AirportMap3DProps) {
     drawLabels(
       ctx,
       {
-        you: you ? { x: you[0], y: you[1], text: youLabel(q.nav, q.origin, q.geo, q.here) } : null,
+        you: placed.you ? { ...placed.you, text: label } : null,
         rides,
         zones: zonesHere.map((z) => ({ text: z.text, main: onWay.has(z.id), spots: z.spots })),
         gates: q.data.gates.map((g) => {
           const mine = gate && refCovers(g.ref, gate) && you && Math.hypot(g.x - you[0], g.y - you[1]) < 60;
           return { ref: gateText(g.ref), x: g.x, y: g.y, main: Boolean(mine || (near && refCovers(g.ref, near) && spot && Math.hypot(g.x - spot[0], g.y - spot[1]) < 60)) };
         }),
-        pins: placed,
+        pins: placed.pins,
         selected: chosen,
       },
       view,
@@ -211,14 +232,21 @@ export default function AirportMap3D(given: AirportMap3DProps) {
       space,
     );
     if (compass.current) compass.current.style.transform = `rotate(${(-view.heading).toFixed(1)}deg)`;
-    if (m && menuEl.current) {
+    if (m && menuEl.current && menuDot.current) {
       const p = project(view, f, m.spot.at[0], m.spot.at[1]);
-      menuEl.current.style.transform = `translate3d(${p.x.toFixed(1)}px, ${p.y.toFixed(1)}px, 0)`;
+      const to = placePopup(p, { w: menuEl.current.offsetWidth, h: menuEl.current.offsetHeight }, f, space);
+      for (const el of [menuEl.current, menuDot.current]) el.style.visibility = to ? "visible" : "hidden";
+      menuDot.current.style.transform = `translate3d(${p.x.toFixed(1)}px, ${p.y.toFixed(1)}px, 0)`;
+      if (to) menuEl.current.style.transform = `translate3d(${to.x.toFixed(1)}px, ${to.y.toFixed(1)}px, 0)`;
     }
-    if (info.walkAt !== null && qSteps.length) {
+    // Tell the page which step the preview has got to, unless another was picked just now.
+    if (info.walkAt !== null && qSteps.length && q.step === walkStep.current) {
       const share = info.walkAt / Math.max(1, e.routeLength);
       const i = qSteps.findIndex((s) => s.span && share <= s.span[1] + 1e-4 && share >= s.span[0] - 1e-4);
-      if (i >= 0 && i !== q.step) q.onStep(i);
+      if (i >= 0 && i !== q.step) {
+        walkStep.current = i;
+        q.onStep(i);
+      }
     }
   }, []);
 
@@ -233,10 +261,12 @@ export default function AirportMap3D(given: AirportMap3DProps) {
     const below = (px: number) => ({ ...f.pad, top: Math.max(f.pad.top, card + px) });
     // The airport until the first way is drawn.
     const none = shown.current === "";
-    const L = e.routeLength;
-    const path = e.path.filter((p) => !span || (p.at >= span[0] * L - 1 && p.at <= span[1] * L + 1));
+    // A stretch from its first meter to its last, with the bends between them.
+    const [from, till] = span ? [span[0] * e.routeLength, span[1] * e.routeLength] : [0, 0];
+    const ends = span ? [alongRoute(e.path, from), alongRoute(e.path, till)] : [];
+    const path = !span ? e.path : [ends[0], ...e.path.filter((p) => p.at > from && p.at < till), ends[1]].filter((p) => p !== null);
     const pts: [number, number, number][] = path.map((p) => [p.x, p.z, p.y * 1.6]);
-    if (!none && to && (!span || pts.length < 2)) for (const p of [q.geo?.start, to]) if (p) pts.push([p[0], p[1], 0]);
+    if (!none && to && !path.length) for (const p of [q.geo?.start, to]) if (p) pts.push([p[0], p[1], 0]);
     if (!pts.length) {
       // Nothing chosen: the terminals, to their far ends, and the lounges in them.
       const all: Pt[] = [...terminalGates(q.data, q.nav).map((g): Pt => [g.x, g.y]), ...list.map((p) => at.get(p.lounge.id)!)];
@@ -245,8 +275,9 @@ export default function AirportMap3D(given: AirportMap3DProps) {
       // There's no card at the top then, just the pins' height to allow for.
       return fitView(all, 0, isFlat ? 0 : 50, f, 20, 500, { ...f.pad, top: 44 });
     }
-    const flatPts = pts.map((p): Pt => [p[0], p[1]]);
-    const heading = isFlat ? 0 : routeHeading(path.length > 1 ? path.map((p): Pt => [p.x, p.z]) : flatPts, { ...f, pad: below(32) });
+    // Too short to have a direction of its own: up is the way you're walking.
+    const spot = span && till - from < 10 ? ends[0] : null;
+    const heading = isFlat ? 0 : spot ? spot.heading : routeHeading(pts.map((p): Pt => [p[0], p[1]]), { ...f, pad: below(32) });
     const fit = (pad: Frame["pad"]) => {
       const v = fitView(pts, heading, isFlat ? 0 : 54, f, 34, span ? 240 : 330, pad);
       // Long ways lie flatter to the eye from further up.
@@ -259,6 +290,12 @@ export default function AirportMap3D(given: AirportMap3DProps) {
     return under ? fit(below(PIN_HEIGHT)) : v;
   }, []);
 
+  /** The view for what's shown now: the step picked, or the whole way. */
+  const frameNow = useCallback((): View => {
+    const { steps: all, props: q } = live.current;
+    return frameRoute(q.step === null ? null : stretchOf(all, q.step));
+  }, [frameRoute]);
+
   const fly = useCallback((v: View, ms = 950) => {
     moved.current = false;
     setAway(false);
@@ -269,7 +306,8 @@ export default function AirportMap3D(given: AirportMap3DProps) {
     moved.current = true;
   }, []);
 
-  // Start the engine once, for the life of the component.
+  // An engine for as long as the map is on the page. A page that's left is kept for a while, without its effects, so
+  // coming back to it makes another, on the same canvas.
   useEffect(() => {
     const canvas = glCanvas.current!;
     const e = MapEngine.create(canvas, { onFrame: layout, onLost: () => {}, still: reducedMotion() });
@@ -280,8 +318,14 @@ export default function AirportMap3D(given: AirportMap3DProps) {
     engine.current = e;
     // For checking the map from a test or the console.
     (canvas as HTMLCanvasElement & { map?: MapEngine }).map = e;
-    setReady(true);
+    shown.current = null;
+    moved.current = false;
+    hadStep.current = false;
+    setReady((n) => n + 1);
     return () => {
+      e.stopWalk("taken");
+      setMenu(null);
+      setFull(false);
       engine.current = null;
       e.destroy();
     };
@@ -302,7 +346,7 @@ export default function AirportMap3D(given: AirportMap3DProps) {
       text.width = Math.round(width * ratio);
       text.height = Math.round(height * ratio);
       e.resize(frame.current, ratio);
-      if (!moved.current && shown.current !== null && !e.walking) e.flyTo(frameRoute(), 0);
+      if (!moved.current && shown.current !== null && !e.walking) e.flyTo(frameNow(), 0);
     };
     measure();
     const ro = new ResizeObserver(measure);
@@ -313,7 +357,7 @@ export default function AirportMap3D(given: AirportMap3DProps) {
       ro.disconnect();
       io.disconnect();
     };
-  }, [ready, frameRoute, full]);
+  }, [ready, frameNow, full]);
 
   useEffect(() => {
     engine.current?.setAirport(data, scene ?? null);
@@ -345,20 +389,28 @@ export default function AirportMap3D(given: AirportMap3DProps) {
     if (q.props.geo || q.end || !first) fly(frameRoute(), first ? 1500 : 950);
   }, [key, pending, ready, frameRoute, fly]);
 
-  // A step picked in the list.
-  const picked = step !== null && !playing ? (steps[step]?.span ?? null) : null;
-  const pickedKey = picked ? picked.join("-") : "";
-  const hadStep = useRef(false);
+  // A step picked, in the list or on the card. The preview turns them too, and has the camera while it does.
+  const stretch = step === null ? null : stretchOf(steps, step);
+  const stepKey = step === null ? "" : `${step}:${stretch?.join("-")}`;
   useEffect(() => {
     const e = engine.current;
-    if (!e || !ready || e.walking) return;
-    const at = live.current.props.step;
-    const span = at !== null ? (live.current.steps[at]?.span ?? null) : null;
-    if (!span && !hadStep.current) return;
-    hadStep.current = Boolean(span);
-    e.setFocus(span ? [span[0] * e.routeLength, span[1] * e.routeLength] : null);
+    if (!e || !ready) return;
+    const { props: q, steps: all } = live.current;
+    let was = hadStep.current;
+    if (e.walking) {
+      if (q.step === walkStep.current) return;
+      e.stopWalk("taken");
+      was = true;
+    }
+    const span = q.step === null ? null : stretchOf(all, q.step);
+    if (!span && !was) return;
+    hadStep.current = span !== null;
+    // A few meters of the line at least, for a step that's only a spot on it.
+    const [a, b] = span ? span.map((t) => t * e.routeLength) : [0, 0];
+    const short = Math.max(0, (8 - (b - a)) / 2);
+    e.setFocus(span ? [a - short, b + short] : null);
     fly(frameRoute(span), 800);
-  }, [pickedKey, ready, frameRoute, fly]);
+  }, [stepKey, ready, frameRoute, fly]);
 
   // Pins: how wide their names are, then place them.
   const pinKey = pinList.map((p) => `${p.lounge.id}:${p.n}:${p.minutes}:${p.state}`).join() + (target?.id ?? "");
@@ -379,10 +431,6 @@ export default function AirportMap3D(given: AirportMap3DProps) {
     hintTimer.current = window.setTimeout(() => setHint(null), 1600);
   }, []);
   useEffect(() => () => window.clearTimeout(hintTimer.current), []);
-
-  const stop = useCallback(() => {
-    engine.current?.stopWalk(false);
-  }, []);
 
   useEffect(() => {
     const el = stage.current;
@@ -434,12 +482,12 @@ export default function AirportMap3D(given: AirportMap3DProps) {
     setFlat(next);
     live.current.flat = next;
     if (moved.current) nudge((v) => ({ ...v, tilt: next ? 0 : 52, heading: next ? 0 : v.heading }), 700);
-    else fly(frameRoute(), 700);
+    else fly(frameNow(), 700);
   };
   const play = () => {
     const e = engine.current;
-    if (!e) return;
-    if (playing) return stop();
+    if (!e?.path.length) return;
+    if (playing) return e.stopWalk();
     onStep(null);
     setMenu(null);
     if (flat) {
@@ -447,16 +495,27 @@ export default function AirportMap3D(given: AirportMap3DProps) {
       live.current.flat = false;
     }
     setPlaying(true);
+    setAway(false);
     moved.current = false;
-    e.playWalk(() => {
+    hadStep.current = false;
+    walkStep.current = null;
+    e.playWalk((how) => {
       setPlaying(false);
-      live.current.props.onStep(null);
-      // Back to the whole way, unless they took over the map or chose another lounge.
-      if (!moved.current) window.setTimeout(() => !moved.current && engine.current && !engine.current.walking && fly(frameRoute(), 1200), 60);
+      // Leave a step that was picked meanwhile.
+      if (live.current.props.step === walkStep.current) live.current.props.onStep(null);
+      walkStep.current = null;
+      // Back to the whole way, unless they took over the map or chose another lounge or step.
+      if (how === "over") fly(frameRoute(), 1200);
     });
   };
 
   const onKeyDown = (e: React.KeyboardEvent) => {
+    // The browser's own shortcuts (Ctrl and + to zoom the page) stay the browser's.
+    if (e.ctrlKey || e.metaKey || e.altKey) return;
+    if (e.key === "Escape" && menu) {
+      e.stopPropagation();
+      return setMenu(null);
+    }
     if (e.target !== e.currentTarget) return;
     const f = frame.current;
     const step = f.height * 0.16;
@@ -482,34 +541,17 @@ export default function AirportMap3D(given: AirportMap3DProps) {
     run();
   };
 
-  // Full screen covers the page; Escape leaves it.
-  useEffect(() => {
-    if (!full) return;
-    const before = document.body.style.overflow;
-    document.body.style.overflow = "hidden";
-    const onKey = (e: KeyboardEvent) => e.key === "Escape" && setFull(false);
-    window.addEventListener("keydown", onKey);
-    return () => {
-      document.body.style.overflow = before;
-      window.removeEventListener("keydown", onKey);
-    };
-  }, [full]);
+  useFullScreen(full, box, fullButton, () => setFull(false));
 
   const at = target ? ways.findIndex((w) => w.lounge.id === target.id) : -1;
-  // Steps with a stretch on the map, to page through on the card.
-  const walkable = steps.flatMap((s, i) => (s.span ? [i] : []));
-  const now = step !== null ? steps[step] : null;
   const canPlay = Boolean(geo?.segments.length) && (selected?.meters === null || (selected?.meters ?? 0) > 30 || steps.some((s) => s.kind === "train" || s.kind === "bus"));
-  /** The step before or after this one; past either end, the whole way. */
-  const page = (by: 1 | -1) => {
-    const i = step === null ? (by > 0 ? -1 : walkable.length) : walkable.indexOf(step);
-    onStep(walkable[i + by] ?? null);
-  };
+  const fitLabel = target ? "Show the whole way" : "Show the whole airport";
   const control = "grid h-10 w-10 place-items-center bg-white text-navy hover:bg-sky focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-brand";
-  const pager = "grid h-9 w-8 shrink-0 cursor-pointer place-items-center rounded-md text-navy hover:bg-sky";
+  const arrow = "grid h-9 w-9 shrink-0 cursor-pointer place-items-center text-navy hover:bg-sky focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-brand disabled:opacity-40";
 
   return (
     <div
+      ref={box}
       className={cn("overflow-hidden bg-[#cddad3] select-none", full ? "fixed inset-0 z-[80]" : "relative h-full w-full rounded-xl border border-line shadow-[var(--shadow-card)]")}
       {...(full ? { role: "dialog", "aria-modal": true, "aria-label": `Map of ${data.code}` } : {})}
     >
@@ -520,7 +562,7 @@ export default function AirportMap3D(given: AirportMap3DProps) {
         aria-label={`${data.code} terminals in 3D${target ? `, with the way to ${target.name}` : ""}. Arrow keys move it, plus and minus zoom, Shift with the arrows turns and tilts it.`}
         tabIndex={0}
         onKeyDown={onKeyDown}
-        className={cn("absolute inset-0 isolate cursor-grab outline-none focus-visible:ring-3 focus-visible:ring-brand focus-visible:ring-inset", full ? "touch-none" : "touch-pan-y")}
+        className={cn("group/stage absolute inset-0 isolate cursor-grab outline-none", full ? "touch-none" : "touch-pan-y")}
       >
         <canvas ref={glCanvas} className="absolute inset-0 h-full w-full" aria-hidden />
         <canvas ref={textCanvas} className="pointer-events-none absolute inset-0 h-full w-full" aria-hidden />
@@ -536,10 +578,11 @@ export default function AirportMap3D(given: AirportMap3DProps) {
                 else pinEls.current.delete(p.lounge.id);
               }}
               type="button"
+              data-map-pin
               onClick={() => onPick(p.lounge)}
               aria-pressed={chosen}
               aria-label={`${p.n ? `${p.n}. ` : ""}${p.lounge.name}${p.minutes !== null ? `, about ${p.minutes} minutes away` : ""}${p.state === "no" ? ", not with your cards" : p.state === "closed" ? ", closed for now" : ""}`}
-              className="group invisible absolute top-0 left-0 cursor-pointer rounded-full outline-none"
+              className="group invisible absolute top-0 left-0 cursor-pointer rounded-full outline-none hover:z-[940]! focus-visible:z-[940]!"
               style={{ width: 2 * r, height: 2 * r }}
             >
               <span
@@ -567,70 +610,29 @@ export default function AirportMap3D(given: AirportMap3DProps) {
           );
         })}
         {menu && (
-          <div ref={menuEl} data-map-ui className="absolute top-0 left-0 z-[950]">
-            <span className="absolute -top-1.5 -left-1.5 h-3 w-3 rounded-full border-2 border-white bg-navy shadow" aria-hidden />
-            <div className="absolute bottom-3 left-0 -translate-x-1/2 rounded-lg bg-white p-1 shadow-[var(--shadow-lift)]">
-              <button
-                type="button"
-                className="flex cursor-pointer items-center gap-2 rounded-md px-3 py-2 text-sm font-semibold whitespace-nowrap text-brand hover:bg-sky"
-                onClick={() => {
-                  onStart(menu.spot);
-                  setMenu(null);
-                }}
-              >
-                <Navigation className="h-4 w-4" /> I&apos;m here: {menu.title}
-              </button>
-            </div>
-          </div>
+          <>
+            <span ref={menuDot} className="pointer-events-none invisible absolute -top-1.5 -left-1.5 z-[945] h-3 w-3 rounded-full border-2 border-white bg-navy shadow" aria-hidden />
+            <button
+              ref={menuEl}
+              type="button"
+              className="invisible absolute top-0 left-0 z-[950] flex max-w-[min(300px,80%)] cursor-pointer items-center gap-2 rounded-lg border-4 border-white bg-white px-2.5 py-1.5 text-sm font-semibold text-brand shadow-[var(--shadow-lift)] hover:bg-sky focus-visible:outline-2 focus-visible:outline-brand"
+              onClick={() => {
+                onStart(menu.spot);
+                setMenu(null);
+              }}
+            >
+              <Navigation className="h-4 w-4 shrink-0" aria-hidden /> <span className="truncate">I&apos;m here: {menu.title}</span>
+            </button>
+          </>
         )}
+        {/* Around the whole map, over the pins, while it has the keyboard. */}
+        <span className="pointer-events-none absolute inset-0 z-[960] ring-brand ring-inset group-focus-visible/stage:ring-3" aria-hidden />
       </div>
 
-      {/* The way at a glance, then step by step (and in the preview, what to do now). */}
-      {target && !pending && selected?.minutes != null && (
-        <div ref={cardEl} className="absolute top-3 left-3 z-10 max-w-[calc(100%-4.75rem)] sm:max-w-[360px]" aria-live="polite">
-          <div className="flex items-center gap-2.5 rounded-xl bg-white/95 p-2 shadow-[var(--shadow-lift)] backdrop-blur-sm">
-            <span className="grid h-10 w-10 shrink-0 place-items-center rounded-lg bg-brand text-white"><StepIcon step={now ?? { kind: "walk" }} className="h-5 w-5" /></span>
-            {now ? (
-              <div className="min-w-0 flex-1 py-0.5">
-                <p className="text-[13px] leading-snug font-semibold text-ink sm:text-sm">{now.text}</p>
-                <p className="mt-0.5 text-xs text-ink-2">
-                  {now.meters !== undefined && now.meters > 8 ? `${formatWalk(now.meters, miles)} · ` : ""}
-                  {now.minutes} min
-                </p>
-              </div>
-            ) : (
-              <div className="min-w-0 flex-1 sm:pr-2">
-                <p className="text-base leading-tight font-bold whitespace-nowrap text-navy">
-                  {selected.minutes} min
-                  {selected.meters !== null && selected.meters > 0 && <span className="ml-1.5 text-sm font-medium text-ink-2">{formatWalk(selected.meters, miles)} walk</span>}
-                </p>
-                <p className="truncate text-[13px] text-ink-2">to {target.name}</p>
-              </div>
-            )}
-            {!playing && walkable.length > 1 && (
-              <div className="flex shrink-0 items-center">
-                {now ? (
-                  <>
-                    <button type="button" className={pager} onClick={() => page(-1)} aria-label={walkable.indexOf(step!) > 0 ? "Previous step" : "Whole way"}>
-                      {walkable.indexOf(step!) > 0 ? <ChevronLeft className="h-5 w-5" /> : <X className="h-[18px] w-[18px]" />}
-                    </button>
-                    <button type="button" className={pager} onClick={() => page(1)} aria-label={walkable.indexOf(step!) < walkable.length - 1 ? "Next step" : "Whole way"}>
-                      {walkable.indexOf(step!) < walkable.length - 1 ? <ChevronRight className="h-5 w-5" /> : <X className="h-[18px] w-[18px]" />}
-                    </button>
-                  </>
-                ) : (
-                  <button type="button" className="inline-flex h-9 cursor-pointer items-center gap-1 rounded-md px-2.5 text-[13px] font-semibold text-brand hover:bg-sky" onClick={() => page(1)}>
-                    <ListOrdered className="hidden h-4 w-4 sm:block" aria-hidden /> Steps
-                  </button>
-                )}
-              </div>
-            )}
-          </div>
-        </div>
-      )}
+      {selected && !pending && <WayCard ref={cardEl} way={selected} step={step} onStep={onStep} playing={playing} miles={miles} full={full} />}
 
-      <div className="absolute top-3 right-3 z-10 flex flex-col gap-2 [&>*]:overflow-hidden [&>*]:rounded-lg [&>*]:shadow-[var(--shadow-lift)]">
-        <button type="button" className={control} onClick={() => setFull(!full)} aria-label={full ? "Leave full screen" : "Full screen"} aria-pressed={full} title={full ? "Leave full screen" : "Full screen"}>
+      <div ref={sideEl} className="absolute top-3 right-3 z-10 flex flex-col gap-2 [&>*]:overflow-hidden [&>*]:rounded-lg [&>*]:shadow-[var(--shadow-lift)]">
+        <button ref={fullButton} type="button" className={control} onClick={() => setFull(!full)} aria-label={full ? "Leave full screen" : "Full screen"} aria-pressed={full} title={full ? "Leave full screen" : "Full screen"}>
           {full ? <Minimize2 className="h-[18px] w-[18px]" /> : <Maximize2 className="h-[18px] w-[18px]" />}
         </button>
         <div className="flex flex-col divide-y divide-line">
@@ -649,8 +651,8 @@ export default function AirportMap3D(given: AirportMap3DProps) {
             type="button"
             className={control}
             onClick={away ? refit : northUp}
-            aria-label={away ? (target ? "Show the whole way" : "Show the whole airport") : "Turn north up"}
-            title={away ? (target ? "Show the whole way" : "Show the whole airport") : "Turn north up"}
+            aria-label={away ? fitLabel : "Turn north up"}
+            title={away ? fitLabel : "Turn north up"}
           >
             <LocateFixed className={cn("h-5 w-5", !away && "hidden")} />
             <span ref={compass} className={cn("block", away && "hidden")}>
@@ -660,8 +662,8 @@ export default function AirportMap3D(given: AirportMap3DProps) {
         </div>
       </div>
 
-      <div className="pointer-events-none absolute right-2 bottom-2 left-3 z-10 flex items-end justify-between gap-3 [&_a]:pointer-events-auto [&_button]:pointer-events-auto">
-        <div className="mb-1 flex min-w-0 items-center gap-2">
+      <div className="pointer-events-none absolute right-2 bottom-2 left-3 z-10 flex flex-wrap items-end justify-end gap-x-3 gap-y-1 [&_a]:pointer-events-auto [&_button]:pointer-events-auto">
+        <div ref={barEl} className="mr-auto mb-1 flex shrink-0 items-center gap-2 empty:hidden">
           {canPlay && (
             <button
               type="button"
@@ -673,26 +675,23 @@ export default function AirportMap3D(given: AirportMap3DProps) {
             </button>
           )}
           {full && at >= 0 && ways.length > 1 && !playing && (
-            <span className="flex items-center overflow-hidden rounded-full bg-white shadow-[var(--shadow-lift)]">
-              <button type="button" className="grid h-9 w-9 cursor-pointer place-items-center text-navy hover:bg-sky disabled:opacity-40" disabled={at === 0} onClick={() => onPick(ways[at - 1].lounge)} aria-label="Previous lounge">
+            <span className="flex shrink-0 items-center overflow-hidden rounded-full bg-white shadow-[var(--shadow-lift)]">
+              <button type="button" className={cn(arrow, "rounded-l-full")} disabled={at === 0} onClick={() => onPick(ways[at - 1].lounge)} aria-label="Previous lounge">
                 <ChevronLeft className="h-5 w-5" />
               </button>
               <span className="px-0.5 text-xs font-semibold whitespace-nowrap text-ink-2 tabular-nums">
                 {at + 1} of {ways.length}
               </span>
-              <button type="button" className="grid h-9 w-9 cursor-pointer place-items-center text-navy hover:bg-sky disabled:opacity-40" disabled={at === ways.length - 1} onClick={() => onPick(ways[at + 1].lounge)} aria-label="Next lounge">
+              <button type="button" className={cn(arrow, "rounded-r-full")} disabled={at === ways.length - 1} onClick={() => onPick(ways[at + 1].lounge)} aria-label="Next lounge">
                 <ChevronRight className="h-5 w-5" />
               </button>
             </span>
           )}
         </div>
-        <p className="rounded bg-white/75 px-1.5 py-0.5 text-right text-[10px] leading-tight text-ink-2">
-          ©{" "}
-          <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener noreferrer" className="underline-offset-2 hover:underline">
-            OpenStreetMap contributors
-          </a>{" "}
-          (ODbL)
-        </p>
+        {/* As wide as there's room for beside the buttons; with none, on a line of its own. */}
+        <div ref={creditEl} className="max-w-max flex-[1_1_7.5rem] rounded bg-white/75 px-1.5 py-0.5">
+          <MapCredit className="text-right text-[10px] leading-tight" />
+        </div>
       </div>
 
       {hint && (
