@@ -685,7 +685,7 @@ export const airportNav: Record<string, AirportNav> = {
     ],
     landside: { how: "Walk inside the terminal, or take the free Terminal Link train between Terminals 1 and 3", minutes: 10 },
     ownTerminalOnly: "lounges",
-    note: "Plaza Premium lounges here only take passengers flying from the same terminal, usually on the same kind of flight (domestic, international or U.S.), and the U.S. gates (F in Terminal 1, A in Terminal 3) aren't connected to the others after security.",
+    note: "Plaza Premium lounges here only take passengers flying from the same terminal, usually on the same kind of flight (domestic, international or U.S.), and the U.S. gates (F in Terminal 1, A in Terminal 3) aren't connected to the others after security. The Infield Concourse, a one-way bus ride after security, isn't on this map.",
   },
   CUN: {
     zones: [

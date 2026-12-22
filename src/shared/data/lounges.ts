@@ -1,7 +1,8 @@
 import type { Airport, Lounge, LoungeNetwork } from "./types";
 
 /**
- * Lounge finder dataset. Researched November 2026.
+ * Lounge finder dataset. Researched November 2026; locations and closures outside the big airports checked again in
+ * December 2026.
  * Openings and closures change often, so check the operator's site or app before you travel.
  * Lounges that are announced but not yet open (e.g. Centurion EWR/BOS, Capital One CLT,
  * Chase Sapphire LAX/SEA, Delta Sky Club LAS) are intentionally left out.

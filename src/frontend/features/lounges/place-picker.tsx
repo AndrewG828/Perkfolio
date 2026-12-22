@@ -51,7 +51,13 @@ export function PlacePicker({
   const input = useRef<HTMLInputElement>(null);
   const box = useRef<HTMLDivElement>(null);
   /** What's being typed; null when the box shows where they are. */
-  const [text, setText] = useState<string | null>(null);
+  const [text, showText] = useState<string | null>(null);
+  /** The same, for leaving the box: picking a place leaves it before React has rendered the pick. */
+  const typed = useRef<string | null>(null);
+  const setText = (t: string | null) => {
+    typed.current = t;
+    showText(t);
+  };
   const [open, setOpen] = useState(false);
   const [active, setActive] = useState(-1);
   const places = useMemo(() => (text === null ? allPlaces(nav) : findPlaces(nav, text, lounges)).slice(0, 9), [nav, text, lounges]);
@@ -73,6 +79,8 @@ export function PlacePicker({
     return () => window.clearTimeout(t);
   }, [nav, text, lounges]);
 
+  /** Where you are is replaced as a whole when you type; what's being typed can be edited. (The browser puts its caret after the click.) */
+  const selectPlace = () => window.requestAnimationFrame(() => typed.current === null && input.current === document.activeElement && input.current?.select());
   const close = () => {
     setOpen(false);
     setActive(-1);
@@ -85,9 +93,10 @@ export function PlacePicker({
   };
   /** Leaving the box keeps what was typed: the place it clearly means, else the words, so we can ask which. */
   const settle = () => {
+    const t = typed.current;
     close();
-    if (text === null) return;
-    const words = text.trim();
+    if (t === null) return;
+    const words = t.trim();
     const best = words ? clearWinner(findPlaces(nav, words, lounges)) : null;
     setText(null);
     const next = best?.value ?? words;
@@ -126,11 +135,14 @@ export function PlacePicker({
             setActive(-1);
             setOpen(true);
           }}
-          onFocus={(e) => {
-            e.target.select();
+          onFocus={() => {
+            selectPlace();
             setOpen(true);
           }}
-          onClick={() => setOpen(true)}
+          onClick={() => {
+            selectPlace();
+            setOpen(true);
+          }}
           onKeyDown={(e) => {
             if (e.key === "ArrowDown" || e.key === "ArrowUp") {
               e.preventDefault();
@@ -145,6 +157,7 @@ export function PlacePicker({
               e.preventDefault();
               setText(null);
               close();
+              selectPlace();
             }
           }}
           role="combobox"
