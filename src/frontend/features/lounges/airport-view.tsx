@@ -166,12 +166,15 @@ function Visit({ code, nav, photo }: AirportViewProps) {
 
   const picked = all.find((l) => l.id === toId) ?? null;
   const shownPick = picked && visible(picked) ? picked : null;
-  const movedTo = (zone?: string) => {
+  const beforeTyping = useRef<{ picked: Lounge | null; placeKnown: boolean } | null>(null);
+  const movedTo = (zone?: string, isStillTyping = false) => {
     setStep(null);
-    const isFirstPlace = !placeKnown;
-    if (!picked || isFirstPlace || !nav || !zone) return;
-    const canWalkToPick = routeTo(nav, { kind: "zone", zone }, picked)?.reclearsSecurity === false;
-    if (!canWalkToPick) setToId("");
+    const before = beforeTyping.current ?? { picked, placeKnown };
+    beforeTyping.current = isStillTyping ? before : null;
+    if (!before.picked) return;
+    const isFirstPlace = !before.placeKnown;
+    const canWalkToPick = !nav || !zone || routeTo(nav, { kind: "zone", zone }, before.picked)?.reclearsSecurity === false;
+    setToId(isFirstPlace || canWalkToPick ? before.picked.id : "");
   };
   const startFromSpot = (s: Spot) => {
     setSpot(s);
@@ -269,18 +272,19 @@ function Visit({ code, nav, photo }: AirportViewProps) {
 
   const stage = useRef<HTMLElement>(null);
   const mapBox = useRef<HTMLDivElement>(null);
-  const startFromPlace = (value: string) => {
+  const startFromPlace = (value: string, isStillTyping = false) => {
     locating.cancel();
     setSpot(null);
     setFrom(value);
     const next = nav && value ? resolvePlace(nav, value, all) : null;
-    movedTo(next?.ok ? next.origin.zone : undefined);
+    movedTo(next?.ok ? next.origin.zone : undefined, isStillTyping);
   };
   const startFromTap = (s: Spot) => {
     locating.cancel();
     startFromSpot(s);
   };
   const pick = (l: Lounge) => {
+    beforeTyping.current = null;
     setToId(l.id);
     setStep(null);
     const isMapOutOfSight = mapBox.current && mapBox.current.getBoundingClientRect().bottom < LEAST_MAP_IN_SIGHT_PX;

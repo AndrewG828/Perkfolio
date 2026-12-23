@@ -39,7 +39,7 @@ export function PlacePicker({
   missingGateNote: string | null;
   result: OriginResult;
   notThroughYet: { past: string; value: string } | null;
-  onPick: (value: string) => void;
+  onPick: (value: string, isStillTyping?: boolean) => void;
   locating: Locating;
 }) {
   const id = useId();
@@ -64,7 +64,7 @@ export function PlacePicker({
     if (!text?.trim()) return;
     const t = window.setTimeout(() => {
       const best = clearWinner(findPlaces(nav, text, lounges));
-      if (best && best.value !== latest.current.value) latest.current.onPick(best.value);
+      if (best && best.value !== latest.current.value) latest.current.onPick(best.value, true);
     }, TYPING_PAUSE_MS);
     return () => window.clearTimeout(t);
   }, [nav, text, lounges]);
@@ -86,9 +86,7 @@ export function PlacePicker({
     close();
     if (typed === null) return;
     setText(null);
-    const next = placeValue(nav, typed, lounges);
-    const isEmptied = !next;
-    if (isEmptied || next !== value) onPick(next);
+    onPick(placeValue(nav, typed, lounges));
   };
 
   const isTyping = text !== null;
