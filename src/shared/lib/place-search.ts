@@ -237,7 +237,8 @@ function zonesFor(nav: AirportNav, typed: readonly Thing[]): ZoneFit[] {
   const rest = typed.filter((t) => t.kind !== "gate");
   const asTyped = zonesFittingAll(nav, labels, rest, false);
   const found = asTyped.length || !labels.length ? asTyped : zonesFittingAll(nav, labels, rest, true);
-  if (!found.length) return zonesForEachPart(nav, typed);
+  const isAnotherNamedInFull = typed.every((t) => t.kind === "word") && nav.zones.some((zone) => isNamedInFull(zone, typed) && !found.some((f) => f.zone === zone));
+  if (!found.length || isAnotherNamedInFull) return zonesForEachPart(nav, typed);
   const isSure = found.length > 1 || isNamedInFull(found[0].zone, typed) || !typed.every(isTooVagueAlone);
   return isSure ? found : withOthersJustBelow(nav, found[0]);
 }
@@ -253,6 +254,8 @@ const zonesWithGate = (nav: AirportNav, label: string): ZoneFit[] =>
 function zonesForEachPart(nav: AirportNav, typed: readonly Thing[]): ZoneFit[] {
   const isAtGate = typed.some((t) => t.kind === "gate" && zonesWithGate(nav, t.label).length > 0);
   const isOnlyWords = typed.every((t) => t.kind === "word");
+  const isAnyNamedInFull = nav.zones.some((z) => isNamedInFull(z, typed));
+  const scoreOfPart = (z: NavZone, t: Thing) => FITS_ONE_PART - (t.kind === "word" && isAnyNamedInFull && !isNamedInFull(z, typed) ? CLEAR_LEAD : 0);
   const found = typed.flatMap((t): ZoneFit[] => {
     if (t.kind === "gate") return zonesWithGate(nav, t.label);
     if (isGeneric(t) || (isDescribing(t) && !isOnlyWords)) return [];
@@ -260,7 +263,7 @@ function zonesForEachPart(nav: AirportNav, typed: readonly Thing[]): ZoneFit[] {
     const best = Math.max(...fits.map((f) => f.score));
     const near = fits.filter((f) => f.score >= best - CLEAR_LEAD).sort((a, b) => b.score - a.score);
     const isWhatGateIsNear = isAtGate && near.every(({ zone }) => !zone.gates?.length);
-    return isWhatGateIsNear ? [] : near.map(({ zone }) => ({ zone, score: FITS_ONE_PART, gates: [] }));
+    return isWhatGateIsNear ? [] : near.map(({ zone }) => ({ zone, score: scoreOfPart(zone, t), gates: [] }));
   });
   const namesUnknownPlace = typed.some((t) => t.kind === "name" && !nav.zones.some((z) => nameFit(z, t)));
   return namesUnknownPlace && found.length === 1 ? withOthersJustBelow(nav, found[0]) : found;

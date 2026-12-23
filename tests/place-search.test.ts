@@ -435,11 +435,15 @@ test("a word that only describes says too little alone, unless it's a place's wh
 });
 
 test("a word like international is the place's own, or only describes a place that's named", () => {
-  check("MEL", { "qantas international": ["@1", "@2"], "virgin international": ["@3", "@2"], qantas: "@1", "qantas domestic": "@1" });
-  check("SYD", { "jetstar international": ["@2", "@1B", "@1C"], "1B": "@1B", "1c": "@1C" });
+  check("MEL", { "qantas international": "@2", "virgin international": "@2", "jetstar international": ["@4", "@2"], qantas: "@1", "qantas domestic": "@1" });
+  check("SYD", { "jetstar international": ["@1B", "@1C", "@2"], "1B": "@1B", "1c": "@1C" });
   check("CDG", { "2F schengen": "@2F" });
   check("HKG", { "south hall": [], "north end of West Hall": "@West" });
   check("SEA", { "gate B5, north end": "B5" });
+});
+
+test("one word of a building's name doesn't rival a terminal that's named in full", () => {
+  check("LAX", { "american t4": "@4", "american tbit": "@B", "t4 eagle": ["@4", "@5E"], "american eagle terminal 5": ["@5E", "@5"] });
 });
 
 test("a letter in what the map calls a building isn't the terminal of that letter", () => {

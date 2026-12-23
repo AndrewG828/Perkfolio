@@ -61,8 +61,9 @@ src/shared/     Pure code used by both sides. No React, no server APIs.
                     seed status
   lib/            wallet, wallet-schema, wallet-merge; periods, credit-status, limits, dates, format; lounge-access,
                   lounge-check-in, place-search (+ place-words), airport-query, wayfinding, measured-route, airport-map,
-                  walkable, gate-refs, osm-airport; points, point-value; eligibility, next-card, welcome-offer, trackers;
-                  geo, airports, hotel-points, guest-cost, card-terms, start-flows, search and travel-format helpers
+                  walkable, map-geometry, gate-refs, osm-airport; points, point-value; eligibility, next-card,
+                  welcome-offer, trackers; geo, airports, hotel-points, guest-cost, card-terms, start-flows, search and
+                  travel-format helpers
 src/proxy.ts    Rewrites the old domain (credit-card-hacking.vercel.app) to /move.
 scripts/        db-migrate, overture (maps:fetch), build-airport-maps (+ terminal-buildings, airport-scene, map-fixes),
                 build-airports, import-points-research. tests/  node:test, run with tsx.
@@ -154,17 +155,17 @@ The repository's upsert only writes if the stored version equals `base`; the new
 
 - **Access:** `/lounges` (search, big-airport tiles, directory, guest finder) and `/lounges/[code]`. Rules live in
   `shared/lib/lounge-access.ts` (`accessFor`, `refusedAt`, `isClosed`, `accessibleCountByAirport`); the directory part
-  (`terminalsAt`, `gateOf`, `bigAirports` = 5+ lounges, U.S. first, no card data) is `lounge-directory.ts`, which pages that only list
-  airports import. A lounge's own rule can turn a card away (`locationRules[].notAdmitted`: Arlanda admits only the
-  consumer Platinum); a lounge with `cardAccessUnconfirmed` (Plaza Premium First) opens to no card; a `closed` lounge
-  (dated `from`/`until`, checked against the visitor's date after hydration) shows "Closed until …" and is left out of
-  access counts, nearest lounges and the automatic destination. With no cards to check (an empty wallet), airport pages
-  show every lounge and price guests with every card's rules, as the finder does. Tiles, the directory and the concourse
-  overview count open lounges only ("5 of 5 open lounges · 1 closed", `openOfLabel`). `airport-geo.ts` has the point
-  each airport's map files and "Use my location" are measured from (changing one means rebuilding that airport's map, a
-  test checks, and moving what `map-fixes.ts` draws on it by hand) and `terminalOrder` where natural sorting is wrong
-  (ATL's T, A–F); add both for a new airport. The schematic terminal map spaces pins by the gate parsed from `location`
-  ("near gate B18").
+  (`terminalsAt`, `gateOf`, `bigAirports` = 5+ lounges, U.S. first, no card data) is `lounge-directory.ts`, which pages
+  that only list airports import. A lounge's own rule can turn a card away (`locationRules[].notAdmitted`: Arlanda
+  admits only the consumer Platinum); a lounge with `cardAccessUnconfirmed` (Plaza Premium First) opens to no card; a
+  `closed` lounge (dated `from`/`until`, checked against the visitor's date after hydration) shows "Closed until …" and
+  is left out of access counts, nearest lounges and the automatic destination. With no cards to check (an empty wallet),
+  airport pages show every lounge and price guests with every card's rules, as the finder does. Tiles, the directory and
+  the concourse overview count open lounges only ("5 of 5 open lounges · 1 closed", `openOfLabel`). `airport-geo.ts` has
+  the point each airport's map files and "Use my location" are measured from (changing one means rebuilding that
+  airport's map, a test checks, and moving what `map-fixes.ts` draws on it by hand) and `terminalOrder` where natural
+  sorting is wrong (ATL's T, A–F); add both for a new airport. The schematic terminal map spaces pins by the gate parsed
+  from `location` ("near gate B18").
 - **Where you are:** `place-picker.tsx` takes a terminal, gate or place in the visitor's words ("T4", "gate b 32",
   "TBIT", "haven't cleared security at terminal 1", a lounge). `shared/lib/place-words.ts` reads the words (flight
   numbers, waits and checkpoint numbers aren't gates; "22B" is gate B22; "5B" is Terminal 5, unless there's a gate B5)
@@ -240,8 +241,8 @@ The repository's upsert only writes if the stored version equals `base`; the new
 - **Routes on the map** stay inside buildings: `shared/lib/walkable.ts` rasterizes outlines (minus courtyards) into a ~3
   m grid (A* down the middle of corridors, then string pulling) and `shared/lib/airport-map.ts` splits it into zones by
   building and gate (IAD's "Concourse A & B" belongs to both; zones one above the other, like Amsterdam's Pier D, or
-  that nothing on the map divides share their cells: `ZoneIndex.level`; so do zones around a gate they share; a zone
-  that reaches into a building with another name lists it in `alsoInBuildings`), keeps pins (~9 m in from the wall,
+  that nothing on the map divides share their cells: `ZoneIndex.sameFloorPlan`; so do zones around a gate they share; a
+  zone that reaches into a building with another name lists it in `alsoInBuildings`), keeps pins (~9 m in from the wall,
   never in a jet bridge) and You inside, and walks each leg through the doors between zones, then straight across open
   halls (`withShortcuts`). A walkway OSM lacks (ORD's B–C tunnel) is a dotted connector (≤ 300 m, or as long as a named
   walkway's minutes, only on a nav walk link); trains are dashed hops between stations; buses and trips outside security
