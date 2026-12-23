@@ -186,30 +186,33 @@ The repository's upsert only writes if the stored version equals `base`; the new
   above the other (`orIn`: Frankfurt's A and Z gates), the page asks which one you're in.
 - **Directions:** `shared/data/airport-nav.ts` describes every airport in the directory as zones (gates, checkpoints,
   airside train/walk/bus links with minutes and optional `caution`, `connectingOnly` for a bus you can't take from
-  outside security, and `landside`, the way between terminals before security, `exceptFor` those with another, like
-  Singapore's Terminal 4); `shared/lib/wayfinding.ts` routes with Dijkstra (cautioned links cost extra) and falls back
-  to leave → landside → re-clear security. `measured-route.ts` then measures the walks on the drawn way, and on the ways
-  without each of its links, so the way is the quickest and "closest" is by distance walked, and writes the steps (which
-  way out of the gate's door, gates passed), whose whole minutes add up to the total (a short one is "under 1 min");
-  trains, buses, trips outside security and security lines keep the nav's minutes, and so does everything when there's
-  no map (`minutesBetweenPiers` for a terminal whose piers are far apart). A lounge marked `beforeSecurity` is reached
-  without any, and from the gates by going out of it first (`"likely"`, when sources disagree, says so: Monterrey's
-  Terminal B). Two kinds of zone have no gates because they're before security: a public building joined to a terminal
-  (`landsideOf`: Singapore's Jewel) and a hall where people only check in and clear security, with a train from there to
-  the gates (`checkInOnly`: Denver's Jeppesen Terminal; Orlando's main terminal is two, one for each checkpoint); no way
-  after security leads back through one. A terminal that's closed says so in its name (Los Angeles's Terminal 5). Any
-  lounge can be picked. Add a new lounge's terminal string to a zone's `terminals`. Times are estimates; re-verify links
-  when airports announce construction.
+  outside security, `stopsAtGate` for the gates a bus stops at when a good source names them, and `landside`, the way
+  between terminals before security, `exceptFor` those with another, like Singapore's Terminal 4);
+  `shared/lib/wayfinding.ts` routes with Dijkstra (cautioned links cost extra) and falls back to leave → landside →
+  re-clear security. `measured-route.ts` then measures the walks on the drawn way, on the ways without each of its links
+  and, from before security, on the way over to the lounge's own checkpoint first (where terminals have a way between
+  them outside, `landside.minutes` > 0), so the way is the quickest and "closest" is by distance walked, and writes the
+  steps (which way out of the gate's door, "straight" only when the wall by the gate agrees; gates passed), whose whole
+  minutes add up to the total (a short one is "under 1 min"); trains, buses, trips outside security and security lines
+  keep the nav's minutes, and so does everything when there's no map (`minutesBetweenPiers` for a terminal whose piers
+  are far apart). A lounge marked `beforeSecurity` is reached without any, and from the gates by going out of it first:
+  those come after the others and say what you leave (`Route.leaves`: "before security"; `"likely"`, when sources
+  disagree, says so: Monterrey's Terminal B). Two kinds of zone have no gates because they're before security: a public
+  building joined to a terminal (`landsideOf`: Singapore's Jewel) and a hall where people only check in and clear
+  security, with a train from there to the gates (`checkInOnly`: Denver's Jeppesen Terminal; Orlando's main terminal is
+  two, one for each checkpoint); no way after security leads back through one. A terminal that's closed says so in its
+  name (Los Angeles's Terminal 5). Any lounge can be picked. Add a new lounge's terminal string to a zone's `terminals`.
+  Times are estimates; re-verify links when airports announce construction.
 - **Which lounge is the closest:** only ones you can use rank. `ownTerminalOnly` leaves out lounges across a landside
-  trip: `security` where you can only clear security in your own terminal (Heathrow), `lounges` where they only take
-  their own terminal's passengers (Toronto); a lounge with `flightsFromZones` takes only passengers of those zones
-  (Cancún's Terminal 3), and its notes say so. Picking one still shows where it is and why you can't go (`offLimits`). A
-  zone or lounge with `flights` (Amsterdam: within or outside the Schengen area) is for those flights: ones past
-  passport control (`Route.otherSide`) come last, under their own heading, and are never picked for you. Before a place
-  is given at an airport with more than one checkpoint, nothing is called "nearest" (`nearestNeedsOrigin`). The
-  automatic destination follows the filters and, when cards are checked, is only ever a lounge they open; with none,
-  there's no destination and the panel says why. Equally near lounges list Priority Pass ones after a card's or an
-  airline's own.
+  trip: `security` where you can only clear security in your own terminal, or it isn't confirmed that you may use
+  another's (Heathrow, Arlanda), `lounges` where they only take their own terminal's passengers (Toronto); a lounge with
+  `flightsFromZones` takes only passengers of those zones (Cancún's Terminal 3), and its notes say so. Picking one still
+  shows where it is and why you can't go (`offLimits`). A zone or lounge with `flights` (Amsterdam: within or outside
+  the Schengen area) is for those flights: ones past passport control (`Route.otherSide`) come last, under their own
+  heading, and are never picked for you. Before a place is given at an airport with more than one checkpoint, nothing is
+  called "nearest" (`nearestNeedsOrigin`). The automatic destination follows the filters and, when cards are checked, is
+  only ever a lounge they open; with none, there's no destination and the panel says why. Equally near lounges list
+  Priority Pass ones after a card's or an airline's own.
 - **Exact spots:** a pin stands at the lounge's own coordinates (`Lounge.spot`: for one whose directions name no gate,
   or none on our map; check it again when the lounge moves), else by the gate in its `location`, at a landmark it names
   (`LANDMARKS` in `airport-map.ts`: "between Concourses D and E") or by the lounge it's next to (`neighbor()`). With
@@ -256,8 +259,9 @@ The repository's upsert only writes if the stored version equals `base`; the new
   never in a jet bridge) and You inside, and walks each leg through the doors between zones, then straight across open
   halls (`withShortcuts`). A walkway OSM lacks (ORD's B–C tunnel) is a dotted connector (≤ 300 m, or as long as a named
   walkway's minutes, only on a nav walk link); trains are dashed hops between stations; buses and trips outside security
-  are arcs that keep off buildings and runways. The page builds all this in idle-time steps (`prepareMapStep`), never in
-  a render.
+  are arcs that keep off buildings and runways. A bus stops at the gate its link names (`stopsAtGate`), or between the
+  numbers either side when the map hasn't got that gate. The page builds all this in idle-time steps (`prepareMapStep`),
+  never in a render.
 - **Guest cost:** `shared/lib/guest-cost.ts` (`GuestCost` on lounge rows, `GuestCostFinder` on `/lounges`): guests
   beyond `freeGuests` × the card's `guestFeeUsd`. A null fee shows "Fee not published", never the network's usual fee
   (issuers price one network differently); spend unlocks, `guestLimit`, `guestPasses`/`passesOnly`, `localFees` and

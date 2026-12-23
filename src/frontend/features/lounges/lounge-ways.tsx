@@ -22,6 +22,7 @@ export interface LoungeWay {
   meters: number | null;
   approx: boolean;
   clears: Route["clears"];
+  leaves: Route["leaves"];
   offLimits: Route["offLimits"];
   otherSide: Route["otherSide"];
   steps: MapStep[];
@@ -111,6 +112,7 @@ function Time({ way, timesPending, miles }: { way: LoungeWay; timesPending: bool
       <span className="block text-base leading-tight font-bold text-navy tabular-nums">{way.minutes} min</span>
       {way.meters !== null && way.meters > 0 && <span className="block text-xs text-ink-2 tabular-nums">{formatWalk(way.meters, miles)}</span>}
       {way.clears && <span className="block text-xs font-medium text-warn">incl. {way.clears}</span>}
+      {way.leaves && <span className="block text-xs font-medium text-warn">{way.lounge.beforeSecurity === "likely" ? "likely " : ""}before {way.leaves}</span>}
     </span>
   );
 }

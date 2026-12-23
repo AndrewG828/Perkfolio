@@ -132,8 +132,9 @@ function measureWay(data: AirportMapData, nav: AirportNav, origin: Origin, loung
   return { lounge, route, geo, steps: inWholeMinutes(steps, minutes), minutes, meters, exactMinutes, approx };
 }
 
+const EXTRA_MINUTES_FOR_ANOTHER_CHECKPOINT = 2;
 const isMeasured = (m: MeasuredRoute) => m.steps.every((s) => s.span || s.kind === "security");
-const minutesAndCautions = (m: MeasuredRoute) => m.exactMinutes + minutesForCautions(m.route.links);
+const minutesAndCautions = (m: MeasuredRoute) => m.exactMinutes + minutesForCautions(m.route.links) + (m.route.changesTerminal ? EXTRA_MINUTES_FOR_ANOTHER_CHECKPOINT : 0);
 
 const WORTH_ANOTHER_WAY_MINUTES = 1;
 
@@ -142,11 +143,13 @@ export function measureRoute(data: AirportMapData, nav: AirportNav, origin: Orig
   if (!usual) return null;
   const measured = measureWay(data, nav, origin, lounge, usual);
   if (usual.offLimits || !isMeasured(measured)) return measured;
-  const otherWays = usual.links.flatMap((link) => {
+  const withoutOneLink = usual.links.flatMap((link) => {
     const other = routeTo(nav, origin, lounge, [link]);
-    const isAsGood = other && !other.links.includes(link) && rankingTier(other) === rankingTier(usual);
-    return isAsGood ? [measureWay(data, nav, origin, lounge, other)] : [];
+    return other && !other.links.includes(link) ? [other] : [];
   });
+  const byItsCheckpoint = origin.kind === "landside" && !lounge.beforeSecurity ? routeTo(nav, origin, lounge, [], "its checkpoint") : null;
+  const isAsGood = (other: Route) => !other.offLimits && rankingTier(other) === rankingTier(usual);
+  const otherWays = [...withoutOneLink, ...(byItsCheckpoint ? [byItsCheckpoint] : [])].filter(isAsGood).map((other) => measureWay(data, nav, origin, lounge, other));
   const quickest = otherWays.filter(isMeasured).sort((a, b) => minutesAndCautions(a) - minutesAndCautions(b))[0];
   return quickest && minutesAndCautions(quickest) < minutesAndCautions(measured) - WORTH_ANOTHER_WAY_MINUTES ? quickest : measured;
 }

@@ -225,6 +225,7 @@ function Visit({ code, nav, photo }: AirportViewProps) {
       meters: timed ? (m?.meters ?? null) : null,
       approx,
       clears: r?.clears ?? null,
+      leaves: r?.leaves ?? null,
       offLimits,
       otherSide: r?.otherSide ?? null,
       steps: approx ? steps.map((s) => (s.kind === "arrive" ? { ...s, note: "Exact spot not known: follow the signs" } : s)) : steps,

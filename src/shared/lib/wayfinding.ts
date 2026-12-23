@@ -104,6 +104,7 @@ export interface Route {
   changesTerminal: boolean;
   offLimits: NonNullable<AirportNav["ownTerminalOnly"]> | null;
   clears: "security" | "immigration" | null;
+  leaves: "security" | "immigration" | null;
   otherSide: { flights: "schengen" | "non-schengen"; only: boolean } | null;
 }
 
@@ -149,6 +150,7 @@ function airsidePath(nav: AirportNav, from: string, to: string, closed: readonly
 }
 
 const zoneName = (nav: AirportNav, id: string) => nav.zones.find((z) => z.id === id)?.name ?? id;
+const nameAlone = (z: NavZone) => z.name.replace(/ \(.*\)$/, "");
 
 function terminalBuildingOf(nav: AirportNav, id: string): string {
   const zone = nav.zones.find((z) => z.id === id);
@@ -272,7 +274,7 @@ function whyOffLimits(nav: AirportNav, lounge: Lounge, flyingFrom: string | unde
 }
 
 /** Step-by-step route from an origin to a lounge, or null if we can't place the lounge. */
-export function routeTo(nav: AirportNav, origin: Origin, lounge: Lounge, closed: readonly NavLink[] = []): Route | null {
+export function routeTo(nav: AirportNav, origin: Origin, lounge: Lounge, closed: readonly NavLink[] = [], enterBy: "your checkpoint" | "its checkpoint" = "your checkpoint"): Route | null {
   const dest = zoneForLounge(nav, lounge);
   if (!dest) return null;
   const steps: RouteStep[] = [];
@@ -281,6 +283,7 @@ export function routeTo(nav: AirportNav, origin: Origin, lounge: Lounge, closed:
   let reclears = false;
   let changesTerminal = false;
   let clears: Route["clears"] = null;
+  let leaves: Route["leaves"] = null;
 
   const zoneOf = (id: string | undefined) => nav.zones.find((z) => z.id === id);
   const enter = (cp = bestCheckpoint(nav, dest.id, closed)) => {
@@ -328,6 +331,7 @@ export function routeTo(nav: AirportNav, origin: Origin, lounge: Lounge, closed:
       from = goToExit(origin.zone);
       const out = `Leave the secure area in ${zoneName(nav, from)}`;
       const what = beforeWhat(lounge, dest);
+      leaves = clearedAt(what);
       const caution =
         lounge.beforeSecurity === "likely"
           ? "Sources disagree on whether this lounge is before or after security: ask before you leave the secure area."
@@ -344,11 +348,15 @@ export function routeTo(nav: AirportNav, origin: Origin, lounge: Lounge, closed:
     }
     if (steps.at(-1)?.kind !== "exit") steps.push(last);
   } else if (origin.kind === "landside") {
-    const path = ownCheckpoint ? pathFromSecurity(nav, ownCheckpoint.id, dest.id, closed) : null;
+    const isPastYourCheckpoint = Boolean(ownCheckpoint && pathFromSecurity(nav, ownCheckpoint.id, dest.id, []));
+    const path = ownCheckpoint && enterBy === "your checkpoint" ? pathFromSecurity(nav, ownCheckpoint.id, dest.id, closed) : null;
+    const canGoOverFirst = nav.landside.minutes > 0 && zoneToEnterBy() !== ownCheckpoint;
+    if (!path && isPastYourCheckpoint && !canGoOverFirst) return null;
     if (ownCheckpoint && landsideStart && (landsideStart !== ownCheckpoint.id || !path)) {
       zones.push(landsideStart);
       changesTerminal = !path;
       goLandside(landsideStart, path ? ownCheckpoint : zoneToEnterBy());
+      if (!isPastYourCheckpoint) steps[steps.length - 1].caution = `If you fly from ${nameAlone(ownCheckpoint)}, you go through ${clearedAt(ownCheckpoint.checkpoint!)} again there afterwards.`;
     }
     if (!enter(ownCheckpoint && path ? { zone: ownCheckpoint, path } : undefined)) return null;
     steps.push(finalWalk(lounge, dest));
@@ -386,6 +394,7 @@ export function routeTo(nav: AirportNav, origin: Origin, lounge: Lounge, closed:
     changesTerminal,
     offLimits: whyOffLimits(nav, lounge, landsideAt?.landsideOf ?? origin.zone, changesTerminal),
     clears,
+    leaves,
     otherSide: otherSideOf(nav, origin, dest, lounge),
   };
 }
@@ -403,7 +412,7 @@ export function rankByDistance(nav: AirportNav, origin: Origin, ls: Lounge[]): {
     .sort((a, b) => rankingTier(a.route) - rankingTier(b.route) || a.route.minutes - b.route.minutes);
 }
 
-export const rankingTier = (r: Route): number => (r.otherSide ? 2 : 0) + (r.reclearsSecurity ? 1 : 0) + (r.changesTerminal ? 0.5 : 0);
+export const rankingTier = (r: Route): number => (r.otherSide ? 2 : 0) + (r.reclearsSecurity ? 1 : 0);
 
 /**
  * True when where you clear security decides which lounges you can reach: two security areas that aren't connected

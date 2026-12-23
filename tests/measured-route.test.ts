@@ -80,6 +80,79 @@ test("a bus only for connecting passengers isn't the way from outside security",
   assert.ok(wayTo("BOS", "E1", "delta-sky-club-bos-a18").route.links.some((l) => l.connectingOnly));
 });
 
+test("before security, lounges come in order of time, as each needs security once", () => {
+  for (const [code, from] of [["BOS", "landside:B"], ["ORD", "landside:L"], ["MIA", "landside:E"], ["HKG", "landside:East"], ["SIN", "landside:3A"], ["PHX", "landside:4"]]) {
+    const minutes = ranked(code, from)
+      .filter((m) => !m.route.otherSide)
+      .map((m) => m.minutes);
+    assert.deepEqual(minutes, [...minutes].sort((a, b) => a - b), `${code} ${from}`);
+  }
+});
+
+test("before security, going over to the lounge's own checkpoint first is the way when that's quicker", () => {
+  const found: [string, string, string, boolean][] = [
+    ["SFO", "landside:G", "pp-sfo-golden-gate-a", true],
+    ["LAX", "landside:1", "united-club-lax-t7", true],
+    ["SIN", "landside:J", "pp-sin-sats-premier-t3", true],
+    ["LAX", "landside:2", "delta-sky-club-lax-t3", false],
+    ["ATL", "landside:F", "admirals-club-atl-t", false],
+    ["ARN", "landside:2", "amex-arn-t5", false],
+  ];
+  for (const [code, from, id, goesOver] of found) {
+    const { route } = wayTo(code, from, id);
+    assert.equal(route.changesTerminal, goesOver, `${code} ${from} → ${id}`);
+    assert.equal(route.steps[0].kind, goesOver ? "landside" : "security", `${code} ${from} → ${id}`);
+  }
+});
+
+test("over to a terminal that isn't joined to yours, the step says you go through security again for your flight", () => {
+  const [over] = wayTo("BOS", "landside:B", "delta-sky-club-bos-a").steps.filter((s) => s.kind === "landside");
+  assert.equal(over.caution, "If you fly from Terminal B, you go through security again there afterwards.");
+  assert.ok(wayTo("SFO", "landside:G", "pp-sfo-golden-gate-a").steps.every((s) => !s.caution?.startsWith("If you fly from")), "joined after security");
+});
+
+test("a bus leaves from the gate its airport names, and gets you there at the other end's", () => {
+  const found: [string, string, string, string | null, string | null][] = [
+    ["EWR", "A5", "united-club-ewr-c1", "A28", "C71"],
+    ["EWR", "C120", "united-club-ewr-a27", "C71", "A28"],
+    ["BOS", "A17", "delta-sky-club-bos-e", null, "E13"],
+    ["ORD", "C10", "pp-ord-wingtips-t5", "C18B", "M13"],
+    ["ORD", "M20", "admirals-club-ord-hk", "M13", "K20"],
+    ["ORD", "G5", "delta-sky-club-ord-t5", "G17", "M13"],
+    ["ARN", "57", "amex-arn-t5", "61C", "F5"],
+    ["LAX", "41", "alaska-lounge-lax-t6", "47A", "64C"],
+    ["SIN", "@4", "plaza-premium-sin-t1", null, "C21"],
+  ];
+  for (const [code, from, id, leaves, arrives] of found) {
+    const way = wayTo(code, from, id);
+    const bus = way.geo.segments.find((s) => s.mode === "bus")!;
+    const [boarding, ride] = [way.steps.findIndex((s) => s.kind === "bus") - 1, way.steps.find((s) => s.kind === "bus")!];
+    const zones = way.route.links.find((l) => l.mode === "bus")!;
+    const gateAt = (label: string) =>
+      [label, label.replace(/[A-Z]$/, "")]
+        .flatMap((name) => [zones.a, zones.b].map((id) => gatePoint(mapOf(code), airportNav[code], airportNav[code].zones.find((z) => z.id === id)!, name)))
+        .find(Boolean)!;
+    if (leaves) {
+      assert.match(way.steps[boarding].text, new RegExp(`(walk to the bus at|the bus leaves from) gate ${leaves}$`, "i"), `${code} ${from}`);
+      assert.ok(distance(bus.pts[0], gateAt(leaves)) < 60, `${code} ${from}: from ${leaves}`);
+    } else assert.match(way.steps[boarding].text, /walk to the bus$/i, `${code} ${from}`);
+    if (arrives) assert.ok(distance(bus.pts[bus.pts.length - 1], gateAt(arrives)) < 60, `${code} ${from}: to ${arrives}`);
+    assert.ok(ride.minutes > 0);
+  }
+  assert.equal(wayTo("EWR", "A28", "united-club-ewr-c1").steps[0].kind, "bus", "no walk when you're at its gate");
+});
+
+test("a ride starts across a gap in the building only when that's nearer on foot", () => {
+  const minutes = ["A19", "A22", "A23", "A25"].map((gate) => wayTo("PHX", gate, "united-club-phx-t3").minutes);
+  assert.ok(Math.max(...minutes) - Math.min(...minutes) <= 3, `Phoenix's A gates: ${minutes}`);
+});
+
+test("a lounge you'd leave security for says what you go through again", () => {
+  assert.equal(wayTo("HND", "@1", "pp-hnd-power-central-t1").route.leaves, "security");
+  assert.equal(wayTo("SIN", "@1C", "pp-sin-changi-lounge-jewel").route.leaves, "immigration");
+  assert.equal(wayTo("HND", "landside:1", "pp-hnd-power-central-t1").route.leaves, null);
+});
+
 test("a measured route's steps add up, cover the line in order, and end at the lounge", () => {
   for (const [code, from] of [["ATL", "B18"], ["JFK", "B32"], ["LHR", "@5"], ["DEN", "landside"], ["SIN", "@1C"], ["AMS", "D7"]]) {
     for (const m of ranked(code, from)) {
