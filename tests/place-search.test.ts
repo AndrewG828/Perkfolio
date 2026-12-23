@@ -358,7 +358,9 @@ test("a colon after a gate or a terminal isn't the start of a time", () => {
   check("LGA", { "gate 45:": "45", "gate 45: closest lounge": "45", "45: closest lounge": "45" });
   check("LHR", { "terminal 3:": "@3", "terminal 3: gate 12": "@3:12" });
   check("JFK", { "t8 gate 12: admirals club": "12", "t8 gate 7:": "@8:7", "T 8: flight at 9": "@8", "term 8:": "@8" });
-  check("ATL", { "gate b 18: closest lounge": "B18", "b 18:": "B18", "gate b 12: at 6": "B12" });
+  check("ATL", { "gate b 18: closest lounge": "B18", "b 18:": "B18", "gate b 12: at 6": "B12", "gate b 12 ish": "B12" });
+  check("ATL", { "concourse b 6:": "@B", "concourse b 9 ish": "@B", "A: lounge": "@A", "a, flight at 9:15": "@A", "a flight at 9": [] });
+  check("AMS", { "lounge 2:": "@L2" });
   check("LGA", { "gate no. 12: lounge": "12", "#45: lounge": "45", "12: lounge": "12" });
   check("MCO", { "airside 4: closest lounge": "@4", "airside 4:": "@4" });
 });
@@ -393,7 +395,7 @@ test("the number of a flight, a wait, a checkpoint or the people with them isn't
   check("LAX", { "T1.5": "@1" });
   check("LAX", { "international terminal, 2 people": "@B", "international terminal 3 guests": "@B", "terminal 2, 2 people": "@2" });
   check("NRT", { "satellite 4 gates": "@1" });
-  check("ATL", { "b 2 adults": "@B", "we are 4 at concourse b": "@B", "we're 4, concourse b": "@B", "concourse b, connection at 9": "@B" });
+  check("ATL", { "b 2 adults": "@B", "t 2 people": "@T", "the b gates, 2 people": "@B", "we are 4 at concourse b": "@B", "we're 4, concourse b": "@B", "concourse b, connection at 9": "@B" });
   check("LAX", { "2 hours before my flight at T4": "@4", "T4 before boarding": "@4", "T4 before security": "landside:4" });
   check("AUS", { "checkpoint 2": "landside:BJ" });
   check("SEA", { "checkpoint 3": "landside", "security 4": "landside" });

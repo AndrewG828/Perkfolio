@@ -76,12 +76,22 @@ const LOUNGE_WORDS = wordSet("lounge lounges club clubs theclub clubhouse suites
 const OFTEN_MISSPELLED = wordSet("terminal concourse satellite security checkpoint arrivals baggage parking outside before through international domestic");
 const NOT_MISSPELLED = wordSet("african");
 
-const PLACE_WORD = "(?:gates?|terminals?|term|t|concourse|pier|satellite|airside)";
-const GATE_LETTER = "(?!(?:am|an|at|by|in|is|it|my|no|of|on|or|to|us)\\b)[a-z]{1,2}\\s";
-const PLACE_THEN_MARK = new RegExp(`((?:\\b${PLACE_WORD}\\s*(?:(?:no|nr|number)\\b\\.?\\s*)?(?:[a-z]{1,2}\\s?)?|#\\s*|\\b${GATE_LETTER})\\d{1,3}[a-z]?)(?::(?!\\d)|[\\s-]?ish\\b| am(?= i\\b))`, "gi");
+const NUMBER_THEN_MARK = /(?:(\S+)\s+)?(?:(\S+)\s+)?(\S*?\d{1,3}[a-z]?)(?::(?!\d)|[\s-]?ish\b| am(?= i\b))/gi;
+const COMES_BEFORE_A_NUMBER = /^(?:t|no|nr|number|#|lounge|departures)$/;
+const NOT_A_GATE_LETTER = wordSet("am an at by in is it my no of on or to us");
+
+function withoutMarkAfterPlace(all: string, first: string | undefined, second: string | undefined, label: string): string {
+  const [twoBefore = "", before = ""] = [second && first, second ?? first].map((word) => word?.toLowerCase().replace(/[^a-z0-9#]/g, ""));
+  const isInNamedArea = TYPE_WORDS.has(twoBefore) && TYPE_WORDS.get(twoBefore) !== "gate";
+  const isAfterGateLetter = /^[a-z]{1,2}$/.test(before) && !NOT_A_GATE_LETTER.has(before) && !isInNamedArea;
+  const isPlaceNumber = TYPE_WORDS.has(before) || COMES_BEFORE_A_NUMBER.test(before) || isAfterGateLetter;
+  const isPlace = isPlaceNumber ? /^\d+[a-z]?$/i.test(label) : /^(?:#|[a-z]{1,2})\d+[a-z]?$/i.test(label);
+  return isPlace ? `${all.slice(0, all.lastIndexOf(label))}${label} ` : all;
+}
+
 const CLOCK_TIME = /\b(?:before )?\d{1,2}[:.]\d{2}(?:\s*[ap]\.?m|[ap])?\b/;
 const HALF_TYPED_TIME = /(?:^|\s)(?:before )?(?:[01]?\d|2[0-4]):\d(?=\s|$)|\s(?:before )?(?:[01]?\d|2[0-4]):$/;
-const HOUR_OF_DAY = /\b(?:before )?\d{1,2}\s*(?:[ap]\.?m|o\W?clock|ish)\b/;
+const HOUR_OF_DAY = /\b(?:before )?\d{1,2}\s*(?:[ap]\.?m|o\W?clock)\b|\b(?:before )?(?:1[0-2]|[1-9])\s*ish\b/;
 const HOURS_AND_MINUTES = /\b(?:before )?\d\d?h\d\d\b/;
 const LENGTH_OF_TIME = /\b\d+(?:\.\d+)?[\s-]*(?:more )?(?:min(?:ute)?s?|h(?:ou)?rs?|days?)\b(?! suites)/;
 const LAYOVER = /\b\d+ ?h ?\d+ ?m\b|\b\d+ ?[hm](?= (?:layover|connection|stopover|wait|delay)\b)/;
@@ -163,12 +173,14 @@ const ACCENTS = /[\u0300-\u036f]/g;
 const POSSESSIVE_OR_APOSTROPHE = /[’'`´]s\b|[’'`´]/g;
 const DOT_BETWEEN_INITIALS = /\b([a-z])\.(?=[a-z]\b)/g;
 const DECIMAL = /(\d)\.\d\b/g;
+const LETTER_A_ALONE = /^\s*a\s*[,:;](?!\d)/i;
 const LEADING_ZEROS = /(^|\D)0+(?=\d)/g;
 const FLY_THE_VERB = /\bfly (?=(?:to|from|at|out|in|on)\b)/g;
 
 export const clean = (s: string) =>
   s
-    .replace(PLACE_THEN_MARK, "$1 ")
+    .replace(NUMBER_THEN_MARK, withoutMarkAfterPlace)
+    .replace(LETTER_A_ALONE, "area a ")
     .replace(TIMES_AND_COUNTS, " , ")
     .replace(HOUR_OF_FLIGHT, "$1 ")
     .replace(MINUTES_TO_FLIGHT, "$1 ")
@@ -345,7 +357,8 @@ const readGateLabel: Rule = (typed, i, things, here) => {
 const readGate: Rule = (typed, i, things, here) => {
   if (typeOf(typed[i]) !== "gate") return NO_MATCH;
   const next = typed[i + 1] ?? "";
-  if (GATE_NUMBER.test(next)) {
+  const isHeadcount = typed[i] === "gates" && PEOPLE_AND_BAGS.has(typed[i + 2] ?? "");
+  if (GATE_NUMBER.test(next) && !isHeadcount) {
     things.push({ kind: "gate", label: next });
     return 2;
   }
@@ -387,6 +400,7 @@ const readShortTerminal: Rule = (typed, i, things, here) => {
   }
   if (t[0] !== "t") return NO_MATCH;
   const isApart = t === "t";
+  if (isApart && PEOPLE_AND_BAGS.has(typed[i + 2] ?? "")) return NO_MATCH;
   const after = typed.slice(i + 1);
   const number = terminalAt(isApart ? after : [t.slice(1), ...after], 0, things, here);
   if (!number) return NO_MATCH;

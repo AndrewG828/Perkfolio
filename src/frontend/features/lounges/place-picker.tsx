@@ -6,6 +6,7 @@ import type { Airport, Lounge } from "@/shared/data/types";
 import type { AirportNav } from "@/shared/data/airport-nav";
 import { cn } from "@/shared/lib/format";
 import { allPlaces, clearWinner, findPlaces, placeValue, type PlaceMatch } from "@/shared/lib/place-search";
+import { clean } from "@/shared/lib/place-words";
 import { checkpointWord, nearestNeedsOrigin, type OriginResult } from "@/shared/lib/wayfinding";
 import { keepFocusInBox, PLACE_ICON } from "./suggestions";
 import type { Spot } from "./use-location";
@@ -60,7 +61,7 @@ export function PlacePicker({
   const isLocationUnclear = !isTyping && !label && !value && locating.couldBeAt.length > 0;
   const isBlank = !label && !value && !text && !isLocationUnclear;
   const shown = text ?? label ?? (isLocationUnclear ? "Your location" : value);
-  const highlighted = arrowedTo >= 0 ? arrowedTo : text?.trim() ? 0 : -1;
+  const highlighted = arrowedTo >= 0 ? arrowedTo : text && clean(text) ? 0 : -1;
 
   const latest = useRef({ onPick, value });
   useEffect(() => {
