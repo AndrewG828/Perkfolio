@@ -149,8 +149,8 @@ The repository's upsert only writes if the stored version equals `base`; the new
   shared: views write them with `history.replaceState` (Start here uses `pushState`, so Back works) and drop values
   they can't use.
 - **Going to another page:** it opens at the top (`data-scroll-behavior` on `<html>` lets Next.js jump there past our
-  smooth scrolling, and `site-header.tsx` takes care of the few pixels Next.js leaves under the sticky header), and the
-  keyboard goes on from `<main>` when what had the focus is gone.
+  smooth scrolling, and `site-header.tsx` takes care of the few pixels Next.js leaves under the sticky header, but not
+  on Back and Forward, which go where you were), and the keyboard goes on from `<main>` when what had the focus is gone.
 - **Other storage:** localStorage `perkfolio:strategy:v1` (prefs, not synced), `perkfolio:airport-map:v1:<CODE>`,
   `perkfolio:banner-dismissed`; sessionStorage `perkfolio:compare:v1` (compare selection).
 
@@ -242,10 +242,11 @@ The repository's upsert only writes if the stored version equals `base`; the new
   without WebGL2 or when the 3D code doesn't load. The way runs from the gate, the exact spot, or the middle of the
   terminal (`zoneMiddle`) to the chosen lounge. Every lounge whose spot you can see (not off the map or under a card)
   has a pin, clear of the line, You, the controls and the other pins, and its name where there's room; the chosen one's
-  stands in sight below the step card at the end of the way (`wayView`). The wheel scrolls the page until the map is
-  clicked (or with Ctrl/⌘), and a trackpad pinch zooms the map (Safari has its own events for it: `gesturechange`); on a
-  touchscreen two fingers move the map and one scrolls the page, except in full screen. Until the map is here, the list
-  shows placeholders, for four seconds at most (`PATIENCE_MS`), then our own estimates.
+  stands in sight below the step card at the end of the way, and a step that ends close to it shows the rest of the way
+  too (`wayView`). The wheel scrolls the page until the map is clicked (or with Ctrl/⌘), and a trackpad pinch zooms the
+  map (Safari has its own events for it: `gesturechange`); on a touchscreen two fingers move the map and one scrolls the
+  page, except in full screen. Until the map is here, the list shows placeholders, for four seconds at most
+  (`PATIENCE_MS`), then our own estimates.
 - **Map files:** each airport has two: its map (outlines, gates, runways: what routes are found on) and its scene
   (aprons, jet bridges, nearby buildings, parked planes for scale, and water out to 10 km, each area with its islands
   after its outline: scenery the map works without). List a new map in `shared/data/airport-map-files.ts` (a test
