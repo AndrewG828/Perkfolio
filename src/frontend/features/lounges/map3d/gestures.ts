@@ -12,7 +12,7 @@ export interface GestureHost {
   onHold: () => void;
   onLetGo: (speed: Speed) => void;
   onTap: (at: Pixel) => void;
-  onHint: (kind: "wheel" | "touch") => void;
+  pageIsScrolling: () => boolean;
   fullScreen: () => boolean;
   flat: () => boolean;
 }
@@ -77,6 +77,7 @@ const RIGHT_BUTTON = 2;
 const WHEEL_LINE_PX = 16;
 const MAX_WHEEL_STEP_PX = 60;
 const CLICK_AFTER_DRAG_MS = 80;
+const SAME_SCROLL_MS = 200;
 const SPEED_OVER_MS = 90;
 const STOPPED_AFTER_MS = 60;
 const LEAST_MS_FOR_SPEED = 12;
@@ -90,7 +91,7 @@ export function attachGestures(el: HTMLElement, host: GestureHost): () => void {
   let downAt: Pixel = [0, 0];
   let beganOnPin = false;
   let dragEndedAt = -Infinity;
-  let clickedMap = false;
+  let pageScrolledAt = -Infinity;
   let hadTwoFingers = false;
   let pinch: Pinch | null = null;
   let isDragging = false;
@@ -122,9 +123,9 @@ export function attachGestures(el: HTMLElement, host: GestureHost): () => void {
     if (onControl(e)) return;
     host.onHold();
     trail = [];
+    if (e.isPrimary) pointers.clear();
     const [x, y] = local(e);
     pointers.set(e.pointerId, { x, y, type: e.pointerType });
-    if (e.pointerType === "mouse") clickedMap = true;
     hadTwoFingers = pointers.size > 1;
     if (!hadTwoFingers) {
       moved = 0;
@@ -159,10 +160,6 @@ export function attachGestures(el: HTMLElement, host: GestureHost): () => void {
     moved = Math.max(moved, Math.hypot(x - downAt[0], y - downAt[1]));
     const slop = tapSlop(p.type);
     if (moved < slop) return;
-    if (p.type !== "mouse" && !host.fullScreen()) {
-      if (!hadTwoFingers) host.onHint("touch");
-      return;
-    }
     if (beganOnPin) {
       hold(e.pointerId);
       if (p.type === "mouse") el.style.cursor = "grabbing";
@@ -219,9 +216,9 @@ export function attachGestures(el: HTMLElement, host: GestureHost): () => void {
   };
 
   const wheel = (e: WheelEvent) => {
-    const zooms = e.ctrlKey || e.metaKey || clickedMap || host.fullScreen();
-    if (!zooms) {
-      if (Math.abs(e.deltaY) > 3) host.onHint("wheel");
+    const isPassingBy = host.pageIsScrolling() || performance.now() - pageScrolledAt < SAME_SCROLL_MS;
+    if (isPassingBy && !e.ctrlKey && !e.metaKey && !host.fullScreen()) {
+      pageScrolledAt = performance.now();
       return;
     }
     e.preventDefault();
@@ -243,13 +240,10 @@ export function attachGestures(el: HTMLElement, host: GestureHost): () => void {
     if (!isOnTouchscreen) host.onView(zoomAt(host.view(), host.frame(), pinchedTo / pinched.scale, ...local(pinched)));
     pinchedTo = pinched.scale;
   };
-  const leave = (e: PointerEvent) => {
-    if (e.pointerType === "mouse" && pointers.size === 0) clickedMap = false;
-  };
   const keepPageStill = (e: TouchEvent) => {
     if (onControl(e) || !e.cancelable) return;
-    const mayBeATapOnAPin = e.type === "touchstart" && pinAt(e) !== null;
-    if (e.touches.length > 1 || (host.fullScreen() && !mayBeATapOnAPin)) e.preventDefault();
+    const mayBeATap = e.type === "touchstart" && (!host.fullScreen() || pinAt(e) !== null);
+    if (e.touches.length > 1 || !mayBeATap) e.preventDefault();
   };
   const menu = (e: MouseEvent) => {
     if (!onControl(e)) e.preventDefault();
@@ -265,7 +259,6 @@ export function attachGestures(el: HTMLElement, host: GestureHost): () => void {
   el.addEventListener("pointermove", move);
   el.addEventListener("pointerup", up);
   el.addEventListener("pointercancel", up);
-  el.addEventListener("pointerleave", leave);
   el.addEventListener("wheel", wheel, { passive: false });
   el.addEventListener("gesturestart", safariPinchStart);
   el.addEventListener("gesturechange", safariPinchChange);
@@ -278,7 +271,6 @@ export function attachGestures(el: HTMLElement, host: GestureHost): () => void {
     el.removeEventListener("pointermove", move);
     el.removeEventListener("pointerup", up);
     el.removeEventListener("pointercancel", up);
-    el.removeEventListener("pointerleave", leave);
     el.removeEventListener("wheel", wheel);
     el.removeEventListener("gesturestart", safariPinchStart);
     el.removeEventListener("gesturechange", safariPinchChange);

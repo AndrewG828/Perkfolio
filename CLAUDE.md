@@ -251,12 +251,12 @@ The repository's upsert only writes if the stored version equals `base`; the new
   terminal (`zoneMiddle`) to the chosen lounge. Every lounge whose spot you can see (not off the map or under a card)
   has a pin, clear of the line, You, the controls and the other pins, and its name where there's room; the chosen one's
   stands in sight below the step card at the end of the way, and a step that ends close to it shows the rest of the way
-  too (`wayView`). The wheel scrolls the page until the map is clicked (or with Ctrl/⌘), and a trackpad pinch zooms the
-  map (Safari has its own events for it: `gesturechange`); on a touchscreen two fingers move the map and one scrolls the
-  page, except in full screen. The map moves smoothly: wheel, keys and zoom buttons ease (`easeTo`), and it glides on
-  when let go (`glide`), neither with reduced motion; slow devices get fewer pixels only while it moves, and idle
-  animation waits while the page scrolls. Until the map is here, the list shows placeholders, for four seconds at most
-  (`PATIENCE_MS`), then our own estimates.
+  too (`wayView`). What starts on the map is the map's: one finger moves it, two zoom, turn and tilt it, and the wheel
+  zooms it (a page scroll that comes past goes on); the page scrolls from anywhere else, so some of it must stay in
+  sight around the map. Safari has its own events for a trackpad pinch (`gesturechange`). The map moves smoothly: wheel,
+  keys and zoom buttons ease (`easeTo`), and it glides on when let go (`glide`), neither with reduced motion; slow
+  devices get fewer pixels only while it moves, and idle animation waits while the page scrolls. Until the map is here,
+  the list shows placeholders, for four seconds at most (`PATIENCE_MS`), then our own estimates.
 - **Map files:** each airport has two: its map (outlines, gates, runways: what routes are found on) and its scene
   (aprons, jet bridges, nearby buildings, parked planes for scale, and water out to 10 km, each area with its islands
   after its outline: scenery the map works without). List a new map in `shared/data/airport-map-files.ts` (a test

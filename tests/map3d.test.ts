@@ -585,7 +585,7 @@ test("a button about a spot stays on the map, clear of the cards and other butto
   assert.equal(put(-20, 200), null, "gone with its spot");
 });
 
-function touchpad({ fullScreen = false, flat = false } = {}) {
+function touchpad({ fullScreen = false, flat = false, pageIsScrolling = false } = {}) {
   const on = new Map<string, ((e: unknown) => void)[]>();
   const held = new Set<number>();
   const el = {
@@ -611,20 +611,20 @@ function touchpad({ fullScreen = false, flat = false } = {}) {
     onHold: () => {},
     onLetGo: (speed) => letGoAt.push(speed),
     onTap: () => calls.push("tap"),
-    onHint: (k) => calls.push(`hint:${k}`),
+    pageIsScrolling: () => pageIsScrolling,
     fullScreen: () => fullScreen,
     flat: () => flat,
   };
   attachGestures(el as unknown as HTMLElement, host);
-  type PointerFields = Partial<Pick<PointerEvent & WheelEvent, "pointerType" | "pointerId" | "button" | "buttons" | "ctrlKey" | "metaKey" | "deltaY" | "timeStamp"> & { scale: number }>;
-  const mouse = { pointerId: 1, pointerType: "mouse", button: 0, buttons: 1, target: map, cancelable: true, timeStamp: 0, deltaMode: 0, DOM_DELTA_LINE: 1 };
+  type PointerFields = Partial<Pick<PointerEvent & WheelEvent, "pointerType" | "pointerId" | "button" | "buttons" | "isPrimary" | "ctrlKey" | "metaKey" | "deltaY" | "timeStamp"> & { scale: number }>;
+  const mouse = { isPrimary: true, pointerId: 1, pointerType: "mouse", button: 0, buttons: 1, target: map, cancelable: true, timeStamp: 0, deltaMode: 0, DOM_DELTA_LINE: 1 };
   const send = (type: string, x: number, y: number, o: PointerFields & { target?: unknown; touches?: unknown[] } = {}) => {
     let stopped = false;
     const e = { ...mouse, type, clientX: x, clientY: y, preventDefault: () => (stopped = true), stopPropagation: () => {}, ...o };
     for (const fn of on.get(type) ?? []) fn(e);
     return stopped;
   };
-  return { send, letGoAt, calls, pin: aPin, held, now: () => v };
+  return { send, pageStops: () => (pageIsScrolling = false), letGoAt, calls, pin: aPin, held, now: () => v };
 }
 
 test("a drag can start on a lounge's pin without choosing it, and a click there is only the pin's", () => {
@@ -647,20 +647,17 @@ test("two fingers move the map even when one is on a pin", () => {
   const { send, calls, pin: p } = touchpad();
   const touch = { pointerType: "touch" };
   send("pointerdown", 300, 300, { ...touch, target: p, pointerId: 1 });
-  send("pointerdown", 420, 300, { ...touch, pointerId: 2 });
+  send("pointerdown", 420, 300, { ...touch, pointerId: 2, isPrimary: false });
   for (let i = 1; i <= 6; i++) {
     send("pointermove", 300 - 6 * i, 300, { ...touch, target: p, pointerId: 1 });
     send("pointermove", 420 + 6 * i, 300, { ...touch, pointerId: 2 });
   }
-  assert.ok(calls.includes("view") && !calls.some((c) => c.startsWith("hint")), calls.join());
+  assert.ok(calls.includes("view"), calls.join());
   send("pointerup", 264, 300, { ...touch, target: p, pointerId: 1 });
   send("pointermove", 457, 301, { ...touch, pointerId: 2 });
   send("pointermove", 470, 330, { ...touch, pointerId: 2 });
   send("pointerup", 470, 330, { ...touch, pointerId: 2 });
-  assert.ok(!calls.includes("tap") && !calls.some((c) => c.startsWith("hint")), "lifting one finger before the other isn't moving it with one");
-  send("pointerdown", 300, 300, { ...touch, pointerId: 3 });
-  send("pointermove", 300, 340, { ...touch, pointerId: 3 });
-  assert.equal(calls.at(-1), "hint:touch", "one finger on its own still gets the hint");
+  assert.ok(!calls.includes("tap"), "lifting two fingers isn't a tap");
 });
 
 test("a mouse button let go of outside the map ends the drag", () => {
@@ -702,30 +699,33 @@ test("a trackpad pinch in Safari zooms the map under the pointer, and fingers on
   pinch(trackpad, [0.8, 0.5]);
   assert.ok(Math.abs(trackpad.now().dist / above.dist - 1) < 1e-9, "and back");
   const screen = touchpad();
-  for (const pointerId of [1, 2]) screen.send("pointerdown", 300 + 60 * pointerId, 260, { pointerType: "touch", pointerId });
+  for (const pointerId of [1, 2]) screen.send("pointerdown", 300 + 60 * pointerId, 260, { pointerType: "touch", pointerId, isPrimary: pointerId === 1 });
   pinch(screen, [1.2, 2]);
   assert.deepEqual(screen.calls, []);
 });
 
-test("the wheel scrolls the page past the map until it's clicked, but zooms with Ctrl or ⌘ and in full screen", () => {
-  const { send, calls, now } = touchpad();
+test("the wheel zooms the map, but a page scroll that comes past the map goes on", (t) => {
+  let now = 1000;
+  t.mock.method(performance, "now", () => now);
   const wheel = { deltaY: -40 };
-  assert.ok(!send("wheel", 300, 300, wheel), "the page scrolls");
-  assert.deepEqual(calls, ["hint:wheel"]);
-  send("pointerdown", 300, 300);
-  send("pointerup", 300, 300, { buttons: 0 });
-  assert.ok(send("wheel", 300, 300, wheel), "clicked");
-  assert.ok(now().dist < above.dist, "closer");
-  send("pointerleave", 900, 300, { buttons: 0 });
-  assert.ok(!send("wheel", 300, 300, wheel), "until the pointer leaves");
-  for (const keys of [{ ctrlKey: true }, { metaKey: true }]) assert.ok(touchpad().send("wheel", 300, 300, { ...wheel, ...keys }), Object.keys(keys)[0]);
-  assert.ok(touchpad({ fullScreen: true }).send("wheel", 300, 300, wheel), "full screen");
+  const map = touchpad();
+  assert.ok(map.send("wheel", 300, 300, wheel), "without a click first");
+  assert.ok(map.now().dist < above.dist, "closer");
+  const passing = touchpad({ pageIsScrolling: true });
+  assert.ok(!passing.send("wheel", 300, 300, wheel), "the page keeps scrolling");
+  passing.pageStops();
+  now += 100;
+  assert.ok(!passing.send("wheel", 300, 300, wheel), "also at the end of the page, while it's the same scroll");
+  assert.deepEqual(passing.calls, []);
+  now += 300;
+  assert.ok(passing.send("wheel", 300, 300, wheel), "a new one is the map's");
+  for (const how of [{ ctrlKey: true }, { metaKey: true }]) assert.ok(touchpad({ pageIsScrolling: true }).send("wheel", 300, 300, { ...wheel, ...how }), Object.keys(how)[0]);
 });
 
 test("two fingers zoom apart, turn with a twist, tilt side by side and move otherwise", () => {
   const twoFingers = (from: [number, number][], to: [number, number][], flat = false) => {
     const { send, now } = touchpad({ flat });
-    const finger = (i: number) => ({ pointerType: "touch", pointerId: i + 1 });
+    const finger = (i: number) => ({ pointerType: "touch", pointerId: i + 1, isPrimary: i === 0 });
     from.forEach(([x, y], i) => send("pointerdown", x, y, finger(i)));
     for (let t = 1 / 32; t <= 1; t += 1 / 32) from.forEach(([x, y], i) => send("pointermove", x + (to[i][0] - x) * t, y + (to[i][1] - y) * t, finger(i)));
     return now();
@@ -742,15 +742,28 @@ test("two fingers zoom apart, turn with a twist, tilt side by side and move othe
   }
 });
 
-test("one finger scrolls the page, and moves the map only in full screen", () => {
+test("one finger moves the map, not the page, in full screen or not", () => {
   for (const fullScreen of [false, true]) {
-    const { send, calls } = touchpad({ fullScreen });
+    const { send, calls, now } = touchpad({ fullScreen });
+    const spot = groundAt(now(), wide, 300, 308)!;
     send("pointerdown", 300, 300, { pointerType: "touch" });
-    assert.equal(send("touchmove", 300, 340, { touches: [{}] }), fullScreen, "kept from the page");
+    assert.equal(send("touchstart", 300, 300, { touches: [{}] }), fullScreen, "a tap still closes what's open on the page");
+    assert.ok(send("touchmove", 300, 340, { touches: [{}] }), "kept from the page");
     send("pointermove", 300, 340, { pointerType: "touch" });
-    assert.deepEqual(calls, [fullScreen ? "view" : "hint:touch"]);
+    assert.deepEqual(calls, ["view"]);
+    const p = project(now(), wide, ...spot);
+    near(p.y, 340, 0.5, "under the finger");
   }
-  assert.ok(touchpad().send("touchmove", 300, 340, { touches: [{}, {}] }), "two are the map's");
+});
+
+test("a finger whose lift the map never heard of doesn't turn the next one into a pinch", () => {
+  const { send, now, pin: p } = touchpad();
+  const touch = { pointerType: "touch" };
+  send("pointerdown", 100, 100, { ...touch, target: p, pointerId: 1 });
+  send("pointerdown", 300, 300, { ...touch, pointerId: 2 });
+  for (let i = 1; i <= 10; i++) send("pointermove", 300 + 8 * i, 300, { ...touch, pointerId: 2 });
+  assert.equal(now().dist, above.dist, "no zoom");
+  assert.ok(now().x !== above.x, "it moves");
 });
 
 test("a uniform the engine sets is one the shaders have: WebGL says nothing about a name it doesn't know", () => {
