@@ -268,6 +268,30 @@ test("a lounge with coordinates of its own stands there, inside its terminal", (
   }
 });
 
+test("a public building keeps to its own walls, and the way from it goes to where security is", () => {
+  for (const [code, id, terminal, lounge] of [
+    ["SIN", "J", "1D", "plaza-premium-sin-t1"],
+    ["HND", "3G", "3", "centurion-hnd-t3"],
+  ]) {
+    const map: AirportMapData = JSON.parse(readFileSync(join("public/airport-maps", `${code}.json`), "utf8"));
+    const nav = airportNav[code];
+    const zone = nav.zones.find((z) => z.id === id)!;
+    const building = map.terminals.find((t) => t.name === zone.name)!;
+    const [xs, ys] = [0, 1].map((i) => building.rings[0].map((p) => p[i]));
+    const [x0, x1, y0, y1] = [Math.min(...xs), Math.max(...xs), Math.min(...ys), Math.max(...ys)];
+    for (let x = x0 - 150; x <= x1 + 150; x += 10)
+      for (let y = y0 - 150; y <= y1 + 150; y += 10) if (isInZone(map, nav, [x, y], id)) assert.ok(x > x0 - 5 && x < x1 + 5 && y > y0 - 5 && y < y1 + 5, `${code}: ${zone.name} has ${x},${y}`);
+    // Walked in the public part up to the checkpoint, where a way from before security starts.
+    const l = lounges.find((x) => x.id === lounge)!;
+    const from = (zone: string) => routeGeometry(map, nav, { kind: "landside", zone }, routeTo(nav, { kind: "landside", zone }, l)!, l);
+    const [geo, own] = [from(id), from(terminal)];
+    const trip = geo.segments.filter((s) => s.mode === "landside");
+    assert.equal(trip.length, 1, code);
+    assert.deepEqual(trip[0].pts.at(-1), own.start, `${code}: security is where it is from Terminal ${terminal}`);
+    assert.ok(isInZone(map, nav, geo.start!, id), code);
+  }
+});
+
 test("a building named for two concourses is split between them (IAD's Concourse A & B)", () => {
   // One 1 km building: B gates on its west half, A gates on its east half.
   const iad: AirportMapData = {

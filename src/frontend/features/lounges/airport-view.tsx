@@ -23,6 +23,7 @@ import {
   checkpointWord,
   isConnected,
   linkKey,
+  originAt,
   rankByDistance,
   routeTo,
   nearestNeedsOrigin,
@@ -125,7 +126,7 @@ function Visit({ code, nav, photo }: AirportViewProps) {
   // Until the traveler says where they are, routes start at security so there's always a way to show.
   const origin = useMemo<Origin | null>(() => {
     if (!nav) return null;
-    if (spot) return { kind: "gate", zone: spot.zone, gate: spot.gate ?? undefined, at: spot.at };
+    if (spot) return originAt(nav, spot);
     return resolved?.ok ? resolved.origin : { kind: "landside" };
   }, [nav, resolved, spot]);
   const known = Boolean(spot || resolved?.ok);
@@ -180,8 +181,9 @@ function Visit({ code, nav, photo }: AirportViewProps) {
   const seen = nearestUnknown ? all.filter((l) => near.includes(l)) : near;
   const mine = seen.filter((l) => stateOf(l) !== "no");
   const rest = seen.filter((l) => stateOf(l) === "no");
-  /** Ones the ranking leaves out: in terminals you can't use from yours (Heathrow), or closed for now. */
+  /** Ones the ranking leaves out: for other gates' passengers, or behind checkpoints you can't use from where you are. */
   const elsewhere = openToday.filter((l) => !ranked.includes(l) && visible(l));
+  const forOthers = (l: Lounge) => routeOf(l)?.offLimits === "lounges";
   const shut = all.filter((l) => closed(l) && visible(l));
 
   const numbers = new Map([...mine, ...rest].map((l, i) => [l.id, i + 1]));
@@ -216,9 +218,8 @@ function Visit({ code, nav, photo }: AirportViewProps) {
   const target =
     explicit ??
     (nav ? (nearestUnknown ? null : ((checked ? here.find(canEnter) : here[0]) ?? null)) : ((checked ? openSeen[0] : openToday.find(visible)) ?? null));
-  // Your cards open lounges here, but none you can use from your terminal (Heathrow: no airside connections).
-  const ownTerminalOnly = Boolean(nav?.ownTerminalOnly && !(origin?.kind === "landside" && !origin.zone));
-  const otherTerminalsOnly = checked && ownTerminalOnly && openSeen.length > 0 && !near.some(canEnter);
+  /** The ones your cards open, when you can't use any of them from where you are (Heathrow's other terminals). */
+  const outOfReach = nav && checked && !near.some(canEnter) ? elsewhere.filter(canEnter) : [];
   const route = nav && origin && target ? routeTo(nav, origin, target) : null;
   const selected = target ? wayOf(target) : null;
   /** All there is to go to, when it's all across passport control. */
@@ -232,7 +233,8 @@ function Visit({ code, nav, photo }: AirportViewProps) {
     { title: "Not with your cards", ways: rest.map(wayOf) },
     // Toronto's are for passengers of other gates; Heathrow's are past checkpoints you can't use, some of them (Mexico
     // City, Paris) in the same terminal.
-    { title: nav?.ownTerminalOnly === "lounges" ? "For flights from other gates" : "Behind other security checkpoints", ways: elsewhere.map(wayOf) },
+    { title: "Behind other security checkpoints", ways: elsewhere.filter((l) => !forOthers(l)).map(wayOf) },
+    { title: "For flights from other gates", ways: elsewhere.filter(forOthers).map(wayOf) },
     { title: "Closed for now", ways: shut.map(wayOf) },
   ];
   const listed = wayGroups.flatMap((g) => g.ways);
@@ -333,8 +335,8 @@ function Visit({ code, nav, photo }: AirportViewProps) {
     </>
   ) : !openToday.some(visible) ? (
     `${shut.length === 1 ? `The ${kind} here is` : `The ${kind}s here are all`} closed for now. Pick ${shut.length === 1 ? "it" : "one"} to see where it is.`
-  ) : otherTerminalsOnly ? (
-    `Your cards open lounges here, but only ${nav.ownTerminalOnly === "lounges" ? "ones for flights from other gates" : "behind other security checkpoints, which you can't use from where you are"}. Pick any lounge to see where it is.`
+  ) : outOfReach.length ? (
+    `Your cards open lounges here, but only ${outOfReach.every(forOthers) ? "ones for flights from other gates" : "behind other security checkpoints, which you can't use from where you are"}. Pick any lounge to see where it is.`
   ) : checked && !openSeen.length ? (
     onlyShut ? (
       `The ${kind} your cards open here is closed for now. Pick any lounge to see where it is.`
@@ -343,7 +345,7 @@ function Visit({ code, nav, photo }: AirportViewProps) {
     ) : (
       `Your cards don't open any ${kind} here. Pick one to see the way.`
     )
-  ) : ownTerminalOnly && !near.length && origin && origin.zone ? (
+  ) : !near.length && elsewhere.length && origin?.zone ? (
     elsewhere.length === 1 ? (
       `The ${kind} here is in ${elsewhere[0].terminal}, and you can't use it from ${zoneName(origin.zone)}. Pick it to see where it is.`
     ) : (

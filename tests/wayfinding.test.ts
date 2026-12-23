@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { airportNav, type AirportNav } from "../src/shared/data/airport-nav";
 import { bigAirports, loungesAt } from "../src/shared/lib/lounge-access";
-import { checkpointWord, isConnected, parseGate, rankByDistance, resolveOrigin, routeTo, zoneForLounge, zonesForGate, type Origin } from "../src/shared/lib/wayfinding";
+import { checkpointWord, isConnected, originAt, parseGate, rankByDistance, resolveOrigin, routeTo, sharesHall, zoneForLounge, zonesForGate, type Origin } from "../src/shared/lib/wayfinding";
 
 const lounge = (code: string, id: string) => loungesAt(code).find((l) => l.id === id)!;
 
@@ -97,9 +97,63 @@ test("a lounge before security: no line to wait in from the check-in hall, and o
   // Whoever is past security has to go through it again after.
   assert.ok([hall, elsewhere, gate, other].every((o) => to(o).reclearsSecurity));
   assert.match(to(gate).steps[0].text, /^Leave the secure area in Terminal B and walk to The Centurion Lounge/);
-  assert.match(to(gate).steps[0].caution!, /go through it again/);
+  // Sources disagree about this one, so both ways say to ask first.
+  assert.match(to(gate).steps[0].caution!, /Sources disagree.*ask before you leave the secure area/);
+  assert.match(to(hall).steps[0].caution!, /Sources disagree.*ask before you go through/);
   // The next one over, in the same airport, still has its line.
   assert.equal(routeTo(nav, { kind: "landside", zone: "A" }, lounge("MTY", "centurion-mty-a"))!.clears, "security");
+});
+
+test("a lounge that only takes some gates' flights is off limits from the others, and the rest aren't", () => {
+  const offLimits = (code: string, zone: string, id: string) => routeTo(airportNav[code], { kind: "gate", zone }, lounge(code, id))!.offLimits;
+  // Singapore: a shuttle joins Terminal 4 to the others after security, but the lounges either end of it don't mix.
+  assert.equal(offLimits("SIN", "4", "pp-sin-sats-premier-t1"), "lounges");
+  assert.equal(offLimits("SIN", "1C", "plaza-premium-sin-t4"), "lounges");
+  assert.equal(offLimits("SIN", "2F", "pp-sin-sats-premier-t1"), null);
+  assert.equal(offLimits("SIN", "4", "plaza-premium-sin-t1"), null, "this one takes anyone");
+  // Boston's Terminals B, C and E are joined after security.
+  assert.equal(offLimits("BOS", "E", "pp-bos-the-lounge-c"), "lounges");
+  assert.equal(offLimits("BOS", "C", "pp-bos-the-lounge-c"), null);
+  // They're not in the ranking, whatever else is there.
+  assert.ok(!rankByDistance(airportNav.SIN, { kind: "gate", zone: "4" }, loungesAt("SIN")).some((x) => x.lounge.id === "pp-sin-sats-premier-t1"));
+  // Not being told where you fly from rules nothing out.
+  assert.equal(routeTo(airportNav.SIN, { kind: "landside" }, lounge("SIN", "pp-sin-sats-premier-t1"))!.offLimits, null);
+});
+
+test("between checkpoints in one terminal's public hall it's a walk, not the way between terminals", () => {
+  const nav = airportNav.FRA;
+  const kinds = (origin: Origin) => routeTo(nav, origin, lounge("FRA", "pp-fra-luxxlounge-t1"))!.steps.map((s) => s.kind);
+  assert.deepEqual(kinds({ kind: "landside", zone: "A" }), ["arrive"], "from Hall A, though the lounge is by Hall B");
+  assert.deepEqual(kinds({ kind: "gate", zone: "C" }), ["exit"]);
+  assert.deepEqual(kinds({ kind: "landside", zone: "H" }), ["landside", "arrive"], "from Terminal 3");
+  assert.match(routeTo(nav, { kind: "gate", zone: "A" }, lounge("FRA", "pp-fra-luxxlounge-t1"))!.steps[0].caution!, /before security and passport control: allow time to go through both again/);
+  // Newark's Terminal B has three sets of gates, each behind its own security.
+  assert.ok(sharesHall(airportNav.EWR, "B1", "B3") && !isConnected(airportNav.EWR, "B1", "B3"));
+  assert.ok(sharesHall(airportNav.MIA, "D", "J"), "Miami's concourses share one hall");
+  for (const [code, a, b] of [["JFK", "4", "8"], ["EWR", "A", "B1"], ["FRA", "A", "H"], ["SIN", "1C", "2E"]]) assert.ok(!sharesHall(airportNav[code], a, b), `${code} ${a} ${b}`);
+});
+
+test("a public building joined to a terminal (Singapore's Jewel) is before security, with that terminal's checkpoint", () => {
+  const nav = airportNav.SIN;
+  const jewel: Origin = { kind: "landside", zone: "J" };
+  const texts = (origin: Origin, id: string) => routeTo(nav, origin, lounge("SIN", id))!.steps.map((s) => s.text.replace(/ \(.*/, ""));
+  assert.deepEqual(texts(jewel, "pp-sin-changi-lounge-jewel"), ["Walk to Changi Lounge in Jewel"]);
+  assert.deepEqual(texts(jewel, "plaza-premium-sin-t1").slice(0, 2), ["Walk over to Terminal 1 immigration", "Clear Terminal 1 immigration"]);
+  assert.deepEqual(texts({ kind: "gate", zone: "1C" }, "pp-sin-changi-lounge-jewel"), ["Leave the secure area in Terminal 1, C gates and walk to Changi Lounge in Jewel"]);
+  // From another terminal it's a trip over; Terminal 4's own lounge stays its passengers'.
+  assert.equal(routeTo(nav, { kind: "landside", zone: "3A" }, lounge("SIN", "pp-sin-changi-lounge-jewel"))!.steps[0].kind, "landside");
+  assert.equal(routeTo(nav, jewel, lounge("SIN", "plaza-premium-sin-t4"))!.offLimits, "lounges");
+  // The address, a tap on the map and the phone's location all mean before security there.
+  const typed = resolveOrigin(nav, "@J");
+  assert.ok(typed.ok && typed.origin.kind === "landside" && typed.origin.zone === "J");
+  assert.deepEqual(originAt(nav, { zone: "J", gate: null, at: [1, 2] }), { kind: "landside", zone: "J", at: [1, 2] });
+  assert.equal(originAt(nav, { zone: "1D", gate: null, at: [1, 2] }).kind, "gate");
+  // Each has a terminal it's joined to, with a checkpoint, and nothing leads there after security.
+  for (const [code, { zones, links }] of Object.entries(airportNav))
+    for (const z of zones.filter((z) => z.outside)) {
+      assert.ok(zones.find((o) => o.id === z.outside)?.checkpoint, `${code} ${z.name}`);
+      assert.ok(!z.checkpoint && !z.gates && !links.some((l) => l.a === z.id || l.b === z.id), `${code} ${z.name}`);
+    }
 });
 
 test("Hong Kong: from Terminal 2, through its own security and over by train, or to the lounge before security there", () => {

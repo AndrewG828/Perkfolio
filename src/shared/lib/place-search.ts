@@ -269,14 +269,20 @@ function zonesForParts(nav: AirportNav, typed: readonly Thing[]): Fit[] {
   return isNowhere && found.length === 1 ? withTheRest(nav, found[0]) : found;
 }
 
-/** The checkpoint you'd go through from outside in a zone, or null (Concourse A of JFK's Terminal 4 has none). */
+/**
+ * Where you are when you're before security at a zone: the one with its checkpoint, or null (Concourse A of JFK's
+ * Terminal 4 has none). In a public building (Singapore's Jewel) you always are.
+ */
 const checkpointZone = (nav: AirportNav, zone: NavZone): NavZone | null => {
-  if (zone.checkpoint) return zone;
+  if (zone.checkpoint || zone.outside) return zone;
   const near = nav.links.filter((l) => l.a === zone.id || l.b === zone.id).map((l) => nav.zones.find((z) => z.id === (l.a === zone.id ? l.b : l.a)));
   return near.find((z) => z?.checkpoint) ?? null;
 };
 
-export const zonePlace = (z: NavZone, score = 1): PlaceMatch => ({ value: `@${z.id}`, kind: "zone", title: z.name, detail: gateRange(z), zone: z.id, score });
+const zonePlace = (z: NavZone, score = 1): PlaceMatch =>
+  z.outside
+    ? { ...landsidePlace(z, score), title: z.name, detail: "Before security" }
+    : { value: `@${z.id}`, kind: "zone", title: z.name, detail: gateRange(z), zone: z.id, score };
 
 const gatePlace = (nav: AirportNav, z: NavZone, g: ParsedGate, score: number): PlaceMatch => ({
   value: zonesForGate(nav, g).length === 1 ? g.label : `@${z.id}:${g.label}`,
@@ -334,9 +340,10 @@ function loungePlaces(nav: AirportNav, lounges: readonly Lounge[], typed: readon
     if (!zone || fit === null) return [];
     const isNamed = loungeName(l).every((w) => typed.some((t) => t.kind === "word" && t.word === w));
     const g = parseGate(gateOf(l) ?? "");
+    const outside = l.beforeSecurity ? checkpointZone(nav, zone) : null;
     return [
       {
-        value: g ? `@${zone.id}:${g.label}` : `@${zone.id}`,
+        value: outside ? `landside:${outside.id}` : g ? `@${zone.id}:${g.label}` : `@${zone.id}`,
         kind: "lounge",
         title: `At ${l.name}`,
         detail: l.location ? `${zone.name} · ${l.location}` : zone.name,
@@ -366,8 +373,8 @@ const bareGates = (nav: AirportNav, typed: readonly Thing[]): PlaceMatch[] =>
     .flatMap((t) => (t.kind === "name" && t.gate ? [t.gate] : []))
     .flatMap((label) => nav.zones.flatMap((z) => gatesIn(nav, z, label, false).map((g) => gatePlace(nav, z, g, g.prefix ? NUMBER_FIRST : BARE_NUMBER))));
 
-/** Words many lounges have in their names, which don't say whose it is. */
-const COMMON_IN_LOUNGES = new Set("club business first class air airline airlines airways".split(" "));
+/** Words many lounges have in their names, which don't say whose it is ("Mera Business Lounge (International)"). */
+const COMMON_IN_LOUNGES = new Set([..."club business first class air airline airlines airways".split(" "), ...DESCRIBING]);
 
 /** What was typed, without the words nothing here is called ("near Starbucks"). */
 function knownThings(here: Here, things: readonly Thing[]): Thing[] {

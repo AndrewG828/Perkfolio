@@ -14,6 +14,8 @@ export const SECURITY_MINUTES = 15;
 export const WALK_PACE = 70;
 /** Walking within a zone when we don't know both gates. */
 const ZONE_WALK = 3;
+/** Walking through the public hall two zones share, before it's measured. */
+const HALL_WALK = 5;
 /** The longest walk within a zone that gate numbers are taken to mean, in minutes. */
 const LONGEST_ZONE_WALK = 15;
 
@@ -65,7 +67,14 @@ export function zoneForLounge(nav: AirportNav, l: Lounge): NavZone | null {
 export type Origin =
   | { kind: "gate"; zone: string; gate?: ParsedGate; at?: [number, number] }
   | { kind: "zone"; zone: string }
-  | { kind: "landside"; zone?: string };
+  | { kind: "landside"; zone?: string; at?: [number, number] };
+
+/** Whether a zone is a public building (Singapore's Jewel): you're before security in it, and start from right there. */
+export const isOutside = (nav: AirportNav, zone: string | undefined): boolean => nav.zones.some((z) => z.id === zone && z.outside);
+
+/** Starting from an exact spot in a zone: before security in a public building, past it elsewhere. */
+export const originAt = (nav: AirportNav, { zone, gate, at }: { zone: string; gate: ParsedGate | null; at: [number, number] }): Origin =>
+  isOutside(nav, zone) ? { kind: "landside", zone, at } : { kind: "gate", zone, gate: gate ?? undefined, at };
 
 export type StepKind = LinkMode | "security" | "exit" | "landside" | "arrive";
 
@@ -80,6 +89,8 @@ export interface RouteStep {
   leaving?: boolean;
   /** How a trip outside security is made. */
   by?: LinkMode;
+  /** It's a walk through public halls, so the map draws and measures it inside the building. */
+  indoors?: boolean;
 }
 
 /** How people get between terminals outside security: what the airport's `how` names first. */
@@ -103,7 +114,7 @@ export interface Route {
   reclearsSecurity: boolean;
   /** Route goes to another terminal outside security. */
   changesTerminal: boolean;
-  /** Why you can't go this way, if you can't: see `ownTerminalOnly`. */
+  /** Why you can't go this way, if you can't: see `ownTerminalOnly`, and `flightsFrom` for a lounge with a rule of its own. */
   offLimits: "security" | "lounges" | null;
   /**
    * What the way waits in line for: immigration at Singapore's Terminals 1–3, where security is at the gate. Null when it
@@ -156,6 +167,16 @@ function airsidePath(nav: AirportNav, from: string, to: string): { zones: string
 }
 
 const zoneName = (nav: AirportNav, id: string) => nav.zones.find((z) => z.id === id)?.name ?? id;
+
+/** The building a zone's public hall is in, as far as names say: "Terminal 1" for its D gates, and for the Jewel next to it. */
+function hallOf(nav: AirportNav, id: string): string {
+  const zone = nav.zones.find((z) => z.id === id);
+  if (zone?.outside) return hallOf(nav, zone.outside);
+  return /^(?:\w+ )?Terminal \w+/.exec(zone?.name ?? "")?.[0] ?? id;
+}
+
+/** Whether you can walk from one zone's checkpoint to another's without going outdoors: they share a public hall. */
+export const sharesHall = (nav: AirportNav, a: string, b: string): boolean => Boolean(nav.landside.indoors) || hallOf(nav, a) === hallOf(nav, b);
 
 /**
  * Turns a chain of links into steps. Consecutive rides on the same train become one step ("3 stops"), and
@@ -216,13 +237,19 @@ function minutesBetweenGates(zone: NavZone, from: ParsedGate | null, to: ParsedG
 
 export const lowerFirst = (text: string) => text.charAt(0).toLowerCase() + text.slice(1);
 
-function finalWalk(l: Lounge, minutes = ZONE_WALK): RouteStep {
+function finalWalk(l: Lounge, zone: NavZone, minutes = ZONE_WALK): RouteStep {
   const where = l.location ? ` (${inSentence(l.location)})` : "";
-  return { kind: "arrive", text: `Walk to ${l.name}${where}`, minutes };
+  return { kind: "arrive", text: `Walk to ${l.name}${zone.outside ? ` in ${zone.name}` : ""}${where}`, minutes };
 }
 
 /** What you wait in line for at a checkpoint, by its name ("Terminal 3 immigration" has no security). */
 const clearedAt = (checkpoint: string): Route["clears"] => (/security/i.test(checkpoint) ? "security" : "immigration");
+
+/** What a lounge before security is before: its location says ("before security and passport control"), else its checkpoint. */
+function beforeWhat(l: Lounge, zone: NavZone): string {
+  const said = /\bbefore ((?:security|immigration)(?: and passport control)?)\b/i.exec(l.location ?? "")?.[1];
+  return said?.toLowerCase() ?? (zone.checkpoint ? clearedAt(zone.checkpoint) : null) ?? "security";
+}
 
 /** What an airport's checkpoints are, in words: some of Singapore's are immigration, with security at the gates. */
 export const checkpointWord = (nav: AirportNav): string =>
@@ -288,20 +315,31 @@ export function routeTo(nav: AirportNav, origin: Origin, lounge: Lounge): Route 
     return true;
   };
 
-  /** Outside security, over to the terminal whose checkpoint leads to the lounge. */
-  const goAcross = () => {
-    const cp = bestCheckpoint(nav, dest.id);
-    changesTerminal = true;
-    const how = nav.landside.how.replace(/^(Walk|Free|Shuttle|Covered|Ride)\b/, (w) => w.toLowerCase());
-    steps.push({ kind: "landside", text: `Go to ${cp?.zone.name ?? zoneName(nav, dest.id)}: ${how}`, minutes: nav.landside.minutes, by: landsideMode(how) });
+  /** Outside security, over to another zone: on foot through the hall they share, or the way between terminals. */
+  const goAcross = (from: string, to: NavZone) => {
+    const isInHall = sharesHall(nav, from, to.id);
+    const how =
+      isInHall && !nav.landside.indoors
+        ? `walk through the public part of ${hallOf(nav, to.id)}`
+        : nav.landside.how.replace(/^(Walk|Free|Shuttle|Covered|Ride)\b/, (w) => w.toLowerCase());
+    const minutes = isInHall && !nav.landside.indoors ? HALL_WALK : nav.landside.minutes;
+    const text = isInHall && isOutside(nav, from) ? `Walk over to ${to.checkpoint ?? to.name}` : `Go to ${to.name}: ${how}`;
+    steps.push({ kind: "landside", text, minutes, by: landsideMode(how), indoors: isInHall || undefined });
   };
+  /** The zone to go through security in for the lounge. */
+  const entrance = () => bestCheckpoint(nav, dest.id)?.zone ?? dest;
 
-  // At a terminal before security, the one checkpoint it has.
-  const own = origin.kind === "landside" && origin.zone ? nav.zones.find((z) => z.id === exitPath(nav, origin.zone!).zones.at(-1) && z.checkpoint) : undefined;
+  // Before security, the checkpoint of the terminal you're at, or whose public building you're in.
+  const zoneOf = (id: string | undefined) => nav.zones.find((z) => z.id === id);
+  const at = origin.kind === "landside" ? zoneOf(origin.zone) : undefined;
+  const ownZone = at && zoneOf(exitPath(nav, at.outside ?? at.id).zones.at(-1));
+  const own = ownZone?.checkpoint ? ownZone : undefined;
   if (lounge.beforeSecurity) {
     // Outside security all the way, once out of it.
-    let from = own?.id;
+    let from = at?.outside ? at.id : own?.id;
     if (from) zones.push(from);
+    const last = finalWalk(lounge, dest);
+    if (lounge.beforeSecurity === "likely") last.caution = "Sources disagree on whether this lounge is before or after security: ask before you go through.";
     if (origin.kind !== "landside") {
       reclears = true;
       const exit = exitPath(nav, origin.zone);
@@ -310,22 +348,33 @@ export function routeTo(nav: AirportNav, origin: Origin, lounge: Lounge): Route 
       used.push(...exit.links);
       steps.push(...rideSteps(nav, exit.zones, exit.links));
       const out = `Leave the secure area in ${zoneName(nav, from)}`;
-      const last = finalWalk(lounge);
-      const caution = "This lounge is before security: allow time to go through it again on your way back.";
-      steps.push({ kind: "exit", text: from === dest.id ? `${out} and ${lowerFirst(last.text)}` : out, minutes: ZONE_WALK + (from === dest.id ? last.minutes : 0), caution });
+      const what = beforeWhat(lounge, dest);
+      const caution =
+        lounge.beforeSecurity === "likely"
+          ? "Sources disagree on whether this lounge is before or after security: ask before you leave the secure area."
+          : `This lounge is before ${what}: allow time to go through ${what.includes(" and ") ? "both" : "it"} again on your way back.`;
+      // Straight on to it, in the hall you come out into.
+      const isHere = sharesHall(nav, from, dest.id);
+      steps.push({ kind: "exit", text: isHere ? `${out} and ${lowerFirst(last.text)}` : out, minutes: ZONE_WALK + (isHere ? last.minutes : 0), caution });
     }
-    if (from && from !== dest.id) goAcross();
-    zones.push(dest.id);
-    if (steps.at(-1)?.kind !== "exit") steps.push(finalWalk(lounge));
+    if (!from || !sharesHall(nav, from, dest.id)) {
+      if (from) {
+        changesTerminal = true;
+        goAcross(from, dest);
+      }
+      zones.push(dest.id);
+    }
+    if (steps.at(-1)?.kind !== "exit") steps.push(last);
   } else if (origin.kind === "landside") {
     // In by its own checkpoint when that leads to the lounge, else over to the one that does.
     const path = own ? airsidePath(nav, own.id, dest.id) : null;
-    if (own && !path) {
-      zones.push(own.id);
-      goAcross();
+    if (at && own && (at.outside || !path)) {
+      zones.push(at.outside ? at.id : own.id);
+      changesTerminal = !path;
+      goAcross(zones[0], path ? own : entrance());
     }
     if (!enter(own && path ? { zone: own, path } : undefined)) return null;
-    steps.push(finalWalk(lounge));
+    steps.push(finalWalk(lounge, dest));
   } else {
     const path = airsidePath(nav, origin.zone, dest.id);
     if (path) {
@@ -336,7 +385,7 @@ export function routeTo(nav: AirportNav, origin: Origin, lounge: Lounge): Route 
       }
       steps.push(...rideSteps(nav, path.zones, path.links));
       const from = origin.kind === "gate" ? (origin.gate ?? null) : null;
-      steps.push(finalWalk(lounge, path.links.length ? ZONE_WALK : minutesBetweenGates(dest, from, parseGate(gateOf(lounge) ?? ""))));
+      steps.push(finalWalk(lounge, dest, path.links.length ? ZONE_WALK : minutesBetweenGates(dest, from, parseGate(gateOf(lounge) ?? ""))));
     } else {
       reclears = true;
       const exit = exitPath(nav, origin.zone);
@@ -349,11 +398,18 @@ export function routeTo(nav: AirportNav, origin: Origin, lounge: Lounge): Route 
         minutes: ZONE_WALK,
         caution: "This lounge isn't connected to you after security.",
       });
-      goAcross();
+      changesTerminal = true;
+      goAcross(exit.zones[exit.zones.length - 1], entrance());
       if (!enter()) return null;
-      steps.push(finalWalk(lounge));
+      steps.push(finalWalk(lounge, dest));
     }
   }
+  // Who the lounge itself takes goes before what's usual at the airport. One before security takes anyone who can get to
+  // it, whatever terminal they fly from, unless it says otherwise.
+  const zone = at?.outside ?? origin.zone;
+  const isForOthers = lounge.flightsFrom && zone && !lounge.flightsFrom.includes(zone);
+  const usual = !changesTerminal || lounge.beforeSecurity || (lounge.flightsFrom && nav.ownTerminalOnly === "lounges") ? null : (nav.ownTerminalOnly ?? null);
+  const offLimits = isForOthers ? "lounges" : usual;
   return {
     steps,
     minutes: steps.reduce((s, x) => s + x.minutes, 0),
@@ -361,7 +417,7 @@ export function routeTo(nav: AirportNav, origin: Origin, lounge: Lounge): Route 
     links: used.map((l) => linkKey(l.a, l.b)),
     reclearsSecurity: reclears || origin.kind === "landside",
     changesTerminal,
-    offLimits: changesTerminal ? (nav.ownTerminalOnly ?? null) : null,
+    offLimits,
     clears,
     otherSide: otherSideOf(nav, origin, dest, lounge),
   };
@@ -369,9 +425,8 @@ export function routeTo(nav: AirportNav, origin: Origin, lounge: Lounge): Route 
 
 /**
  * Lounges ranked by how long they take to reach from the origin (unplaceable lounges dropped). Ones behind another
- * security line come after the ones you can walk to, and ones on the other side of passport control last. Where departing
- * travelers can only use their own terminal (`ownTerminalOnly`), lounges behind another terminal's security are left
- * out once we know where you are.
+ * security line come after the ones you can walk to, and ones on the other side of passport control last. Ones that are
+ * off limits from there (`Route.offLimits`) are left out once we know where you are.
  */
 export function rankByDistance(nav: AirportNav, origin: Origin, ls: Lounge[]): { lounge: Lounge; route: Route }[] {
   return ls
@@ -381,8 +436,11 @@ export function rankByDistance(nav: AirportNav, origin: Origin, ls: Lounge[]): {
     .sort((a, b) => outOfTheWay(a.route) - outOfTheWay(b.route) || a.route.minutes - b.route.minutes);
 }
 
-/** What puts a lounge after others however near it is: another security line, and more so, being for other flights than yours. */
-export const outOfTheWay = (r: Route): number => (r.otherSide ? 2 : 0) + (r.reclearsSecurity ? 1 : 0);
+/**
+ * What puts a lounge after others however near it is: another security line, more so in another terminal (even one before
+ * security there: you have to come back), and most of all being for other flights than yours.
+ */
+export const outOfTheWay = (r: Route): number => (r.otherSide ? 2 : 0) + (r.reclearsSecurity ? 1 : 0) + (r.changesTerminal ? 0.5 : 0);
 
 /**
  * True when where you clear security decides which lounges you can reach: two security areas that aren't connected
@@ -434,6 +492,7 @@ export function resolveOrigin(nav: AirportNav, from: string): OriginResult {
     const [zoneId, gateText] = from.slice(1).split(":");
     const zone = nav.zones.find((z) => z.id === zoneId);
     if (!zone) return { ok: false, reason: "unknown", options: nav.zones };
+    if (zone.outside) return resolveOrigin(nav, `landside:${zone.id}`);
     const gate = gateText ? (parseGate(gateText) ?? undefined) : undefined;
     return { ok: true, origin: { kind: "gate", zone: zone.id, gate }, label: gate ? `Gate ${gate.label} · ${zone.name}` : zone.name };
   }

@@ -30,6 +30,11 @@ export interface NavZone {
   aliases?: string[];
   /** Security checkpoint that puts you in this zone, if there is one. */
   checkpoint?: string;
+  /**
+   * For a public building people may be in (Singapore's Jewel), the zone whose terminal it's joined to: being there is
+   * being before security, and that terminal's checkpoint is the one to go through.
+   */
+  outside?: string;
   /** Which flights leave from here, where an airport splits them by passport control: within the Schengen area, or leaving it. */
   flights?: "schengen" | "non-schengen";
   /**
@@ -434,7 +439,7 @@ export const airportNav: Record<string, AirportNav> = {
       { id: "AS", name: "Terminal A satellite", aliases: ["Satellite", "Satellite concourse"], gates: [{ prefix: "A", from: 13, to: 22 }] },
       { id: "A", name: "Terminal A", gates: [{ prefix: "A", from: 1, to: 12 }], terminals: ["Terminal A"], checkpoint: "Terminal A security" },
       { id: "B", name: "Terminal B", gates: letters("B"), terminals: ["Terminals B/C", "Terminal B"], checkpoint: "Terminal B security" },
-      { id: "C", name: "Terminal C", gates: letters("C"), checkpoint: "Terminal C security" },
+      { id: "C", name: "Terminal C", gates: letters("C"), terminals: ["Terminal C"], checkpoint: "Terminal C security" },
       { id: "E", name: "Terminal E", aliases: ["International Terminal"], gates: letters("E"), terminals: ["Terminal E"], checkpoint: "Terminal E security" },
     ],
     links: [
@@ -457,7 +462,7 @@ export const airportNav: Record<string, AirportNav> = {
     zones: [
       { id: "A", name: "Concourse A", gates: letters("A"), checkpoint: "Concourse A security" },
       { id: "B", name: "Concourse B", gates: letters("B"), checkpoint: "Concourse B security" },
-      { id: "C", name: "Concourse C", gates: letters("C"), checkpoint: "Concourse C security" },
+      { id: "C", name: "Concourse C", gates: letters("C"), terminals: ["Concourse C"], checkpoint: "Concourse C security" },
       { id: "D", name: "Concourse D", gates: letters("D"), terminals: ["Concourse D"], checkpoint: "D/E security" },
       { id: "E", name: "Concourse E", aliases: ["International Terminal"], gates: letters("E"), checkpoint: "D/E security" },
     ],
@@ -471,7 +476,7 @@ export const airportNav: Record<string, AirportNav> = {
   },
   CVG: {
     zones: [
-      { id: "A", name: "Concourse A", gates: letters("A"), checkpoint: "Main Terminal security" },
+      { id: "A", name: "Concourse A", gates: letters("A"), terminals: ["Concourse A"], checkpoint: "Main Terminal security" },
       { id: "B", name: "Concourse B", gates: letters("B"), terminals: ["Concourse B"] },
     ],
     links: [
@@ -503,7 +508,7 @@ export const airportNav: Record<string, AirportNav> = {
       { id: "A", name: "Concourse A", aliases: ["McNamara Terminal"], gates: letters("A"), terminals: ["McNamara Terminal, Concourse A"], checkpoint: "McNamara Terminal security" },
       { id: "B", name: "Concourse B", aliases: ["McNamara Terminal", "McNamara Terminal, Concourse B"], gates: letters("B") },
       { id: "C", name: "Concourse C", aliases: ["McNamara Terminal", "McNamara Terminal, Concourse C"], gates: letters("C"), terminals: ["McNamara Terminal, Concourse C"] },
-      { id: "D", name: "Evans Terminal", aliases: ["North Terminal", "Concourse D", "Warren Cleage Evans Terminal"], gates: letters("D"), terminals: ["Concourse D"], checkpoint: "Evans Terminal security" },
+      { id: "D", name: "Evans Terminal", aliases: ["North Terminal", "Concourse D", "Warren Cleage Evans Terminal"], gates: letters("D"), terminals: ["Concourse D", "Evans Terminal"], checkpoint: "Evans Terminal security" },
     ],
     links: [
       { a: "A", b: "B", mode: "walk", minutes: 5, via: "the light tunnel" },
@@ -564,10 +569,10 @@ export const airportNav: Record<string, AirportNav> = {
   },
   MCO: {
     zones: [
-      { id: "1", name: "Airside 1", aliases: ["Terminal A", "Terminal B"], gates: numbers([1, 29]), checkpoint: "security for gates 1–59" },
+      { id: "1", name: "Airside 1", aliases: ["Terminal A", "Terminal B"], gates: numbers([1, 29]), terminals: ["Terminal A/B, Airside 1"], checkpoint: "security for gates 1–59" },
       { id: "3", name: "Airside 3", aliases: ["Terminal A", "Terminal B"], gates: numbers([30, 59]), terminals: ["Terminal A/B, Airside 3"], checkpoint: "security for gates 1–59" },
       { id: "2", name: "Airside 2", aliases: ["Terminal A", "Terminal B"], gates: numbers([100, 129]), checkpoint: "security for gates 70–129" },
-      { id: "4", name: "Airside 4", aliases: ["Terminal A", "Terminal B"], gates: numbers([70, 99]), terminals: ["Terminal A/B, Airside 4", "Terminal B, Airside 4"], checkpoint: "security for gates 70–129" },
+      { id: "4", name: "Airside 4", aliases: ["Terminal A", "Terminal B"], gates: numbers([70, 99]), terminals: ["Terminal A/B, Airside 4"], checkpoint: "security for gates 70–129" },
       { id: "C", name: "Terminal C", aliases: ["South Terminal"], gates: [{ prefix: "", from: 230, to: 254 }, { prefix: "C", from: 230, to: 254 }], terminals: ["Terminal C"], checkpoint: "Terminal C security" },
     ],
     links: [
@@ -702,9 +707,9 @@ export const airportNav: Record<string, AirportNav> = {
   },
   CUN: {
     zones: [
-      { id: "2", name: "Terminal 2", gates: letters("A", "B"), checkpoint: "Terminal 2 security" },
+      { id: "2", name: "Terminal 2", gates: letters("A", "B"), terminals: ["Terminal 2"], checkpoint: "Terminal 2 security" },
       { id: "3", name: "Terminal 3", gates: letters("C"), terminals: ["Terminal 3"], checkpoint: "Terminal 3 security" },
-      { id: "4", name: "Terminal 4", gates: letters("G"), checkpoint: "Terminal 4 security" },
+      { id: "4", name: "Terminal 4", gates: letters("G"), terminals: ["Terminal 4"], checkpoint: "Terminal 4 security" },
     ],
     links: [],
     landside: { how: "Free shuttle bus between terminals", minutes: 25 },
@@ -725,12 +730,12 @@ export const airportNav: Record<string, AirportNav> = {
   MTY: {
     zones: [
       { id: "A", name: "Terminal A", gates: numbers([1, 14]), terminals: ["Terminal A"], checkpoint: "Terminal A security" },
-      { id: "C", name: "Terminal C", gates: numbers([21, 33]), checkpoint: "Terminal C security" },
+      { id: "C", name: "Terminal C", gates: numbers([21, 33]), terminals: ["Terminal C"], checkpoint: "Terminal C security" },
       { id: "B", name: "Terminal B", gates: letters("B", "R"), terminals: ["Terminal B"], checkpoint: "Terminal B security" },
     ],
     links: [],
     landside: { how: "Free shuttle bus between terminals (about every 10 minutes, 5am–midnight)", minutes: 15 },
-    note: "Monterrey's terminals aren't connected after security. Terminal B's Centurion Lounge is before security, so stop there before you go through.",
+    note: "Monterrey's terminals aren't connected after security. Sources disagree on whether Terminal B's Centurion Lounge is before or after it, so ask before you go through.",
   },
   EZE: {
     zones: [
@@ -740,7 +745,7 @@ export const airportNav: Record<string, AirportNav> = {
     links: [],
     landside: { how: "Covered walk between the New Departures Terminal and Terminal C", minutes: 7 },
     ownTerminalOnly: "lounges",
-    note: "The Centurion Lounge is past passport control, so it's only for international flights; domestic flights leave from Terminal C, which has its own security.",
+    note: "The lounges in Terminal B are past passport control, so they're only for international flights; domestic flights leave from Terminal C, which has its own security.",
   },
 
   // Europe and the Gulf (researched December 2026)
@@ -783,12 +788,12 @@ export const airportNav: Record<string, AirportNav> = {
   },
   ARN: {
     zones: [
-      { id: "2", name: "Terminal 2", aliases: ["Terminal 3"], gates: numbers([51, 87]), checkpoint: "Terminal 2 security" },
+      { id: "2", name: "Terminal 2", aliases: ["Terminal 3"], gates: numbers([51, 87]), terminals: ["Terminal 2"], checkpoint: "Terminal 2 security" },
       { id: "C", name: "Terminal 5, C gates", aliases: ["Pier C"], gates: letters("C"), terminals: ["Terminal 4"] },
       { id: "D", name: "Terminal 5, D gates", aliases: ["Pier D"], gates: letters("D") },
       { id: "E", name: "Terminal 5, E gates", aliases: ["Pier E"], gates: letters("E") },
       { id: "5", name: "Terminal 5 Marketplace", aliases: ["Marketplace"], terminals: ["Terminal 5"], checkpoint: "Terminal 5 security (5F)" },
-      { id: "F", name: "Terminal 5, F gates", aliases: ["Pier F"], gates: letters("F") },
+      { id: "F", name: "Terminal 5, F gates", aliases: ["Pier F"], gates: letters("F"), terminals: ["Terminal 5, F gates"] },
     ],
     links: [
       { a: "C", b: "D", mode: "walk", minutes: 7, via: "the connecting walkway" },
@@ -852,10 +857,10 @@ export const airportNav: Record<string, AirportNav> = {
   },
   DXB: {
     zones: [
-      { id: "F", name: "Terminal 2 (F gates)", gates: letters("F"), checkpoint: "Terminal 2 security" },
+      { id: "F", name: "Terminal 2 (F gates)", gates: letters("F"), terminals: ["Terminal 2"], checkpoint: "Terminal 2 security" },
       { id: "D", name: "Terminal 1, Concourse D", aliases: ["D gates"], gates: letters("D"), terminals: ["Terminal 1"], checkpoint: "Terminal 1 passport control and security (then a train to the D gates)" },
-      { id: "C", name: "Terminal 3, Concourse C", aliases: ["C gates"], gates: letters("C") },
-      { id: "B", name: "Terminal 3, Concourse B", aliases: ["Terminal 3", "B gates"], gates: letters("B"), checkpoint: "Terminal 3 passport control and security" },
+      { id: "C", name: "Terminal 3, Concourse C", aliases: ["C gates"], gates: letters("C"), terminals: ["Terminal 3, Concourse C"] },
+      { id: "B", name: "Terminal 3, Concourse B", aliases: ["Terminal 3", "B gates"], gates: letters("B"), terminals: ["Terminal 3, Concourse B"], checkpoint: "Terminal 3 passport control and security" },
       { id: "A", name: "Terminal 3, Concourse A", aliases: ["A gates"], gates: letters("A"), terminals: ["Terminal 3, Concourse A"] },
     ],
     links: [
@@ -864,14 +869,14 @@ export const airportNav: Record<string, AirportNav> = {
     ],
     landside: { how: "Dubai Metro or free shuttle bus between Terminals 1 and 3; shuttle bus to Terminal 2", minutes: 20 },
     ownTerminalOnly: "lounges",
-    note: "Both lounges are by the D gates in Terminal 1, and the marhaba Lounge only takes passengers leaving from there: you can't walk over from the A, B or C gates (Terminal 3) or the F gates (Terminal 2) after security.",
+    note: "Dubai's terminals aren't connected after security, so use a lounge in yours: the D gates are Terminal 1, the F gates Terminal 2, and the A, B and C gates Terminal 3.",
   },
   FRA: {
     zones: [
       { id: "A", name: "Terminal 1, Concourse A and Z", aliases: ["Pier A", "Pier Z"], gates: letters("A", "Z"), checkpoint: "Terminal 1 security in Hall A" },
-      { id: "B", name: "Terminal 1, Concourse B", aliases: ["Pier B"], gates: letters("B"), terminals: ["Terminal 1, Concourse B"], checkpoint: "Terminal 1 security in Hall B" },
+      { id: "B", name: "Terminal 1, Concourse B", aliases: ["Pier B"], gates: letters("B"), terminals: ["Terminal 1, Concourse B", "Terminal 1, Hall B"], checkpoint: "Terminal 1 security in Hall B" },
       { id: "C", name: "Terminal 1, Concourse C", aliases: ["Pier C"], gates: letters("C"), checkpoint: "Terminal 1 security in Hall C" },
-      { id: "H", name: "Terminal 3, Concourse H", aliases: ["Terminal 3", "Pier H"], gates: letters("H"), checkpoint: "Terminal 3 security" },
+      { id: "H", name: "Terminal 3, Concourse H", aliases: ["Terminal 3", "Pier H"], gates: letters("H"), terminals: ["Terminal 3, Concourse H"], checkpoint: "Terminal 3 security" },
       { id: "J", name: "Terminal 3, Concourse J", aliases: ["Pier J", "Non-Schengen Marketplace"], gates: letters("J"), terminals: ["Terminal 3"], checkpoint: "Terminal 3 security and passport control" },
     ],
     links: [
@@ -893,7 +898,7 @@ export const airportNav: Record<string, AirportNav> = {
     ],
     landside: { how: "SkyLine train between Terminals 1 and 3 (free), or walk between the halls of Terminal 1", minutes: 12 },
     ownTerminalOnly: "lounges",
-    note: "Terminals 1 and 3 aren't connected after security, and the Priority Lounge is past passport control in Terminal 3, for international flights from that terminal.",
+    note: "Terminals 1 and 3 aren't connected after security. In Terminal 3, the Priority Lounge and the SkyTeam Lounge are past passport control, for flights that leave the Schengen area.",
   },
 
   // Asia-Pacific (researched December 2026)
@@ -906,18 +911,21 @@ export const airportNav: Record<string, AirportNav> = {
     links: [],
     landside: { how: "Free 24-hour coach between Terminals 1 and 2, every 10 to 30 minutes (inside Terminal 2, domestic flights leave from Level 3 and international from Level 4)", minutes: 30 },
     ownTerminalOnly: "lounges",
-    note: "The Centurion Lounge is in Terminal 2's domestic departures, which international passengers can't reach, and it has been closed since July 1, 2026.",
+    note: "Terminal 2's domestic and international departures aren't connected after security. The Centurion Lounge, on the domestic side, has been closed since July 1, 2026.",
   },
   DEL: {
     zones: [
       { id: "1", name: "Terminal 1", aliases: ["Terminal 1D", "T1D"], gates: [{ prefix: "", from: 1, to: 33 }, { prefix: "D" }], terminals: ["Terminal 1"], checkpoint: "Terminal 1 security" },
-      { id: "2", name: "Terminal 2", gates: [{ prefix: "T", from: 4 }], checkpoint: "Terminal 2 security" },
-      { id: "3", name: "Terminal 3", aliases: ["International Terminal"], gates: numbers([1, 62]), checkpoint: "Terminal 3 security" },
+      { id: "2", name: "Terminal 2", gates: [{ prefix: "T", from: 4 }], terminals: ["Terminal 2"], checkpoint: "Terminal 2 security" },
+      // Pier C's gates (27–41) went from domestic to international flights in September 2026. Not every sign and map has
+      // caught up, so those gates are in both, and the page asks.
+      { id: "3D", name: "Terminal 3 domestic departures", aliases: ["Terminal 3"], gates: numbers([27, 62]), terminals: ["Terminal 3, domestic departures", "Terminal 3 Domestic"], checkpoint: "Terminal 3 domestic security" },
+      { id: "3I", name: "Terminal 3 international departures", aliases: ["Terminal 3", "International Terminal"], gates: numbers([1, 41]), terminals: ["Terminal 3, international departures", "Terminal 3 (International)"], checkpoint: "Terminal 3 international security" },
     ],
     links: [],
     landside: { how: "Shuttle bus every 20 minutes, free with a connecting ticket (20 to 25 minutes between Terminal 1 and Terminals 2 and 3). Terminals 2 and 3 are next to each other", minutes: 35 },
     ownTerminalOnly: "lounges",
-    note: "The Centurion Lounge is after security in Terminal 1, which isn't connected to Terminals 2 and 3, so use it only if your flight leaves from Terminal 1.",
+    note: "Delhi's terminals aren't connected after security, and Terminal 3's domestic and international sides aren't either. Some of its gates switched from domestic to international flights in September 2026, so go by your boarding pass.",
   },
   HKG: {
     zones: [
@@ -957,10 +965,11 @@ export const airportNav: Record<string, AirportNav> = {
   HND: {
     zones: [
       { id: "1N", name: "Terminal 1 North Satellite", aliases: ["Satellite", "North Satellite"], gates: numbers([24, 29]) },
-      { id: "1", name: "Terminal 1", gates: numbers([1, 23], [30, 40], [84, 91]), checkpoint: "Terminal 1 security" },
-      { id: "2", name: "Terminal 2", gates: numbers([50, 73], [500, 513], [700, 702]), checkpoint: "Terminal 2 security" },
+      { id: "1", name: "Terminal 1", gates: numbers([1, 23], [30, 40], [84, 91]), terminals: ["Terminal 1"], checkpoint: "Terminal 1 security" },
+      { id: "2", name: "Terminal 2", gates: numbers([50, 73], [500, 513], [700, 702]), terminals: ["Terminal 2"], checkpoint: "Terminal 2 security" },
       { id: "2S", name: "Terminal 2 Satellite", aliases: ["Satellite"], gates: numbers([47, 49]) },
       { id: "3", name: "Terminal 3", aliases: ["International Terminal"], gates: numbers([105, 114], [131, 149]), terminals: ["Terminal 3"], checkpoint: "Terminal 3 security" },
+      { id: "3G", name: "Haneda Airport Garden", aliases: ["Airport Garden"], terminals: ["Terminal 3, Haneda Airport Garden"], outside: "3" },
     ],
     links: [
       { a: "1", b: "1N", mode: "walk", minutes: 15 },
@@ -968,21 +977,21 @@ export const airportNav: Record<string, AirportNav> = {
     ],
     landside: { how: "Free shuttle bus between Terminals 1, 2 and 3 (Terminals 1 and 2 are also joined by an underground walkway)", minutes: 12 },
     ownTerminalOnly: "lounges",
-    note: "The Centurion Lounge is past passport control in Terminal 3, so only passengers on international flights from Terminal 3 can use it.",
+    note: "Haneda's terminals aren't connected after security. The Centurion Lounge, the Delta Sky Club and the others past passport control in Terminal 3 are only for international flights from there.",
   },
   MEL: {
     zones: [
       { id: "1", name: "Terminal 1", aliases: ["Qantas domestic terminal"], gates: numbers([1, 12], [21, 30]), checkpoint: "Terminal 1 security" },
       { id: "2", name: "Terminal 2", aliases: ["International Terminal"], gates: numbers([2, 12], [14, 16], [18, 18], [20, 20]), terminals: ["Terminal 2 (International)"], checkpoint: "Terminal 2 security" },
-      { id: "3", name: "Terminal 3", aliases: ["Virgin Australia terminal"], gates: numbers([1, 10]), checkpoint: "Terminal 4 security" },
-      { id: "4", name: "Terminal 4", aliases: ["Jetstar terminal"], gates: numbers([11, 20], [41, 52]), checkpoint: "Terminal 4 security" },
+      { id: "3", name: "Terminal 3", aliases: ["Virgin Australia terminal"], gates: numbers([1, 10]), terminals: ["Terminal 3 (Domestic)"], checkpoint: "Terminal 4 security" },
+      { id: "4", name: "Terminal 4", aliases: ["Jetstar terminal"], gates: numbers([11, 20], [41, 52]), terminals: ["Terminal 4 (Domestic)"], checkpoint: "Terminal 4 security" },
     ],
     links: [
       { a: "3", b: "4", mode: "walk", minutes: 7, via: "the walkway past the Virgin Australia lounge" },
     ],
     landside: { how: "Walk between terminals: all four are under one roof, 10 to 15 minutes from Terminal 1 to Terminal 4", minutes: 10 },
     ownTerminalOnly: "lounges",
-    note: "The Centurion Lounge is past passport control in Terminal 2, so only passengers on international flights can use it.",
+    note: "The lounges in Terminal 2 are past passport control, so only passengers on international flights can use them.",
   },
   NRT: {
     zones: [
@@ -1001,12 +1010,13 @@ export const airportNav: Record<string, AirportNav> = {
   SIN: {
     zones: [
       { id: "3A", name: "Terminal 3, A gates", gates: [{ prefix: "A", from: 1, to: 21 }], terminals: ["Terminal 3"], checkpoint: "Terminal 3 immigration" },
-      { id: "3B", name: "Terminal 3, B gates", aliases: ["Terminal 3"], gates: [{ prefix: "B", from: 1, to: 10 }], checkpoint: "Terminal 3 immigration" },
+      { id: "3B", name: "Terminal 3, B gates", aliases: ["Terminal 3"], gates: [{ prefix: "B", from: 1, to: 10 }], terminals: ["Terminal 3, B gates"], checkpoint: "Terminal 3 immigration" },
       { id: "1C", name: "Terminal 1, C gates", gates: [{ prefix: "C", from: 1, to: 26 }], terminals: ["Terminal 1"], checkpoint: "Terminal 1 immigration" },
       { id: "1D", name: "Terminal 1, D gates", aliases: ["Terminal 1"], gates: [{ prefix: "D", from: 30, to: 49 }], checkpoint: "Terminal 1 immigration" },
-      { id: "2E", name: "Terminal 2, E gates", gates: [{ prefix: "E", from: 1, to: 28 }], checkpoint: "Terminal 2 immigration" },
-      { id: "2F", name: "Terminal 2, F gates", gates: [{ prefix: "F", from: 30, to: 60 }], checkpoint: "Terminal 2 immigration" },
+      { id: "2E", name: "Terminal 2, E gates", gates: [{ prefix: "E", from: 1, to: 28 }], terminals: ["Terminal 2"], checkpoint: "Terminal 2 immigration" },
+      { id: "2F", name: "Terminal 2, F gates", aliases: ["Terminal 2"], gates: [{ prefix: "F", from: 30, to: 60 }], terminals: ["Terminal 2, F gates"], checkpoint: "Terminal 2 immigration" },
       { id: "4", name: "Terminal 4", gates: [{ prefix: "G", from: 1, to: 21 }, { prefix: "H", from: 1, to: 8 }], terminals: ["Terminal 4"], checkpoint: "Terminal 4 immigration and security" },
+      { id: "J", name: "Jewel", aliases: ["Jewel Changi Airport"], terminals: ["Jewel"], outside: "1D" },
     ],
     links: [
       { a: "3A", b: "3B", mode: "walk", minutes: 7 },
@@ -1042,8 +1052,8 @@ export const airportNav: Record<string, AirportNav> = {
         caution: "Only if your flight leaves in 3 hours or more. Connecting passengers must already be checked in through to their final destination. Staff check documents, and Terminal 4 passengers clear security again on the way back.",
       },
     ],
-    landside: { how: "Everything at SIN is connected after security", minutes: 0 },
-    note: "In Terminals 1, 2 and 3 security is at your gate, so leave the lounge early enough to clear it there.",
+    landside: { how: "Free Skytrain between Terminals 1, 2 and 3 before immigration, or the free shuttle bus to and from Terminal 4", minutes: 12 },
+    note: "In Terminals 1, 2 and 3 security is at your gate, so leave the lounge early enough to clear it there. Most lounges in those terminals only take their passengers, and Terminal 4's only takes Terminal 4's.",
   },
   SYD: {
     zones: [
@@ -1057,6 +1067,6 @@ export const airportNav: Record<string, AirportNav> = {
     ],
     landside: { how: "Free T-Bus between Terminal 1 and Terminals 2 and 3 (about 10 minutes, every 15 minutes from 5:30am to 10:30pm). Terminals 2 and 3 are a 5-minute walk apart", minutes: 20 },
     ownTerminalOnly: "lounges",
-    note: "The Centurion Lounge is past passport control in Terminal 1, so only passengers on international flights can use it.",
+    note: "The lounges in Terminal 1 are past passport control, so only passengers on international flights can use them.",
   },
 };

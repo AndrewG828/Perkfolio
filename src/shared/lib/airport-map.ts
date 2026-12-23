@@ -4,7 +4,7 @@ import { loungeSpots } from "@/shared/data/lounge-spots";
 import { gateName, gatesNamed, refCovers } from "./gate-refs";
 import { gateOf, loungesAt } from "./lounge-directory";
 import { projector } from "./osm-airport";
-import { linkKey, parseGate, routeTo, WALK_PACE, zoneForLounge, type Origin, type ParsedGate, type Route } from "./wayfinding";
+import { linkKey, parseGate, routeTo, sharesHall, WALK_PACE, zoneForLounge, type Origin, type ParsedGate, type Route } from "./wayfinding";
 import {
   cellAt,
   cellCenter,
@@ -109,10 +109,11 @@ const namesMatch = (z: string, t: string) =>
 /**
  * True if an OSM terminal name belongs to this zone ("Terminal 4" ↔ "Terminal 4, Concourse A"). Also a building
  * named for just the concourse ("Concourse B" for "Terminal 1, Concourse B"), one with the airport's name in front
- * ("Washington-Dulles International Airport, Main Terminal"), and one named for several ("Concourse A & B").
+ * ("Washington-Dulles International Airport, Main Terminal"), and one named for several ("Concourse A & B"). A public
+ * building (the "Terminal 3, Haneda Airport Garden" of its lounge) isn't the terminal it's joined to.
  */
 function namedLike(zone: NavZone, terminalName: string): boolean {
-  const names = [zone.name, ...(zone.terminals ?? [])].map(norm).filter(Boolean);
+  const names = [zone.name, ...((!zone.outside && zone.terminals) || [])].map(norm).filter(Boolean);
   return nameParts(terminalName)
     .map(norm)
     .filter(Boolean)
@@ -553,7 +554,8 @@ function* buildIndex(data: AirportMapData, nav: AirportNav): Generator<void, Zon
   yield;
   // Seeds: each zone's gates, and the cells only its own buildings cover, but for those right by another zone's gate
   // and none of its own (IAH's D7–D9, in Terminal C's outline; Reagan's B10, where Terminal 1's begins), which go with
-  // the gate.
+  // the gate. A public building (Singapore's Jewel) has none: it's its own four walls and takes nothing of the terminal
+  // it's joined to.
   const seeds: { cell: number; label: number }[] = [];
   gateCells.forEach((cells, k) => cells.forEach((cell) => seeds.push({ cell, label: k })));
   /** The zones with a gate right by each cell (a bit per zone), and those that share one there. */
@@ -575,7 +577,7 @@ function* buildIndex(data: AirportMapData, nav: AirportNav): Generator<void, Zon
   for (let i = 0; i < n; i++) {
     const m = inZone[i];
     if (!m || !g.walk[i]) continue;
-    if ((m & (m - 1)) === 0 && (!byGateOf[i] || byGateOf[i] & m)) seeds.push({ cell: i, label: firstZone(m) });
+    if ((m & (m - 1)) === 0 && (!byGateOf[i] || byGateOf[i] & m) && !zones[firstZone(m)].outside) seeds.push({ cell: i, label: firstZone(m) });
     for (let k = 0; k < zones.length; k++) if (m & bit(k)) own[k].push(i);
   }
   /** Zones joined to zone k by any link (walkway, train, bus) that have gates on the map. */
@@ -653,8 +655,9 @@ function* buildIndex(data: AirportMapData, nav: AirportNav): Generator<void, Zon
     anchors.push(gateCells[k].length ? null : yield* gatelessAnchor(k));
     if (anchors[k]) yield;
   }
-  anchors.forEach((a, k) => a && seeds.push({ cell: cellAt(g, a), label: k }));
+  anchors.forEach((a, k) => a && !zones[k].outside && seeds.push({ cell: cellAt(g, a), label: k }));
   const { label, dist: seedDist } = yield* nearestSeedsJob(g, seeds);
+  zones.forEach((z, k) => z.outside && own[k].forEach((i) => ([label[i], seedDist[i]] = [k, 0])));
   yield;
 
   // How many of each zone's cells are in each component (building). One named for several zones that nothing of theirs
@@ -2025,19 +2028,22 @@ function untangle(g: WalkGrid, segments: RouteGeometry["segments"]) {
 }
 
 /**
- * A trip outside security that's a walk through the terminal's public halls (`landside.indoors`, Miami): the stretch
- * of the way there, inside the buildings, from where it leaves zone a to where it enters zone b, at least MIN_ACCESS
- * from either end while there's room. Null when the buildings don't connect the two.
+ * A trip outside security that's a walk through the terminal's public halls (`sharesHall`: Miami's, or between the
+ * checkpoints of Newark's Terminal B): the stretch of the way there, inside the buildings, from where it leaves zone a
+ * to where it enters zone b, at least MIN_ACCESS from either end while there's room. From a public building joined to
+ * the terminal (Singapore's Jewel) it goes on to where you clear security, in zone b's middle. Null when the buildings
+ * don't connect the two.
  */
 function indoorTrip(ix: ZoneIndex, a: number, b: number, from: Pt, to: Pt): Pt[] | null {
   const { g, label } = ix;
-  const [s, t] = [nearestCell(g, from, 60), nearestCell(g, to, 60)];
+  const security = ix.zones[a].zone.outside ? ix.zones[b].anchor : null;
+  const [s, t] = [nearestCell(g, from, 60), nearestCell(g, security ?? to, 60)];
   const cells = s < 0 || t < 0 ? null : cellPath(g, s, t);
   if (!cells || cells.length < 3) return null;
   let out = 0;
   while (out + 1 < cells.length && label[cells[out + 1]] === a) out++;
   let back = cells.length - 1;
-  while (back - 1 > out && label[cells[back - 1]] === b) back--;
+  while (!security && back - 1 > out && label[cells[back - 1]] === b) back--;
   // Next-door zones meet at a line: the trip outside security still has to show as one.
   const want = Math.ceil(MIN_ACCESS / g.cell);
   const room = Math.max(1, Math.floor(cells.length / 4));
@@ -2048,7 +2054,7 @@ function indoorTrip(ix: ZoneIndex, a: number, b: number, from: Pt, to: Pt): Pt[]
 
 /** Where an origin is on the map (in zone `k`), and how exactly that's known. */
 function startOf(ix: ZoneIndex, data: AirportMapData, origin: Origin, k: number): { start: Pt | null; startAt: RouteGeometry["startAt"] } {
-  const at = origin.kind === "gate" && origin.at ? snapPoint(ix.g, origin.at, { radius: 60, nudge: 9, cap: 6, accept: (c) => onLevel(ix, k, c) }) : null;
+  const at = origin.kind !== "zone" && origin.at ? snapPoint(ix.g, origin.at, { radius: 60, nudge: 9, cap: 6, accept: (c) => onLevel(ix, k, c) }) : null;
   const spot = !at && origin.kind === "gate" && origin.gate ? gateSpot(ix, data, k, origin.gate.label) : null;
   const start = at ?? spot?.p ?? (origin.kind === "landside" ? ix.zones[k].anchor : zoneMiddle(ix, data, k));
   return { start, startAt: at ? "spot" : spot ? (spot.exact ? "gate" : "near-gate") : "zone" };
@@ -2058,7 +2064,7 @@ function startOf(ix: ZoneIndex, data: AirportMapData, origin: Origin, k: number)
 export function originGeometry(data: AirportMapData, nav: AirportNav, origin: Origin): RouteGeometry | null {
   const ix = zoneIndex(data, nav);
   const k = origin.zone ? ix?.byId.get(origin.zone) : undefined;
-  if (!ix || k === undefined || origin.kind === "landside") return null;
+  if (!ix || k === undefined || (origin.kind === "landside" && !origin.at)) return null;
   const { start, startAt } = startOf(ix, data, origin, k);
   return start && { segments: [], start, end: null, startAt };
 }
@@ -2107,7 +2113,7 @@ function walkableRoute(ix: ZoneIndex, data: AirportMapData, nav: AirportNav, ori
     const k2 = runEnd(k);
     const to = firstWaypoint(ix, zs.slice(k, k2 + 1)) ?? (k2 === n - 1 ? end : ix.zones[zs[k2]].anchor!);
     let line = pts;
-    const hall = mode === "landside" && nav.landside.indoors ? indoorTrip(ix, zs[j], zs[k], from, to) : null;
+    const hall = mode === "landside" && sharesHall(nav, route.zones[j], route.zones[k]) ? indoorTrip(ix, zs[j], zs[k], from, to) : null;
     if (hall) line = hall;
     else if (mode === "train") {
       // Trains are straight hops between stations and stop only there: of a zone's several stations (DFW's), the ones

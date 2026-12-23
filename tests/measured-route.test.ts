@@ -222,7 +222,7 @@ test("before security, the way to each checkpoint is measured like any other", (
     assert.ok(!m.steps.some((s) => s.kind === "exit"), `${m.lounge.id}: there's no secure area to leave`);
   }
   const zone = (m: MeasuredRoute) => m.route.zones[m.route.zones.length - 1];
-  assert.deepEqual([...new Set(list.map(zone))], ["E", "H", "D"]);
+  assert.deepEqual([...new Set(list.map(zone))], ["E", "H", "D", "J"]);
   assert.ok(list[list.length - 1].exact - list[0].exact > 5, "the far end of Concourse D is further");
 });
 
