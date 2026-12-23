@@ -7,15 +7,16 @@ import { gatesNamed } from "../src/shared/lib/gate-refs";
 import { gateOf, loungesAt } from "../src/shared/lib/lounge-access";
 import { measureRoute, rankMeasured, type MeasuredRoute } from "../src/shared/lib/measured-route";
 import { linkKey, outOfTheWay, parseGate, routeTo, sharesHall, WALK_PACE, zoneForLounge, zonesForGate, type Origin, type ParsedGate } from "../src/shared/lib/wayfinding";
-import { cellAt, cellCenter, isWalkable, rasterize, terminalHoles, terminalRings, walkGrid, type Pt, type WalkGrid } from "../src/shared/lib/walkable";
-import { gateNodes, gatePoint, gatesOnWay, isInZone, loungePoint, originGeometry, placeAt, prepareMapStep, routeGeometry, trainStations, zoneAt, zoneMarkers, type AirportMapData } from "../src/shared/lib/airport-map";
+import { cellAt, cellCenter, isWalkable, rasterize, terminalHoles, terminalRings, visible, walkGrid, type Pt, type WalkGrid } from "../src/shared/lib/walkable";
+import { gateNodes, gatePoint, gatesOnWay, isInZone, loungePoint, originGeometry, placeAt, prepareMapStep, routeGeometry, trainStations, zoneAt, zoneMarkers, type AirportMapData, type RouteGeometry } from "../src/shared/lib/airport-map";
 
 /**
  * Every pre-built airport map with wayfinding data, from security, from each zone, from every gate OSM has (each
  * gate to a few lounges, so it stays quick) and from every lounge's gate (some of which OSM lacks): the start is in
  * the zone you said, well inside the building (not in a jet bridge or a gate's stub); walks stay inside the buildings
  * (and, but for the seams between buildings drawn apart, inside their real outlines) as clean polylines down the
- * middle of the concourses, not along their walls; trains stop only at stations; buses and trips outside security
+ * middle of the concourses, not along their walls, and never out of their way across an open hall (to the door between
+ * two zones and back); trains stop only at stations; buses and trips outside security
  * keep off the buildings between their stops, and a walk never runs back over one it leaves or meets, or turns
  * straight back before one; rides start and end apart from the You marker and the pin; a connector (a walkway the map
  * doesn't draw, like ORD's B–C tunnel) only joins zones that have a walkway between them, always in the same place;
@@ -25,7 +26,8 @@ import { gateNodes, gatePoint, gatesOnWay, isInZone, loungePoint, originGeometry
  * Then what the page makes of them (checkGates, checkBuildings, checkList): a gate on the map is found however its number
  * is written, and is in the zone its number says; a number the map skips goes by the gates next to it; every building
  * called what a zone is called is in one; and from before security, every zone and some of its gates, the list of
- * lounges is in the order of the minutes it shows, every way is measured, and its steps add up.
+ * lounges is in the order of the minutes it shows, every way is measured, its steps add up, and each goes as far as the
+ * place it names.
  */
 
 const dir = join(__dirname, "..", "public", "airport-maps");
@@ -76,6 +78,30 @@ function overRide(walk: Pt[], ride: Pt[]): number {
     if (stops.slice(1).some((r, i) => segDist(q, stops[i], r) < 10)) m += 2;
   }
   return m;
+}
+
+/** The walks of a route, each as one line from ride to ride (with the seams and walkways on it). */
+function walksOf(geo: RouteGeometry): Pt[][] {
+  const walks: Pt[][] = [[]];
+  for (const s of geo.segments) {
+    if (s.mode === "walk" || s.mode === "connector" || s.mode === "seam") walks[walks.length - 1].push(...s.pts);
+    else walks.push([]);
+  }
+  return walks;
+}
+
+/**
+ * Where a walk goes out of its way: a stretch of 60 to 240 m whose ends are much closer than that, straight across open
+ * floor (6 m from any wall). Up to the door between two zones and back, say.
+ */
+function detourOf(g: WalkGrid, walk: Pt[]): string | null {
+  const total = length(walk);
+  for (const stretch of [60, 120, 240])
+    for (let at = 0; at + stretch <= total; at += 10) {
+      const [a, b] = [pointAt(walk, at), pointAt(walk, at + stretch)];
+      if (dist(a, b) < 0.7 * stretch && visible(g, a, b, 6, undefined, g.room)) return `${stretch} m from ${a.map(Math.round)} to ${b.map(Math.round)}, ${Math.round(dist(a, b))} m away`;
+    }
+  return null;
 }
 
 /** The most room from the real outline within `r` meters of a point in its building (how wide the building is there). */
@@ -256,6 +282,15 @@ function checkList(data: AirportMapData, nav: AirportNav, origin: Origin, name: 
       if (!first) continue;
       const [a, b] = [first, last].map((label) => passedAt(line, s.span![0] * total, s.span![1] * total, gates.filter((g) => g.label === label)));
       assert.ok(a <= b + 25, `${where}: "${s.note}", but ${last} comes ${Math.round(a - b)} m before ${first}`);
+    }
+    // "Walk to Concourse F" is all the way to it: the lounge's own step starts there, or where the walk ends if that's
+    // right before it (a step can have a few meters of the one before).
+    const last = m.steps[m.steps.length - 1];
+    if (last?.kind === "arrive" && last.span && m.steps.length > 1) {
+      const from = last.span[0] * total;
+      const zone = m.route.zones[m.route.zones.length - 1];
+      const startsThere = [0, 5, 10, 15].some((more) => isInZone(data, nav, pointAt(line, from + more), zone));
+      assert.ok(total - from < 15 || startsThere, `${where}: "${last.text}" starts ${Math.round(total - from)} m away, before ${zone}`);
     }
     // Lounges with nothing to say where in the terminal they are: all as far, but for ones that name their half of it.
     if (!m.approx) return;
@@ -439,6 +474,7 @@ for (const code of maps) {
             }
           }
         }
+        for (const walk of walksOf(geo)) assert.equal(detourOf(g, walk), null, `${where}: the walk goes out of its way`);
         // Down the middle: a long walk is mostly clear of the walls (narrow piers and connectors allowing).
         if (routeWalked * 2 > 150) assert.ok(routeNear / routeWalked < 0.7, `${where}: ${Math.round((100 * routeNear) / routeWalked)}% of the walk is along a wall`);
       }

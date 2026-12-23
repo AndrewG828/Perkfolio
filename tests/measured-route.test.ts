@@ -265,6 +265,43 @@ test("a walk through a hall two zones share goes straight across it, but never b
   assert.ok(walk("AMS", "D74", "pp-ams-aspire-41").detour < 1.4, "it used to go past the lounge and back");
   // Honolulu: the shorter way would leave the building for a passage outside, over two gaps.
   assert.deepEqual(walk("HNL", "E9", "alaska-plumeria-lounge-hnl").modes, ["walk"]);
+  // So does the part of a long walk that comes by the door: around the corner of Reagan's hall, not up it and back;
+  // where two buildings touch, too (Miami); and to Terminal 3's station, not past it and back (Singapore).
+  const far: [string, string, string, number][] = [
+    ["DCA", "C30", "delta-sky-club-dca-b", 420],
+    ["AMS", "E22", "centurion-ams", 580],
+    ["BOS", "E1", "chase-sapphire-bos", 660],
+    ["MIA", "E10", "centurion-mia-d", 1010],
+    ["SIN", "A21", "plaza-premium-sin-t1", 1145],
+  ];
+  for (const [code, from, id, most] of far) {
+    const { meters } = measureRoute(mapOf(code), airportNav[code], at(code, from), loungesAt(code).find((l) => l.id === id)!)!;
+    assert.ok(meters! < most, `${code} ${from} → ${id}: ${Math.round(meters!)} m`);
+  }
+});
+
+test("a lounge right where its concourse begins: the walk to the concourse is the whole way", () => {
+  const ways: [string, string, string, RegExp][] = [
+    ["MSP", "C3", "delta-sky-club-msp-f", /walk to Concourse F/],
+    ["DCA", "E53", "capital-one-landing-dca-t2", /walk to National Hall/],
+    ["CLT", "E5", "centurion-clt", /walk to Concourse D/],
+  ];
+  for (const [code, from, id, there] of ways) {
+    const { steps, meters } = measureRoute(mapOf(code), airportNav[code], at(code, from), loungesAt(code).find((l) => l.id === id)!)!;
+    assert.match(steps[0].text, there);
+    assert.equal(steps.length, 2);
+    // It used to be half of the way, with the other half for "Walk to Delta Sky Club".
+    assert.ok(steps[0].meters! > 0.95 * meters!, `${code}: ${Math.round(steps[0].meters!)} of ${Math.round(meters!)} m`);
+  }
+});
+
+test("a zone the way only runs past isn't a stop on it, but what to know about it stays", () => {
+  // Amsterdam's D gates are off Lounge 2, which the walk to Lounge 1 goes by without entering.
+  const { route, steps } = measureRoute(mapOf("AMS"), airportNav.AMS, at("AMS", "D31"), loungesAt("AMS").find((l) => l.id === "pp-ams-aspire-26")!)!;
+  assert.deepEqual(route.zones, ["D", "L2", "L1"]);
+  assert.match(steps[0].text, /walk to Lounge 1/);
+  assert.match(steps[0].caution!, /^Passport control/);
+  assert.equal(steps.length, 2);
 });
 
 test("where you can only use your own terminal's lounges, the others are shown but never ranked", () => {
