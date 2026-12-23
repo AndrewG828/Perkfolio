@@ -6,7 +6,7 @@ import { aimedAbove, clampView, fitView, freeCenter, groundAt, metersPerPixel, m
 import { MapEngine, type FrameInfo } from "../src/frontend/features/lounges/map3d/engine";
 import { airfieldMesh, alongRoute, beaconMesh, LINE_FLOATS, PALETTE, personMesh, planeMesh, routeMesh, shapesOf, terminalMesh, terminalShapes, trainMesh, VERTEX_BYTES, type MeshData } from "../src/frontend/features/lounges/map3d/geometry";
 import { attachGestures, dragTo, turnAt, zoomAt, type GestureHost } from "../src/frontend/features/lounges/map3d/gestures";
-import { placeMarks, placePopup, Space, type Marks, type PinSpec } from "../src/frontend/features/lounges/map3d/overlay";
+import { drawLabels, placeMarks, placePopup, Space, type LabelScene, type Marks, type PinSpec } from "../src/frontend/features/lounges/map3d/overlay";
 import { DISC_FS, DISC_VS, LINE_FS, LINE_VS, SHADOW_FS, SOLID_FS, SOLID_VS, UNIFORMS } from "../src/frontend/features/lounges/map3d/shaders";
 import { shortZoneName, zoneLabels } from "../src/frontend/features/lounges/map-labels";
 import { airportNav } from "../src/shared/data/airport-nav";
@@ -450,6 +450,28 @@ test("names give way: the chosen one moves to where there's room, the others are
   const two = [pin("chosen", 0, 0, true), pin("other", 60, 30)];
   assert.ok(place(wide, { pins: two }).pins.every((p) => p.nameAt));
   assert.deepEqual(place(wide, { pins: two, nameAll: false }).pins.map((p) => Boolean(p.nameAt)), [true, false]);
+});
+
+test("a terminal's name goes further down in a crowd, but only where that terminal is still the nearest", () => {
+  const f = wide;
+  const foot = project(above, f, 0, 0);
+  const named = (others: LabelScene["zones"]) => {
+    const space = new Space(f.width, f.height);
+    space.take(foot.x - 60, foot.y - 50, 120, 90);
+    const written: { text: string; x: number; y: number }[] = [];
+    const calls: Record<string, unknown> = {
+      measureText: (text: string) => ({ width: 7 * text.length }),
+      fillText: (text: string, x: number, y: number) => written.push({ text, x, y }),
+    };
+    const ctx = new Proxy(calls, { get: (all, name: string) => all[name] ?? (() => {}) }) as unknown as CanvasRenderingContext2D;
+    const zones: LabelScene["zones"] = [{ text: "Concourse D", spots: [[0, 0]], onWay: false }, ...others];
+    drawLabels(ctx, { pins: [], selectedId: null, yourTag: null, rides: [], gates: [], zones }, above, f, 1, space);
+    return written.find((w) => w.text === "Concourse D");
+  };
+  const alone = named([]);
+  assert.ok(alone && alone.y > foot.y + 50 && alone.y < foot.y + 64, "under the crowd");
+  const lower = groundAt(above, f, foot.x, foot.y + 70)!;
+  assert.equal(named([{ text: "Concourse E", spots: [lower], onWay: false }]), undefined, "not on the next one");
 });
 
 test("a pin keeps its side while the map moves a little", () => {
