@@ -486,6 +486,8 @@ test("a lounge's name leads to the one called just that; when two are, the page 
   checkLounge("ATL", /The Club ATL/, /^Concourse F/, ["the club", "The Club ATL"]);
   checkLounge("DFW", /The Club DFW/, /^Terminal D/, ["the club", "The Club DFW"]);
   check("LHR", { "No1 Lounge": ["@3", "@2:A18"] });
+  check("PHX", { "Escape Lounge": ["@3", "@4:B22"] });
+  checkLounge("SIN", /Blossom/, /^Terminal 4/, ["blossom", "sats plaza premium terminal 4"]);
 });
 
 test("two lounges by the same gate are one place to start from", () => {

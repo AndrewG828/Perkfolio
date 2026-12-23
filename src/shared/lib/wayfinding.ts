@@ -195,7 +195,7 @@ function rideSteps(nav: AirportNav, zones: string[], links: NavLink[]): RouteSte
  */
 export function inSentence(location: string): string {
   const COMMON =
-    /^(Near|Level|Mezzanine|After|Between|Across|Airside|Center|Next|Just|Past|Post-security|Main|Above|Opposite|Right|Left|Marketplace|Retail|On|Central|Gate|At|In|Before|Third|Beside|To|Upstairs|Downstairs|Inside|Behind|Below|Upper|Lower|Ground|Top|End|Departures|Arrivals|Landside|By|Off|East|West|North|South|Domestic|International|Transit)\b/;
+    /^(Near|Level|Mezzanine|After|Between|Across|Airside|Center|Next|Just|Past|Post-security|Main|Above|Opposite|Right|Left|Marketplace|Retail|On|Central|Gate|At|In|Before|Third|Beside|To|Upstairs|Downstairs|Inside|Behind|Below|Upper|Lower|Ground|Top|End|Departures|Arrivals|Landside|By|Off|East|West|North|South|Domestic|International|Transit|Ticketing|Entrance|Satellite|Facing|One|Gallery|Check|Levels|Food|Concourse level)\b/;
   const NAME = /^(North|South|East|West|Central|Main|International|Domestic) [A-Z][a-z]/;
   return COMMON.test(location) && !NAME.test(location) ? `${location.charAt(0).toLowerCase()}${location.slice(1)}` : location;
 }

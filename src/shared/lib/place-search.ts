@@ -86,9 +86,10 @@ function namesOf(z: NavZone): ZoneName[] {
 
 const tellingWords = (text: string) => nameWords(text).filter((w) => !isFiller(w) && !isTypeWord(w));
 
-function loungeNameWords(l: Lounge): string[] {
+function loungeNameWords(l: Lounge, part: "whole" | "without subtitle" = "whole"): string[] {
   const airportCodeAtEnd = new RegExp(` ${l.airportCode}$`);
-  return tellingWords(l.name.replace(/\(gate \w+\)/i, "").replace(airportCodeAtEnd, ""));
+  const name = part === "whole" ? l.name : l.name.split(" – ")[0];
+  return tellingWords(name.replace(/\(gate \w+\)/i, "").replace(airportCodeAtEnd, ""));
 }
 
 const OPERATORS: Partial<Record<LoungeNetwork, string>> = { centurion: "amex", "amex-international": "amex", "admirals-club": "american admirals" };
@@ -338,7 +339,7 @@ function loungePlaces(nav: AirportNav, lounges: readonly Lounge[], typed: readon
     if (!zone) return [];
     const fit = rest.every(isGeneric) ? 0 : zoneScore(zone, rest);
     if (fit === null) return [];
-    const isLoungeInFull = loungeNameWords(l).every((w) => typed.some((t) => t.kind === "word" && t.word === w));
+    const isLoungeInFull = loungeNameWords(l, "without subtitle").every((w) => typed.some((t) => t.kind === "word" && t.word === w));
     const gate = parseGate(gateOf(l) ?? "");
     const outside = l.beforeSecurity ? checkpointZone(nav, zone) : null;
     return [

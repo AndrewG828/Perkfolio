@@ -295,6 +295,8 @@ test("the last step keeps names and codes capitalized", async () => {
   const { inSentence } = await import("../src/shared/lib/wayfinding");
   assert.equal(inSentence("Near gate B18"), "near gate B18");
   assert.equal(inSentence("Across from gate B22"), "across from gate B22");
+  assert.equal(inSentence("Entrance on Level 4 near the bridge"), "entrance on Level 4 near the bridge");
+  assert.equal(inSentence("Concourse level, near gate 41"), "concourse level, near gate 41");
   for (const kept of ["A/B connector", "D/E connector, just past security", "S1 concourse", "Concourse F", "Concourse D atrium, 2nd level", "Lounge F, one level up", "North Concourse, near gate C1"]) {
     assert.equal(inSentence(kept), kept);
   }
