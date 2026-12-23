@@ -110,6 +110,7 @@ test("a lounge before security: no line to wait in from the check-in hall, and o
   assert.deepEqual([hall, elsewhere, gate, other].map(kinds), [["arrive"], ["landside", "arrive"], ["exit"], ["exit", "landside", "arrive"]]);
   assert.ok([hall, elsewhere, gate, other].every((o) => to(o).clears === null && to(o).zones.at(-1) === "B"));
   assert.ok([hall, elsewhere, gate, other].every((o) => to(o).reclearsSecurity), "security is still to come after it, wherever you start");
+  assert.deepEqual([hall, elsewhere, gate, other].map((o) => to(o).clearsAfter), ["security", "security", null, null]);
   assert.match(to(gate).steps[0].text, /^Leave the secure area in Terminal B and walk to The Centurion Lounge/);
   assert.match(to(gate).steps[0].caution!, /Sources disagree.*ask before you leave the secure area/);
   assert.match(to(hall).steps[0].caution!, /Sources disagree.*ask before you go through/);
