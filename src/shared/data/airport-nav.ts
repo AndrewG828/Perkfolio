@@ -97,7 +97,7 @@ export const airportNav: Record<string, AirportNav> = {
     note: "The Transportation Mall walkway runs alongside the Plane Train if you'd rather walk (about 4 minutes between concourses).",
   },
   DFW: {
-    zones: ["A", "B", "C", "D", "E"].map((t) => terminal(t, { stations: 2 })),
+    zones: ["A", "B", "C", "D", "E"].map((t) => terminal(t, { stations: 2, aliases: t === "D" ? ["International Terminal"] : undefined })),
     links: allPairs(["A", "B", "C", "D", "E"], "train", 5, "Skylink"),
     landside: { how: "Terminal Link bus between terminals", minutes: 10 },
     note: "Skylink trains run both directions every couple of minutes; rides take about 2–9 minutes.",
@@ -128,7 +128,7 @@ export const airportNav: Record<string, AirportNav> = {
       { id: "HK", name: "Terminal 3, Concourse H/K", gates: letters("H", "K"), terminals: ["Terminal 3, Concourse H/K"], checkpoint: "Terminal 3 security" },
       { id: "G", name: "Terminal 3, Concourse G", gates: letters("G"), terminals: ["Terminal 3, Concourse G"] },
       { id: "L", name: "Terminal 3, Concourse L", gates: letters("L"), terminals: ["Terminal 3, Concourse L"] },
-      { id: "M", name: "Terminal 5", gates: letters("M"), terminals: ["Terminal 5", "Terminal 5, Concourse M"], checkpoint: "Terminal 5 security" },
+      { id: "M", name: "Terminal 5", aliases: ["International Terminal"], gates: letters("M"), terminals: ["Terminal 5", "Terminal 5, Concourse M"], checkpoint: "Terminal 5 security" },
     ],
     links: [
       { a: "B", b: "C", mode: "walk", minutes: 6, via: "the underground walkway" },
@@ -280,7 +280,7 @@ export const airportNav: Record<string, AirportNav> = {
     landside: { how: "Everything at CLT is connected after security", minutes: 0 },
   },
   IAH: {
-    zones: [terminal("A"), terminal("B", { checkpoint: undefined }), terminal("C"), terminal("D"), terminal("E")],
+    zones: [terminal("A"), terminal("B", { checkpoint: undefined }), terminal("C"), terminal("D", { aliases: ["International Terminal"] }), terminal("E")],
     links: [
       { a: "A", b: "B", mode: "train", minutes: 3, via: "Skyway train" },
       { a: "B", b: "C", mode: "train", minutes: 3, via: "Skyway train" },
