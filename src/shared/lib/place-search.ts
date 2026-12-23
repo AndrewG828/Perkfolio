@@ -446,8 +446,9 @@ export function placeValue(nav: AirportNav, text: string, lounges: readonly Loun
   const winner = clearWinner(places);
   if (winner) return winner.value;
   const words = text.trim();
-  const mayBeTerminal = /^\d$/.test(words) && places.some((p) => p.kind === "zone");
-  return mayBeTerminal ? `terminal ${words}` : words;
+  const terminalNumber = /^t?\s?(\d)$/i.exec(words)?.[1];
+  const mayBeTerminal = terminalNumber && places.some((p) => p.kind === "zone");
+  return mayBeTerminal ? `terminal ${terminalNumber}` : words;
 }
 
 export function resolvePlace(nav: AirportNav, from: string, lounges: readonly Lounge[] = []): OriginResult {

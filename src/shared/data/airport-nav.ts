@@ -947,6 +947,84 @@ export const airportNav: Record<string, AirportNav> = {
     ownTerminalOnly: "lounges",
     note: "Delhi's terminals aren't connected after security, and Terminal 3's domestic and international sides aren't either. Some of its gates switched from domestic to international flights in September 2026, so go by your boarding pass.",
   },
+  PEK: {
+    zones: [
+      { id: "2W", name: "West Satellite", aliases: ["Terminal 2 West Satellite", "T2 West Satellite"], gates: [{ prefix: "A", from: 1, to: 16 }], terminals: ["West Satellite"] },
+      { id: "2D", name: "Terminal 2 domestic departures", aliases: ["Terminal 2"], gates: numbers([19, 60]), terminals: ["Terminal 2, domestic departures"], checkpoint: "Terminal 2 domestic security" },
+      { id: "2I", name: "Terminal 2 international departures", aliases: ["Terminal 2"], gates: numbers([1, 19]), terminals: ["Terminal 2, international departures"], checkpoint: "Terminal 2 international security" },
+      { id: "3C", name: "Terminal 3C", aliases: ["Terminal 3", "Terminal 3 domestic departures"], gates: letters("C"), terminals: ["Terminal 3C"], checkpoint: "Terminal 3 domestic security" },
+      { id: "3D", name: "Terminal 3D", aliases: ["Terminal 3"], gates: letters("D"), terminals: ["Terminal 3D"] },
+      { id: "3E", name: "Terminal 3E", aliases: ["Terminal 3", "Terminal 3 international departures", "International Terminal"], gates: letters("E"), terminals: ["Terminal 3E"], checkpoint: "Terminal 3E passport control and security" },
+    ],
+    links: [
+      { a: "2D", b: "2W", mode: "walk", minutes: 15, via: "the moving walkways", caution: "The satellite is 600 meters from Terminal 2." },
+      {
+        a: "3C",
+        b: "3D",
+        mode: "bus",
+        minutes: 15,
+        via: "free shuttle bus",
+        caution: "Runs every 5 minutes from the elevator beside gate C28, because the train hasn't stopped at Terminal 3D since July 2026. The airport says to allow 30 minutes from security.",
+      },
+    ],
+    landside: {
+      how: "Free shuttle bus between Terminals 2 and 3, every 10 minutes from 6am to 11pm",
+      minutes: 30,
+      exceptFor: [
+        { zone: "2D", how: "Free shuttle bus between Terminals 2 and 3, every 10 minutes from 6am to 11pm", minutes: 30 },
+        { zone: "2I", how: "Free shuttle bus between Terminals 2 and 3, every 10 minutes from 6am to 11pm", minutes: 30 },
+        { zone: "3E", how: "Free train between Terminals 3C and 3E", minutes: 10 },
+      ],
+    },
+    ownTerminalOnly: "lounges",
+    note: "Terminals 2 and 3 aren't connected after security, and neither are domestic and international departures. In Terminal 3 everyone checks in at 3C: international passengers then take the train to 3E, where all the E gates are. Terminal 1 closed, and its gates are now Terminal 2's West Satellite.",
+  },
+
+  PKX: {
+    zones: [
+      { id: "D", name: "Main Terminal domestic departures", aliases: ["Main Terminal"], gates: [{ prefix: "A" }, { prefix: "B" }, { prefix: "C" }, { prefix: "D" }], minutesBetweenPiers: 13, terminals: ["Main Terminal, domestic departures"], checkpoint: "domestic security" },
+      { id: "I", name: "Main Terminal international departures", aliases: ["Main Terminal", "International Terminal"], gates: letters("E"), terminals: ["Main Terminal, international departures"], checkpoint: "international security and passport control" },
+    ],
+    links: [],
+    landside: { how: "Walk across the departures hall", minutes: 8, indoors: true },
+    ownTerminalOnly: "lounges",
+    note: "Everything is in one terminal, about 8 minutes on foot from its center to the end of each concourse. Domestic and international departures aren't connected after security. Gates 36, 37 and 40–43 serve both: B or C on a domestic boarding pass, E on an international one.",
+  },
+
+  PVG: {
+    zones: [
+      { id: "1D", name: "Terminal 1 domestic departures", aliases: ["Terminal 1"], gates: numbers([1, 15], [200, 203], [251, 258]), terminals: ["Terminal 1, domestic departures"], checkpoint: "Terminal 1 domestic security" },
+      { id: "1I", name: "Terminal 1 international departures", aliases: ["Terminal 1"], gates: numbers([16, 32], [208, 216]), terminals: ["Terminal 1, international departures"], checkpoint: "Terminal 1 international security" },
+      { id: "S1D", name: "Satellite S1 domestic departures", aliases: ["Satellite S1", "S1"], gates: [{ prefix: "H", from: 101, to: 147 }], terminals: ["Satellite S1, domestic departures"] },
+      { id: "S1I", name: "Satellite S1 international departures", aliases: ["Satellite S1", "S1"], gates: [{ prefix: "G", from: 101, to: 147 }], terminals: ["Satellite S1, international departures"] },
+      { id: "S2D", name: "Satellite S2 domestic departures", aliases: ["Satellite S2", "S2"], gates: [{ prefix: "H", from: 148, to: 190 }], terminals: ["Satellite S2, domestic departures"] },
+      { id: "S2I", name: "Satellite S2 international departures", aliases: ["Satellite S2", "S2"], gates: [{ prefix: "G", from: 148, to: 190 }], terminals: ["Satellite S2, international departures"] },
+      { id: "2D", name: "Terminal 2 domestic departures", aliases: ["Terminal 2"], gates: letters("C"), terminals: ["Terminal 2, domestic departures"], checkpoint: "Terminal 2 domestic security" },
+      { id: "2I", name: "Terminal 2 international departures", aliases: ["Terminal 2"], gates: letters("D"), terminals: ["Terminal 2, international departures"], checkpoint: "Terminal 2 international security" },
+    ],
+    links: [
+      { a: "1D", b: "S1D", mode: "train", minutes: 6, via: "satellite train" },
+      { a: "1I", b: "S1I", mode: "train", minutes: 6, via: "satellite train" },
+      { a: "2D", b: "S2D", mode: "train", minutes: 6, via: "satellite train" },
+      { a: "2I", b: "S2I", mode: "train", minutes: 6, via: "satellite train" },
+    ],
+    landside: { how: "Walk between Terminals 1 and 2, or take the free 24-hour shuttle bus", minutes: 12 },
+    ownTerminalOnly: "lounges",
+    note: "Terminal 1 connects only to Satellite S1 after security, and Terminal 2 only to Satellite S2. Domestic and international departures aren't connected after security. A gate's number is the same on both sides and its letter tells you which: C and H are domestic, D and G international.",
+  },
+
+  SHA: {
+    zones: [
+      { id: "1I", name: "Terminal 1 international departures", aliases: ["Terminal 1", "Terminal 1 Building A", "International Terminal"], gates: [{ prefix: "T", from: 1, to: 15 }], terminals: ["Terminal 1, international departures"], checkpoint: "Terminal 1 international security" },
+      { id: "1D", name: "Terminal 1 domestic departures", aliases: ["Terminal 1", "Terminal 1 Building B"], gates: [{ prefix: "T", from: 16, to: 27 }], terminals: ["Terminal 1, domestic departures"], checkpoint: "Terminal 1 domestic security" },
+      { id: "2", name: "Terminal 2", gates: numbers([21, 75]), terminals: ["Terminal 2"], checkpoint: "Terminal 2 security" },
+    ],
+    links: [],
+    landside: { how: "Metro Line 10, one stop, or the free shuttle bus between Terminals 1 and 2", minutes: 25 },
+    ownTerminalOnly: "lounges",
+    note: "Terminals 1 and 2 are on opposite sides of the runways, so allow plenty of time to change. All flights from Terminal 2 are domestic. Terminal 1's gates have been renumbered (T01–T27) and aren't on the map yet.",
+  },
+
   HKG: {
     zones: [
       { id: "T2", name: "Terminal 2", gates: [], terminals: ["Terminal 2"], checkpoint: "Terminal 2 security", checkInOnly: true },
