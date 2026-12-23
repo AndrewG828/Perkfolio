@@ -5,8 +5,10 @@ export const loungeCheckIn: LoungeCheckInData = {
   sources: [
     "https://www.americanexpress.com/en-us/travel/lounges/centurion-network/digital-waitlist/",
     "https://www.americanexpress.com/en-us/travel/lounges/the-platinum-card/",
+    "https://www.americanexpress.com/en-us/travel/lounges/delta-reserve/",
     "https://www.delta.com/us/en/delta-sky-club/access",
   ],
+  cardsAtEscapeLounges: ["amex-platinum", "amex-business-platinum"],
   amex: {
     "centurion-ams": { appId: "JIw6B8onvm", webPage: "AMS_CENTURION_LOUNGE" },
     "centurion-atl-e": { appId: "KF4QDCUsaM", webPage: "ATL_CENTURION_LOUNGE" },

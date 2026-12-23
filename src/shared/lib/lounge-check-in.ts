@@ -6,7 +6,8 @@ export interface AmexCheckIn {
   by: "amex";
   appUrl: string;
   webUrl: string | null;
-  minutesBeforeFlight: number | null;
+  opens: string | null;
+  cards: string;
 }
 
 export interface SkyClubCheckIn {
@@ -18,19 +19,27 @@ export type CheckIn = AmexCheckIn | SkyClubCheckIn;
 
 const FLY_DELTA_APP = "https://www.delta.com/app";
 
-function amexCheckIn(lounge: Lounge): AmexCheckIn | null {
+function opensBeforeFlight(lounge: Lounge, minutes: number | undefined): string | null {
+  if (minutes) return `${minutes} minutes before your flight`;
+  return lounge.network === "centurion" ? "3 hours before your flight, or 5 before a connecting one" : null;
+}
+
+function amexCheckIn(lounge: Lounge, cardIds: string[] | "any card"): AmexCheckIn | null {
   const amex = loungeCheckIn.amex[lounge.id];
-  if (!amex) return null;
+  const isPlatinumOnly = lounge.network === "escape";
+  const hasPlatinum = cardIds === "any card" || cardIds.some((id) => loungeCheckIn.cardsAtEscapeLounges.includes(id));
+  if (!amex || (isPlatinumOnly && !hasPlatinum)) return null;
   return {
     by: "amex",
     appUrl: `amexapp://loungeFinder?${new URLSearchParams({ airport: lounge.airportCode, loungeId: amex.appId })}`,
     webUrl: amex.webPage ? `https://queue.americanexpress.com/web/${amex.webPage}` : null,
-    minutesBeforeFlight: amex.minutesBeforeFlight ?? null,
+    opens: opensBeforeFlight(lounge, amex.minutesBeforeFlight),
+    cards: isPlatinumOnly ? "U.S. Platinum cards" : "U.S. Amex cards that get you in",
   };
 }
 
 export function checkInFor(lounge: Lounge, grants: LoungeAccessGrant[] | "any card"): CheckIn | null {
-  const entersWithItsOwnCard = grants === "any card" || grants.some((g) => g.via === lounge.network);
-  if (!entersWithItsOwnCard) return null;
-  return lounge.network === "delta-sky-club" ? { by: "delta", appUrl: FLY_DELTA_APP } : amexCheckIn(lounge);
+  const cardIds = grants === "any card" ? grants : grants.filter((g) => g.via === lounge.network).map((g) => g.card.id);
+  if (!cardIds.length) return null;
+  return lounge.network === "delta-sky-club" ? { by: "delta", appUrl: FLY_DELTA_APP } : amexCheckIn(lounge, cardIds);
 }

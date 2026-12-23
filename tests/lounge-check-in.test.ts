@@ -19,7 +19,8 @@ describe("lounge check-in", () => {
       by: "amex",
       appUrl: "amexapp://loungeFinder?airport=ATL&loungeId=KF4QDCUsaM",
       webUrl: "https://queue.americanexpress.com/web/ATL_CENTURION_LOUNGE",
-      minutesBeforeFlight: null,
+      opens: "3 hours before your flight, or 5 before a connecting one",
+      cards: "U.S. Amex cards that get you in",
     });
   });
 
@@ -28,7 +29,7 @@ describe("lounge check-in", () => {
     assert.ok(sidecar?.by === "amex" && main?.by === "amex");
     assert.notEqual(sidecar.appUrl, main.appUrl);
     assert.notEqual(sidecar.webUrl, main.webUrl);
-    assert.equal(sidecar.minutesBeforeFlight, 90);
+    assert.equal(sidecar.opens, "90 minutes before your flight");
   });
 
   it("is offered in the app alone where Amex has no page for it", () => {
@@ -50,6 +51,15 @@ describe("lounge check-in", () => {
     assert.ok(accessFor(lounge("escape-phx-t3"), [getCard("chase-sapphire-reserve")!]).length, "Priority Pass opens it");
     assert.equal(withCard("escape-phx-t3", "chase-sapphire-reserve"), null);
     assert.equal(withCard("centurion-atl-e", "chase-sapphire-reserve"), null);
+  });
+
+  it("is for Platinum cards only at Escape Lounges, which a Delta Reserve card opens too", () => {
+    assert.ok(accessFor(lounge("escape-msp-t1"), [getCard("amex-delta-reserve")!]).length, "the Delta Reserve opens it");
+    assert.equal(withCard("escape-msp-t1", "amex-delta-reserve"), null);
+    assert.ok(withCard("centurion-atl-e", "amex-delta-reserve"));
+    for (const id of loungeCheckIn.cardsAtEscapeLounges) assert.ok(withCard("escape-msp-t1", id), id);
+    const anyone = checkInFor(lounge("escape-msp-t1"), "any card");
+    assert.ok(anyone?.by === "amex" && anyone.cards === "U.S. Platinum cards" && anyone.opens === null);
   });
 
   it("points Sky Club visitors to Delta's app", () => {

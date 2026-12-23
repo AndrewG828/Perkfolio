@@ -12,7 +12,7 @@ export const AmexAppButton = ({ appUrl, className }: { appUrl: string; className
 
 export function LoungeCheckIn({ checkIn, cardsChecked, className }: { checkIn: CheckIn; cardsChecked: boolean; className?: string }) {
   if (checkIn.by === "delta") return <SkyClubTip appUrl={checkIn.appUrl} className={className} />;
-  const { appUrl, webUrl, minutesBeforeFlight } = checkIn;
+  const { appUrl, webUrl, opens, cards } = checkIn;
   return (
     <div className={cn(!webUrl && "hidden pointer-coarse:block", className)}>
       <AmexAppButton appUrl={appUrl} />
@@ -22,10 +22,11 @@ export function LoungeCheckIn({ checkIn, cardsChecked, className }: { checkIn: C
         </a>
       )}
       <p className="mt-1.5 text-xs leading-snug text-ink-2">
-        {!cardsChecked && "For U.S. Amex cards that get you in. "}
+        {!cardsChecked && `For ${cards}. `}
+        {opens && `Opens ${opens}. `}
         {webUrl ? (
           <>
-            Your entry code lasts 10 minutes, so wait until you&apos;re past security{minutesBeforeFlight ? `, close by and within ${minutesBeforeFlight} minutes of your flight` : " and close by"}. If it&apos;s full, you join the waitlist instead.
+            Your entry code lasts 10 minutes, so wait until you&apos;re past security and close by. If it&apos;s full, you join the waitlist instead.
             <span className="hidden pointer-coarse:inline">
               {" "}
               No app?{" "}
@@ -35,7 +36,7 @@ export function LoungeCheckIn({ checkIn, cardsChecked, className }: { checkIn: C
             </span>
           </>
         ) : (
-          "You get a code to show at the desk."
+          "You get a code to show at the desk. No app? Show your card there instead."
         )}
       </p>
     </div>
@@ -57,15 +58,15 @@ const SkyClubTip = ({ appUrl, className }: { appUrl: string; className?: string 
 
 export function CheckInLinks({ checkIn, place, className }: { checkIn: AmexCheckIn; place: string; className?: string }) {
   const { appUrl, webUrl } = checkIn;
-  const label = `Check in at ${place} with American Express`;
+  const at = <span className="sr-only"> at {place}</span>;
   return (
     <>
-      <a href={appUrl} aria-label={label} className={cn("hidden pointer-coarse:inline-flex", className)}>
-        <QrCode className="h-3.5 w-3.5" aria-hidden /> Check in
+      <a href={appUrl} className={cn("hidden pointer-coarse:inline-flex", className)}>
+        <QrCode className="h-3.5 w-3.5" aria-hidden /> Check in with the Amex app{at}
       </a>
       {webUrl && (
-        <a href={webUrl} {...NEW_TAB} aria-label={label} className={cn("inline-flex pointer-coarse:hidden", className)}>
-          <QrCode className="h-3.5 w-3.5" aria-hidden /> Check in
+        <a href={webUrl} {...NEW_TAB} className={cn("inline-flex", className)}>
+          <QrCode className="h-3.5 w-3.5 pointer-coarse:hidden" aria-hidden /> Check in<span className="hidden pointer-coarse:inline"> on the web</span>{at}
         </a>
       )}
     </>
