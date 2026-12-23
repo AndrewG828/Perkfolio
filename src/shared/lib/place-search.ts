@@ -15,7 +15,7 @@ import {
   type Thing,
   type Word,
 } from "./place-words";
-import { isBeforeSecurity, parseGate, resolveOrigin, zoneForLounge, zonesForGate, type OriginResult, type ParsedGate } from "./wayfinding";
+import { isBeforeSecurity, isConnected, parseGate, resolveOrigin, zoneForLounge, zonesForGate, type OriginResult, type ParsedGate } from "./wayfinding";
 
 export interface PlaceMatch {
   value: string;
@@ -50,7 +50,7 @@ const GATE_BY_NUMBER_ALONE = TERMINAL_BY_NUMBER_ALONE - CLEAR_LEAD;
 const GATE_BY_NUMBER_THEN_LETTER = TERMINAL_BY_NUMBER_ALONE - TOO_CLOSE_TO_CALL;
 const BEFORE_SECURITY = 20;
 const BEFORE_ANY_CHECKPOINT = 12;
-const LOUNGE_WHEN_NOT_SAID = 4;
+const LOUNGE_WHEN_NOT_SAID = 5;
 
 const GENERIC_WORDS = new Set(["terminal", "concourse", "pier", "hall"]);
 
@@ -335,6 +335,11 @@ function placesBeforeSecurity(nav: AirportNav, zones: readonly ZoneFit[]): Place
   return [landsidePlace(null, BEFORE_SECURITY), ...(zones.length ? [] : checkpoints.map((z) => landsidePlace(z, BEFORE_ANY_CHECKPOINT)))];
 }
 
+const pastItsSecurity = (nav: AirportNav, fit: ZoneFit): ZoneFit[] =>
+  isBeforeSecurity(fit.zone)
+    ? nav.zones.filter((zone) => !isBeforeSecurity(zone) && isConnected(nav, fit.zone.id, zone.id)).map((zone) => ({ ...fit, zone }))
+    : [fit];
+
 function loungePlaces(nav: AirportNav, lounges: readonly Lounge[], typed: readonly Thing[], meansLounge: boolean): PlaceMatch[] {
   return lounges.flatMap((l): PlaceMatch[] => {
     const words = loungeWords(l);
@@ -356,7 +361,7 @@ function loungePlaces(nav: AirportNav, lounges: readonly Lounge[], typed: readon
         title: `At ${l.name}`,
         detail: l.location ? `${zone.name} · ${l.location}` : zone.name,
         zone: zone.id,
-        score: meansLounge ? fit + FIT.word * wordsThatFit + (isLoungeInFull ? WHOLE_NAME_BONUS : 0) : LOUNGE_WHEN_NOT_SAID + wordsThatFit,
+        score: meansLounge ? fit + FIT.word * wordsThatFit + (isLoungeInFull ? WHOLE_NAME_BONUS : 0) : LOUNGE_WHEN_NOT_SAID + CLEAR_LEAD * (wordsThatFit - 1),
       },
     ];
   });
@@ -416,9 +421,9 @@ export function findPlaces(nav: AirportNav, text: string, lounges: readonly Loun
   const known = knownThings(here, query.things);
   const typed = placeThings(here, query.things);
   const zones = zonesFor(nav, typed).map((f) => (f.zone === typedAsWritten ? { ...f, score: f.score + CLEAR_LEAD } : f));
-  if (query.landside) return bestFirstWithoutRepeats(placesBeforeSecurity(nav, zones));
+  if (query.side === "before") return bestFirstWithoutRepeats(placesBeforeSecurity(nav, zones));
 
-  const places = zones.flatMap((f) =>
+  const places = (query.side === "past" ? zones.flatMap((f) => pastItsSecurity(nav, f)) : zones).flatMap((f) =>
     f.gates.length ? f.gates.map((g) => gatePlace(nav, f.zone, g, f.score)) : [{ ...zonePlace(f.zone, f.score), isOther: f.isOther }],
   );
   if (places.some((p) => p.kind === "gate")) return bestFirstWithoutRepeats(places);
