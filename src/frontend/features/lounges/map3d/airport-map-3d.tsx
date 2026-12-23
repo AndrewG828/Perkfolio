@@ -344,6 +344,7 @@ export default function AirportMap3D(given: AirportMap3DProps) {
       e.stopWalk("cameraTaken");
       setPopup(null);
       setFull(false);
+      setOfferRefit(false);
       shown.current = "nothing";
       stepInFocus.current = false;
       movedByHand.current = false;
@@ -434,7 +435,13 @@ export default function AirportMap3D(given: AirportMap3DProps) {
     window.clearTimeout(hintTimer.current);
     hintTimer.current = window.setTimeout(() => setHint(null), HINT_MS);
   }, []);
-  useEffect(() => () => window.clearTimeout(hintTimer.current), []);
+  useEffect(
+    () => () => {
+      window.clearTimeout(hintTimer.current);
+      setHint(null);
+    },
+    [],
+  );
 
   useEffect(() => {
     const el = stage.current;
@@ -468,7 +475,9 @@ export default function AirportMap3D(given: AirportMap3DProps) {
     e.flyTo(change(e.aim, frame.current), ms);
   };
   const zoom = (factor: number) => nudge((v, f) => zoomAt(v, f, factor, ...freeCenter(f)));
-  const northUp = () => nudge((v) => ({ ...v, heading: 0 }), 600);
+  const northUp = () => {
+    if (engine.current?.aim.heading) nudge((v) => ({ ...v, heading: 0 }), 600);
+  };
   const refit = () => {
     onStep(null);
     fly(frameRoute());
