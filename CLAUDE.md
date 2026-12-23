@@ -214,7 +214,8 @@ The repository's upsert only writes if the stored version equals `base`; the new
 - **Check-in:** lounges that take it before you arrive are in `shared/data/travel/lounge-check-in.ts`: U.S. Centurion
   and Escape Lounges and a few abroad, each with its id in American Express's lounge directory (`appId`) and its page on
   queue.americanexpress.com (`webPage`; none where only the app has it). `checkInFor()` offers it for an open lounge you
-  can reach, to cards that open it through its own network (no Priority Pass). `lounge-check-in.tsx` links straight to
+  can reach, to cards that open it through its own network (no Priority Pass), and at Escape Lounges only to the cards
+  Amex's directory gives it to (`cardsAtEscapeLounges`: not the Delta Reserve). `lounge-check-in.tsx` links straight to
   that lounge in the Amex app (`amexapp://loungeFinder`) on touch devices and to the web page on others: with the
   directions, on the lounge's row, and on the map's card once you arrive. Delta has no check-in ahead, so Sky Clubs get
   a tip about its app instead.

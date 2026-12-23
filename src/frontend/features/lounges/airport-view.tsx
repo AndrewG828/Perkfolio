@@ -204,6 +204,8 @@ function Visit({ code, nav, photo }: AirportViewProps) {
   const isForOtherGates = (l: Lounge) => routeOf(l)?.offLimits === "lounges";
   const closedShown = closedHere.filter(visible);
 
+  const checkInAt = (l: Lounge) => (closed(l) || routeOf(l)?.offLimits ? null : checkInFor(l, accessKnown ? (grants.get(l.id) ?? []) : "any card"));
+
   const pinNumbers = new Map([...mine, ...notMine].map((l, i) => [l.id, i + 1]));
   const wayOf = (l: Lounge): LoungeWay => {
     const m = measured?.get(l.id);
@@ -224,7 +226,7 @@ function Visit({ code, nav, photo }: AirportViewProps) {
       otherSide: r?.otherSide ?? null,
       steps: approx ? steps.map((s) => (s.kind === "arrive" ? { ...s, note: "Exact spot not known: follow the signs" } : s)) : steps,
       cardNames: Array.from(new Set((grants.get(l.id) ?? []).map((g) => shortCardName(g.card.name)))),
-      checkIn: closed(l) || offLimits ? null : checkInFor(l, accessKnown ? (grants.get(l.id) ?? []) : "any card"),
+      checkIn: checkInAt(l),
     };
   };
 
@@ -578,11 +580,11 @@ function Visit({ code, nav, photo }: AirportViewProps) {
                       <LoungeRow
                         key={l.id}
                         lounge={l}
-                        airport={airport}
                         access={grants.get(l.id) ?? []}
                         refused={accessKnown ? refusedAt(l, access.selected) : []}
                         closed={closed(l)}
                         checking={accessKnown}
+                        checkIn={checkInAt(l)}
                         onDirections={() => pick(l)}
                       />
                     ))}

@@ -430,5 +430,6 @@ export interface AmexLoungeCheckIn {
 export interface LoungeCheckInData {
   lastVerified: string;
   sources: string[];
+  cardsAtEscapeLounges: string[];
   amex: Record<string, AmexLoungeCheckIn>;
 }

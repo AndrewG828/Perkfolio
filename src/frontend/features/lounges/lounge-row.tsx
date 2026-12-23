@@ -3,11 +3,11 @@
 import { useId, useRef, useState } from "react";
 import { useSearchParams } from "next/navigation";
 import { Ban, Check, ChevronDown, Clock, Info, Navigation, Users, X } from "lucide-react";
-import type { Airport, Card, Lounge } from "@/shared/data/types";
+import type { Card, Lounge } from "@/shared/data/types";
 import { loungeNetworks } from "@/shared/data/networks";
 import { loungeGuestRules } from "@/shared/data/travel/lounge-guest-rules";
 import { closedLabel, networksFor, type LoungeAccessGrant } from "@/shared/lib/lounge-access";
-import { checkInFor } from "@/shared/lib/lounge-check-in";
+import type { CheckIn } from "@/shared/lib/lounge-check-in";
 import { cardsWithRules, copayText, costLabel, guestCosts, locationRuleFor, noGuests } from "@/shared/lib/guest-cost";
 import { shortCardName } from "@/shared/lib/card-name";
 import { checkTerms } from "@/shared/lib/card-terms";
@@ -19,26 +19,25 @@ import { CheckInLinks } from "./lounge-check-in";
 
 export function LoungeRow({
   lounge,
-  airport,
   access,
   refused = [],
   closed = false,
   checking,
+  checkIn,
   onDirections,
 }: {
   lounge: Lounge;
-  airport: Airport;
   access: LoungeAccessGrant[];
   /** Selected cards whose network covers the lounge but that it doesn't admit, with why. */
   refused?: { card: Card; reason: string }[];
   /** Closed for now (shown as such; no guest summary). */
   closed?: boolean;
   checking: boolean;
+  checkIn: CheckIn | null;
   onDirections?: () => void;
 }) {
   const net = loungeNetworks[lounge.network];
   const ok = access.length > 0;
-  const checkIn = closed ? null : checkInFor(lounge, checking ? access : "any card");
 
   // Guest cost: with the cards that open this lounge, or (when not checking a wallet) every card with guest rules.
   const params = useSearchParams();
@@ -121,12 +120,12 @@ export function LoungeRow({
                       type="button"
                       onClick={onDirections}
                       className="inline-flex items-center gap-1 text-sm font-medium text-brand hover:underline"
-                      aria-label={`Directions to ${lounge.name} at ${airport.code}`}
+                      aria-label={`Directions to ${lounge.name}, ${lounge.terminal}`}
                     >
                       <Navigation className="h-3.5 w-3.5" /> Directions
                     </button>
                   )}
-                  {checkIn?.by === "amex" && <CheckInLinks checkIn={checkIn} place={`${lounge.name} at ${airport.code}`} className="items-center gap-1 text-sm font-medium text-brand hover:underline" />}
+                  {checkIn?.by === "amex" && <CheckInLinks checkIn={checkIn} place={`${lounge.name}, ${lounge.terminal}`} className="items-center gap-1 text-sm font-medium text-brand hover:underline" />}
                   {canPriceGuests && (
                     <button
                       type="button"
