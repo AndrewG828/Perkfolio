@@ -472,6 +472,15 @@ test("a lounge's name isn't a number or a gate, and a number's name is a number 
   check("JFK", { "terminal one": "@1", four: "@4" });
 });
 
+test("an airline's name leads to its lounges, also next to another airline's", () => {
+  checkLounge("JFK", /Admirals/, /^Terminal 8/, ["american airlines lounge", "american airlines", "admirals club"]);
+  checkLounge("SFO", /Admirals/, /^Harvey Milk Terminal 1/, ["american airlines lounge", "american club"]);
+  checkLounge("MIA", /Delta/, /^Concourse H/, ["delta airlines lounge", "delta air lines"]);
+  checkLounge("JFK", /Turkish/, /^Terminal 1/, ["turkish airlines lounge", "turkish"]);
+  check("JFK", { "delta airlines lounge": ["@4A:A8", "@4B:B31"], "british airways lounge": [], "american airlines terminal 8": "@8" });
+  check("LAX", { "american eagle": "@5E", "american airlines club": ["@4:41", "@B:151", "@5E:52"] });
+});
+
 test("a lounge's name leads to the one called just that; when two are, the page asks", () => {
   checkLounge("DXB", /^At Ahlan Lounge$/, /^Terminal 1, Concourse D/, ["Ahlan Lounge"]);
   checkLounge("ATL", /The Club ATL/, /^Concourse F/, ["the club", "The Club ATL"]);
