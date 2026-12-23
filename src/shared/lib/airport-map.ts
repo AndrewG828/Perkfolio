@@ -296,6 +296,20 @@ function gateGuesses(data: AirportMapData, nav: AirportNav, zone: NavZone, label
   return guess ? [guess, ...closestNumbersFirst] : [];
 }
 
+const FEW_GATES_APART_METERS = 120;
+
+function betweenItsNeighbors(data: AirportMapData, nav: AirportNav, zone: NavZone, label: string): Pt[] {
+  const p = parseGate(label);
+  if (!p) return [];
+  const neighbors = (numberOffset: number) => numberedNear(data, nav, zone, p, 2).filter(({ n }) => n - p.number === numberOffset).map(({ g }): Pt => [g.x, g.y]);
+  for (const apart of [2, 1]) {
+    const pairs = neighbors(-apart).flatMap((a) => neighbors(apart).map((b) => [a, b] as const));
+    const [closest] = pairs.sort((x, y) => distance(...x) - distance(...y));
+    if (closest && distance(...closest) <= FEW_GATES_APART_METERS) return [[(closest[0][0] + closest[1][0]) / 2, (closest[0][1] + closest[1][1]) / 2]];
+  }
+  return [];
+}
+
 /** Where a specific gate is (e.g. "B18" in zone B): the zone's OSM gate, else an estimate from its neighbours. */
 export function gatePoint(data: AirportMapData, nav: AirportNav, zone: NavZone, label: string): Pt | null {
   const { own, loose } = gateCandidates(data, nav, zone, label);
@@ -772,7 +786,7 @@ function outOfPocket(g: WalkGrid, from: number, gate: Pt, otherGates: readonly P
  * an untagged one in the zone's area, else an estimate from the gates either side (`exact` false). Null when the
  * gate isn't on the map or what we found isn't in the zone (a remote stand, a same-numbered gate elsewhere).
  */
-function gateSpot(ix: ZoneIndex, data: AirportMapData, k: number, label: string): { p: Pt; exact: boolean } | null {
+function gateSpot(ix: ZoneIndex, data: AirportMapData, k: number, label: string, guesses = gateGuesses(data, ix.nav, ix.zones[k].zone, label)): { p: Pt; exact: boolean } | null {
   const { g } = ix;
   const zone = ix.zones[k].zone;
   const inZone = (i: number) => isCellIn(ix, k, i);
@@ -805,7 +819,7 @@ function gateSpot(ix: ZoneIndex, data: AirportMapData, k: number, label: string)
       if (p) return { p, exact: true };
     }
   }
-  for (const guess of gateGuesses(data, ix.nav, zone, label)) {
+  for (const guess of guesses) {
     const p = snap(guess, 80);
     if (p) return { p, exact: false };
   }
@@ -1806,6 +1820,8 @@ const RUNWAY_CROSSING_COST = 500;
 const BOWS = [0.2, 0.3, 0.45, 0.7, 1];
 const NEARLY_STRAIGHT_BOWS = [0.1, 0.05, 0.02];
 const DETOUR_COST_OF_FLATTEST_BOW = 0.016;
+const POOR_ARC_OVER_BUILDINGS_METERS = 40;
+const POOR_ARC_DETOUR = 1.6;
 
 /**
  * A ride drawn as a gentle arc (buses and trips outside security), so it reads as a ride rather than a walk across
@@ -1819,7 +1835,7 @@ function arc(
   ix: ZoneIndex,
   runways: Pt[][],
   area: "airside" | "landside",
-  mayGoNearlyStraight: boolean,
+  nearlyStraight: "freely" | "if need be" | "never",
   a: Pt,
   b: Pt,
   from: Pt | null,
@@ -1876,7 +1892,9 @@ function arc(
   const unavoidable = runwayCrossings(runways, [a, b]);
   let best: Pt[] = [a, b];
   let bestScore = Infinity;
-  for (const share of mayGoNearlyStraight ? [...BOWS, ...NEARLY_STRAIGHT_BOWS] : BOWS) {
+  const isPoor = () => over(best) > POOR_ARC_OVER_BUILDINGS_METERS || lengthOf(best) > POOR_ARC_DETOUR * len;
+  for (const share of [...BOWS, ...NEARLY_STRAIGHT_BOWS]) {
+    if (NEARLY_STRAIGHT_BOWS.includes(share) && !(nearlyStraight === "freely" || (nearlyStraight === "if need be" && isPoor()))) break;
     for (const side of [1, -1]) {
       const pts = curve(side, Math.min(share * len, 1500 * share));
       const sharpTurnCost = (deg: number) => 0.3 * Math.max(0, deg - 60) + 3 * Math.max(0, deg - 120);
@@ -1912,7 +1930,8 @@ function boardAt(ix: ZoneIndex, pts: Pt[], zones: number[], toward: Pt): { pts: 
   const atStop = distance(pts[0], toward);
   // Points along the ride (every 2 m) where you could get on: in those zones' building, clear of its walls, and past
   // `toward` (the ride heads on away from it, or across: within 100° of straight on).
-  const cands: { i: number; p: Pt; d: number; zone: number }[] = [];
+  const cands: { i: number; p: Pt; d: number; zone: number; isPastAGap: boolean }[] = [];
+  let hasLeftTheBuilding = false;
   for (let i = 1; i < pts.length; i++) {
     const [a, b] = [pts[i - 1], pts[i]];
     const len = distance(a, b);
@@ -1920,19 +1939,23 @@ function boardAt(ix: ZoneIndex, pts: Pt[], zones: number[], toward: Pt): { pts: 
     for (let x = 1; x <= m; x++) {
       const p: Pt = [a[0] + ((b[0] - a[0]) * x) / m, a[1] + ((b[1] - a[1]) * x) / m];
       const c = cellAt(g, p);
+      if (c < 0 || !g.walk[c]) hasLeftTheBuilding = true;
       if (c < 0 || !g.walk[c] || !zones.includes(label[c]) || g.comp[c] !== comp || g.room[c] < 4) continue;
       const d = distance(p, toward);
       const ahead = len ? ((p[0] - toward[0]) * (b[0] - a[0]) + (p[1] - toward[1]) * (b[1] - a[1])) / len : 0;
-      if (d <= atStop - 5 && ahead >= -0.17 * d) cands.push({ i, p, d, zone: label[c] });
+      if (d <= atStop - 5 && ahead >= -0.17 * d) cands.push({ i, p, d, zone: label[c], isPastAGap: hasLeftTheBuilding });
     }
   }
   // Nearest at least MIN_ACCESS away; else the furthest of those a few steps away; else, when the stop is far, where
   // the ride passes (it starts right where you are).
   const floor = Math.min(MIN_ACCESS, atStop);
-  const pick =
-    cands.filter((x) => x.d >= floor).sort((a, b) => a.d - b.d)[0] ??
-    cands.filter((x) => x.d >= 10).sort((a, b) => b.d - a.d)[0] ??
-    (atStop > 60 ? [...cands].sort((a, b) => b.d - a.d)[0] : undefined);
+  const bestOf = (spots: typeof cands) =>
+    spots.filter((x) => x.d >= floor).sort((a, b) => a.d - b.d)[0] ??
+    spots.filter((x) => x.d >= 10).sort((a, b) => b.d - a.d)[0] ??
+    (atStop > 60 ? [...spots].sort((a, b) => b.d - a.d)[0] : undefined);
+  let pick = bestOf(cands);
+  const isFurtherOnFoot = pick?.isPastAGap && walkBetween(g, pick.p, toward) > walkBetween(g, pts[0], toward);
+  if (isFurtherOnFoot) pick = bestOf(cands.filter((x) => !x.isPastAGap));
   return pick ? { pts: [pick.p, ...pts.slice(pick.i)], zone: pick.zone } : stay;
 }
 
@@ -1946,6 +1969,11 @@ function rideFromDoor(ix: ZoneIndex, ride: Pt[], k: number): Pt[] {
   return toDoor > 2 * JUST_INSIDE_METERS ? tailOf(ride, lengthOf(ride) - toDoor + JUST_INSIDE_METERS) : ride;
 }
 
+const walkBetween = (g: WalkGrid, p: Pt, q: Pt) => {
+  const meters = walkLength(g, p, cellAt(g, q));
+  return Number.isFinite(meters) ? meters : 3 * distance(p, q);
+};
+
 /**
  * The stations a train from zone j to zone k stops at, for the walks either side (in from `from`, on to `to`): each
  * zone's one station, or of several, the pair that makes those walks shortest (walking in the buildings).
@@ -1953,12 +1981,8 @@ function rideFromDoor(ix: ZoneIndex, ride: Pt[], k: number): Pt[] {
 function pickStations(ix: ZoneIndex, data: AirportMapData, j: number, k: number, from: Pt, to: Pt): [Pt, Pt] {
   const [a, b] = [zoneStations(ix, data, j), zoneStations(ix, data, k)];
   if (a.length < 2 && b.length < 2) return [a[0], b[0]];
-  const walk = (p: Pt, q: Pt) => {
-    const w = walkLength(ix.g, p, cellAt(ix.g, q));
-    return Number.isFinite(w) ? w : 3 * distance(p, q);
-  };
-  const wa = a.map((s) => (a.length > 1 ? walk(from, s) : 0));
-  const wb = b.map((s) => (b.length > 1 ? walk(to, s) : 0));
+  const wa = a.map((s) => (a.length > 1 ? walkBetween(ix.g, from, s) : 0));
+  const wb = b.map((s) => (b.length > 1 ? walkBetween(ix.g, to, s) : 0));
   let best: [Pt, Pt] = [a[0], b[0]];
   let least = Infinity;
   a.forEach((p, x) =>
@@ -2006,14 +2030,14 @@ function meetsLine(g: WalkGrid, walk: Pt[], line: Pt[], minAlong: number, maxAlo
  * alongside it, the ride ends where the walk last leaves it. Leaves at least MIN_ACCESS of each walk, so the stop still
  * shows apart from the You marker and the pin. Trains keep to their stations.
  */
-function untangle(g: WalkGrid, segments: RouteGeometry["segments"]) {
+function untangle(g: WalkGrid, segments: RouteGeometry["segments"], keepsItsStop: (p: Pt) => boolean) {
   for (let r = 0; r < segments.length; r++) {
     const ride = segments[r];
     if (ride.mode !== "bus" && ride.mode !== "landside") continue;
     // The first or last 200 m of the arc.
     const startLine = headOf(ride.pts, 200);
     const prev = segments[r - 1];
-    if (prev?.mode === "walk") {
+    if (prev?.mode === "walk" && !keepsItsStop(ride.pts[0])) {
       const len = lengthOf(prev.pts);
       const m = meetsLine(g, prev.pts, startLine, Math.min(MIN_ACCESS, len), len - 15, false);
       if (m && m.seg + 1 < ride.pts.length) {
@@ -2024,7 +2048,7 @@ function untangle(g: WalkGrid, segments: RouteGeometry["segments"]) {
     const back = [...ride.pts].reverse();
     const endLine = headOf(back, 200);
     const next = segments[r + 1];
-    if (next?.mode === "walk") {
+    if (next?.mode === "walk" && !keepsItsStop(back[0])) {
       const len = lengthOf(next.pts);
       const m = meetsLine(g, next.pts, endLine, 15, len - Math.min(MIN_ACCESS, len), true);
       if (m && m.seg + 1 < back.length) {
@@ -2086,6 +2110,7 @@ function walkableRoute(ix: ZoneIndex, data: AirportMapData, nav: AirportNav, ori
   // The route as walks (runs of zones joined by walkways) between rides: runs[r] comes before rides[r].
   const runs: number[][] = [];
   const rides: { mode: SegmentMode; from: number; to: number; pts: Pt[]; indoors?: boolean }[] = [];
+  const stopsAtGates: Pt[] = [];
   /** Where the run of walkways from zone index i ends (the next ride's first zone, or the last zone). */
   const runEnd = (i: number) => {
     let j = i;
@@ -2121,16 +2146,25 @@ function walkableRoute(ix: ZoneIndex, data: AirportMapData, nav: AirportNav, ori
       // away from the walk that comes in and arrive away from the one that goes on.
       // Of the few likely stops at either end, the pair whose arc keeps off the buildings best.
       const area = mode === "bus" ? "airside" : "landside";
-      const mayGoNearlyStraight = area === "airside" || [zs[j], zs[k]].some((z) => isPublicBuilding(ix.zones[z].zone));
+      const isAwayFromRoads = area === "airside" || [zs[j], zs[k]].some((z) => isPublicBuilding(ix.zones[z].zone));
+      const nearlyStraight = isAwayFromRoads ? "freely" : origin.kind === "landside" ? "if need be" : "never";
       const runways = data.runways as Pt[][];
-      const [first, last] = [busStops(ix, runways, area, zs[j], pts[1]), busStops(ix, runways, area, zs[k], pts[pts.length - 2])];
+      const link = route.links.find((l) => joins(l, route.zones[j], route.zones[k]));
+      const stopsNear = (z: number, toward: Pt) => {
+        const name = link?.stopsAtGate?.[route.zones[z]];
+        const gate = name && gateSpot(ix, data, zs[z], name, betweenItsNeighbors(data, nav, ix.zones[zs[z]].zone, gateName(name)));
+        if (!gate) return busStops(ix, runways, area, zs[z], toward);
+        stopsAtGates.push(gate.p);
+        return [{ p: gate.p, extra: 0 }];
+      };
+      const [first, last] = [stopsNear(j, pts[1]), stopsNear(k, pts[pts.length - 2])];
       let least = Infinity;
-      for (const a of first.length ? first : [{ p: pts[0], extra: 0 }])
-        for (const b of last.length ? last : [{ p: pts[pts.length - 1], extra: 0 }]) {
+      for (const a of first)
+        for (const b of last) {
           const stops = [a.p, ...pts.slice(1, -1), b.p];
           const arcs = stops
             .slice(1)
-            .map((p, x) => arc(ix, runways, area, mayGoNearlyStraight, stops[x], p, x === 0 ? from : null, x === stops.length - 2 ? to : null));
+            .map((p, x) => arc(ix, runways, area, nearlyStraight, stops[x], p, x === 0 ? from : null, x === stops.length - 2 ? to : null));
           const score = arcs.reduce((sum, x) => sum + x.score, 0) + 0.5 * (a.extra + b.extra);
           if (score < least) [least, line] = [score, arcs.flatMap((x, i) => x.pts.slice(i ? 1 : 0))];
         }
@@ -2142,20 +2176,23 @@ function walkableRoute(ix: ZoneIndex, data: AirportMapData, nav: AirportNav, ori
   // gate): toward the last door (or the start) of the walk before, and the first door (or the lounge, or the next
   // ride) of the walk after. Getting on in the zone the walk comes through (or off in the one it goes on to) leaves the
   // zone of the stop out of that walk. Trains stop at their stations.
+  const same = (a: Pt, b: Pt) => a[0] === b[0] && a[1] === b[1];
+  const isAtGateStop = (p: Pt) => stopsAtGates.some((stop) => same(stop, p));
+  const boardWhereYouMeetIt = (pts: Pt[], zones: number[], toward: Pt) =>
+    isAtGateStop(pts[0]) ? { pts, zone: zones[0] } : boardAt(ix, rideFromDoor(ix, pts, zones[0]), zones, toward);
   rides.forEach((ride, r) => {
     if (ride.mode === "train" || ride.indoors) return;
     const [run, next] = [runs[r], runs[r + 1]];
     const before = r === 0 ? start : rides[r - 1].pts[rides[r - 1].pts.length - 1];
-    const on = boardAt(ix, rideFromDoor(ix, ride.pts, ride.from), [ride.from, ...run.slice(-2, -1)], lastWaypoint(ix, run) ?? before);
+    const on = boardWhereYouMeetIt(ride.pts, [ride.from, ...run.slice(-2, -1)], lastWaypoint(ix, run) ?? before);
     if (run.length > 1 && on.zone === run[run.length - 2]) runs[r] = run.slice(0, -1);
     const after = r + 1 < rides.length ? rides[r + 1].pts[0] : end;
-    const off = boardAt(ix, rideFromDoor(ix, [...on.pts].reverse(), ride.to), [ride.to, ...next.slice(1, 2)], firstWaypoint(ix, next) ?? after);
+    const off = boardWhereYouMeetIt([...on.pts].reverse(), [ride.to, ...next.slice(1, 2)], firstWaypoint(ix, next) ?? after);
     if (next.length > 1 && off.zone === next[1]) runs[r + 1] = next.slice(1);
     ride.pts = off.pts.reverse();
   });
 
   const segments: RouteGeometry["segments"] = [];
-  const same = (a: Pt, b: Pt) => a[0] === b[0] && a[1] === b[1];
   const push = (mode: SegmentMode, pts: Pt[]) => {
     if (pts.length < 2 || pts.every((p) => same(p, pts[0]))) return;
     const last = segments[segments.length - 1];
@@ -2172,7 +2209,7 @@ function walkableRoute(ix: ZoneIndex, data: AirportMapData, nav: AirportNav, ori
     push(ride.mode, ride.pts);
     cur = ride.pts[ride.pts.length - 1];
   }
-  untangle(ix.g, segments);
+  untangle(ix.g, segments, isAtGateStop);
   return { segments: segments.flatMap((sg) => (sg.mode === "walk" ? splitSeams(ix.g, sg.pts) : [sg])), start, end, startAt };
 }
 

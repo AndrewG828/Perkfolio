@@ -38,6 +38,7 @@ export interface NavLink {
   /** Shown as a warning when the route uses this link (restrictions, construction). */
   caution?: string;
   connectingOnly?: true;
+  stopsAtGate?: Record<NavZone["id"], string>;
 }
 
 export interface LandsideWay {
@@ -80,6 +81,7 @@ const allPairs = (ids: string[], mode: LinkMode, minutes: number, via?: string):
 
 const LISA_BACK = "This train runs outside the gates' security check, so allow time to clear security again on your way back.";
 const T5_TRANSIT_BACK = "Travelers report that the transit train back to the main building lets you off in arrivals, so walk.";
+const ORD_TRANSFER_BUS_RULES = "Only for connecting passengers with a same-day flight from the terminal you're going to, from 11:30 a.m. to 9:30 p.m. Otherwise take the ATS train and clear security again.";
 const ARN_TRANSFER_BUS_RULES = "Only for flights within the Schengen area, about 5:30am to 10pm: press the button at the stop and the bus comes within 20 minutes.";
 const MCO_NEW_TRAINS = "These trains are being replaced: one runs by day, and shuttle buses run day and night.";
 const SIN_T4_SHUTTLE_RULES = "Only if your flight leaves in 3 hours or more. Connecting passengers must already be checked in through to their final destination. Staff check documents, and Terminal 4 passengers clear security again on the way back.";
@@ -139,15 +141,18 @@ export const airportNav: Record<string, AirportNav> = {
       { a: "EF", b: "HK", mode: "walk", minutes: 8 },
       { a: "HK", b: "G", mode: "walk", minutes: 5 },
       { a: "HK", b: "L", mode: "walk", minutes: 6 },
-      {
-        a: "G",
-        b: "M",
-        mode: "bus",
-        minutes: 15,
-        via: "airside Terminal Transfer Bus",
-        connectingOnly: true,
-        caution: "Only for connecting passengers with a same-day flight from the terminal you're going to, and only during set hours. Otherwise take the ATS train and clear security again.",
-      },
+      ...Object.entries({ C: "C18B", HK: "K20", G: "G17" }).map(
+        ([zone, gate]): NavLink => ({
+          a: zone,
+          b: "M",
+          mode: "bus",
+          minutes: 15,
+          via: "airside Terminal Transfer Bus",
+          connectingOnly: true,
+          caution: ORD_TRANSFER_BUS_RULES,
+          stopsAtGate: { [zone]: gate, M: "M13" },
+        }),
+      ),
     ],
     landside: { how: "ATS train between terminals (free)", minutes: 8 },
   },
@@ -221,10 +226,11 @@ export const airportNav: Record<string, AirportNav> = {
         mode: "bus",
         minutes: 10,
         via: "airside shuttle bus",
-        caution: "The T4–T5–T6 tunnels are closed while Terminal 5 is rebuilt; follow signs for the airside shuttle.",
+        caution: "The T4–T5–T6 tunnels are closed while Terminal 5 is rebuilt; follow signs for the airside shuttle. Travelers report that it runs between gate 47A and gate 64C.",
+        stopsAtGate: { "4": "47A", "6": "64C" },
       },
       { a: "4", b: "5", mode: "walk", minutes: 5, caution: "Terminal 5 is closed while it's rebuilt, so this way may be too." },
-      { a: "4", b: "5E", mode: "bus", minutes: 10, via: "American Eagle shuttle bus" },
+      { a: "4", b: "5E", mode: "bus", minutes: 10, via: "American Eagle shuttle bus", stopsAtGate: { "4": "47A" } },
       { a: "6", b: "7", mode: "walk", minutes: 5 },
       { a: "7", b: "8", mode: "walk", minutes: 5 },
     ],
@@ -436,6 +442,7 @@ export const airportNav: Record<string, AirportNav> = {
         via: "Delta shuttle bus",
         connectingOnly: true,
         caution: "For Delta customers with a connecting flight, about 4:30 a.m.–10:30 p.m. It runs between gates A13–A22 and gate E13; staff check boarding passes, and waits can be long.",
+        stopsAtGate: { E: "E13" },
       },
     ],
     landside: { how: "Free shuttle bus between terminals", minutes: 10 },
@@ -519,6 +526,7 @@ export const airportNav: Record<string, AirportNav> = {
         via: "United shuttle bus",
         connectingOnly: true,
         caution: "For United customers with a connecting flight, about 4 a.m.–11 p.m. It runs between gate A28 and gate C71; have your boarding pass ready.",
+        stopsAtGate: { A: "A28", C1: "C71" },
       },
       { a: "C1", b: "C2", mode: "walk", minutes: 4 },
       { a: "C2", b: "C3", mode: "walk", minutes: 4 },
@@ -813,6 +821,7 @@ export const airportNav: Record<string, AirportNav> = {
         minutes: 20,
         via: "transfer bus between gate 61C and gate F5",
         caution: ARN_TRANSFER_BUS_RULES,
+        stopsAtGate: { "2": "61C", F: "F5" },
       },
       {
         a: "2",
@@ -821,9 +830,11 @@ export const airportNav: Record<string, AirportNav> = {
         minutes: 20,
         via: "transfer bus between gate 61C and transfer gate T11",
         caution: ARN_TRANSFER_BUS_RULES,
+        stopsAtGate: { "2": "61C" },
       },
     ],
     landside: { how: "Walk through SkyCity, or ride the Arlanda Express one stop (free between terminals)", minutes: 12 },
+    ownTerminalOnly: "security",
     note: "Terminal 4 is now the C gates of Terminal 5, and Terminal 3 is now part of Terminal 2.",
   },
   CDG: {
@@ -1041,6 +1052,7 @@ export const airportNav: Record<string, AirportNav> = {
         minutes: 23,
         via: "free transit shuttle bus",
         caution: SIN_T4_SHUTTLE_RULES,
+        stopsAtGate: { "1C": "C21" },
       },
       {
         a: "4",

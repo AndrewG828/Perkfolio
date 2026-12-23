@@ -79,6 +79,7 @@ export interface RouteStep {
   caution?: string;
   toZone?: string;
   leavingGate?: boolean;
+  boardAtGate?: string;
   by?: LinkMode;
   indoors?: boolean;
 }
@@ -163,7 +164,7 @@ export const sharePublicHall = (nav: AirportNav, a: string, b: string): boolean 
  * consecutive plain walks become one step that names the zones you pass through.
  */
 function rideSteps(nav: AirportNav, zones: string[], links: NavLink[]): RouteStep[] {
-  type Seg = { link: NavLink; to: string; hops: number; through: string[]; minutes: number };
+  type Seg = { link: NavLink; from: string; to: string; hops: number; through: string[]; minutes: number };
   const segs: Seg[] = [];
   for (let i = 0; i < links.length; i++) {
     const l = links[i];
@@ -178,9 +179,9 @@ function rideSteps(nav: AirportNav, zones: string[], links: NavLink[]): RouteSte
       last.minutes += l.minutes;
       continue;
     }
-    segs.push({ link: l, to, hops: 1, through: [], minutes: l.minutes });
+    segs.push({ link: l, from: zones[i], to, hops: 1, through: [], minutes: l.minutes });
   }
-  return segs.map(({ link: l, to, hops, through, minutes }, i): RouteStep => {
+  return segs.map(({ link: l, from, to, hops, through, minutes }, i): RouteStep => {
     const dest = zoneName(nav, to);
     const text =
       l.mode === "train"
@@ -188,7 +189,7 @@ function rideSteps(nav: AirportNav, zones: string[], links: NavLink[]): RouteSte
         : l.mode === "bus"
           ? `Take the ${l.via ?? "bus"} to ${dest}`
           : `Walk to ${dest}${l.via ? ` via ${l.via}` : through.length ? `, through ${through.map((z) => zoneName(nav, z)).join(" and ")}` : ""}`;
-    return { kind: l.mode, text, minutes, caution: l.caution === segs[i - 1]?.link.caution ? undefined : l.caution, toZone: to };
+    return { kind: l.mode, text, minutes, caution: l.caution === segs[i - 1]?.link.caution ? undefined : l.caution, toZone: to, boardAtGate: l.stopsAtGate?.[from] };
   });
 }
 
