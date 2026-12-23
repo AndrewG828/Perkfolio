@@ -39,7 +39,7 @@ const FLOW_ICONS: Record<FlowId, LucideIcon> = {
 
 /** Many short answers (airports, cities) sit two or three to a row, even on phones; longer ones get a row each. */
 function optionGrid(options: { label: string }[]) {
-  if (options.length > 6 && options.every((o) => o.label.length <= 16)) return "grid-cols-2 sm:grid-cols-3";
+  if (options.length > 6 && options.every((o) => o.label.length <= 17)) return "grid-cols-2 sm:grid-cols-3";
   return options.length > 4 ? "sm:grid-cols-2" : "";
 }
 
