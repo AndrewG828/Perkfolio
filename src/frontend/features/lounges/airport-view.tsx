@@ -419,7 +419,7 @@ function Visit({ code, nav, photo }: AirportViewProps) {
                 locating={locating}
               />
             </div>
-            <div ref={mapBox} className="h-[min(50svh,470px)] min-h-[330px] scroll-mt-20 px-4 md:scroll-mt-28 lg:[grid-area:1/2/3/3] lg:h-auto lg:min-h-0 lg:px-0 lg:[&>div]:rounded-l-none">
+            <div ref={mapBox} className="h-[min(50svh,470px)] min-h-[330px] max-lg:[@media(max-height:500px)]:h-[calc(100svh-9rem)] max-lg:[@media(max-height:500px)]:min-h-[200px] scroll-mt-20 px-4 md:scroll-mt-28 lg:[grid-area:1/2/3/3] lg:h-auto lg:min-h-0 lg:px-0 lg:[&>div]:rounded-l-none">
               <LoungeMap
                 map={map}
                 nav={nav}
