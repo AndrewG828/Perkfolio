@@ -5,8 +5,8 @@ import { Armchair, DoorOpen, LoaderCircle, LocateFixed, MapPin, Plane, Search, X
 import type { Airport, Lounge } from "@/shared/data/types";
 import type { AirportNav } from "@/shared/data/airport-nav";
 import { cn } from "@/shared/lib/format";
-import { allPlaces, clearWinner, findPlaces, type PlaceMatch } from "@/shared/lib/place-search";
-import { nearestNeedsOrigin, type OriginResult } from "@/shared/lib/wayfinding";
+import { allPlaces, clearWinner, findPlaces, placeValue, type PlaceMatch } from "@/shared/lib/place-search";
+import { checkpointWord, nearestNeedsOrigin, type OriginResult } from "@/shared/lib/wayfinding";
 
 const KIND_ICON = { gate: Plane, zone: MapPin, landside: DoorOpen, lounge: Armchair } as const;
 
@@ -100,10 +100,8 @@ export function PlacePicker({
     const t = typed.current;
     close();
     if (t === null) return;
-    const words = t.trim();
-    const best = words ? clearWinner(findPlaces(nav, words, lounges)) : null;
     setText(null);
-    const next = best?.value ?? words;
+    const next = placeValue(nav, t, lounges);
     // An emptied box takes away an exact spot too, which has no value of its own.
     if (next !== value || !next) onPick(next);
   };
@@ -112,7 +110,7 @@ export function PlacePicker({
   const whichSecurity = text === null && result.ok && result.origin.kind === "landside" && !result.origin.zone && nearestNeedsOrigin(nav);
   const asking = text === null && (whichSecurity || (!result.ok && result.reason !== "empty"));
   // What it could be, one tap each: gates by their terminals when it's one gate in several.
-  const could = !asking ? [] : whichSecurity ? findPlaces(nav, "before security", lounges).filter((p) => p.value !== value) : findPlaces(nav, value, lounges).slice(0, 6);
+  const could = !asking ? [] : whichSecurity ? findPlaces(nav, "before security", lounges).filter((p) => p.zone) : findPlaces(nav, value, lounges).slice(0, 6);
   const oneGate = could.length > 1 && could.every((p) => p.kind === "gate" && p.title === could[0].title);
   const chips = could.length
     ? could.map((p) => ({ value: p.value, text: oneGate || whichSecurity ? p.detail : p.kind === "gate" ? `${p.title} · ${p.detail}` : p.title }))
@@ -263,7 +261,7 @@ export function PlacePicker({
         {asking && (
           <p className="mt-2 text-sm text-warn">
             {whichSecurity
-              ? `${airport.code} has more than one security checkpoint. Which one will you go through?`
+              ? `${airport.code} has more than one ${checkpointWord(nav)}. Which one will you go through?`
               : oneGate
               ? `${could[0].title} is in more than one terminal at ${airport.code}. Which one?`
               : could.length

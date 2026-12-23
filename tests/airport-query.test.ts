@@ -1,10 +1,25 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { airportNav } from "../src/shared/data/airport-nav";
 import { airports } from "../src/shared/data/lounges";
-import { airportsMatching, splitAirportQuery } from "../src/shared/lib/airport-query";
-import { placesAt } from "../src/shared/lib/airport-places";
+import { airportsMatching, searchResults, splitAirportQuery } from "../src/shared/lib/airport-query";
+import * as terminals from "../src/shared/lib/airport-places";
+import { loungeCountByAirport } from "../src/shared/lib/lounge-directory";
+
+const { placesAt } = terminals;
+const ours = airports.filter((a) => loungeCountByAirport[a.code]);
 
 const split = (text: string) => splitAirportQuery(text, airports).map((s) => `${s.airport.code}|${s.rest}`);
+/** What the box lists: "JFK @4" for a place, "JFK" for the airport, "JFK ?foo" when its page asks what "foo" is. */
+const listed = (text: string) => searchResults(text, ours, terminals).map((r) => `${r.airport.code} ${r.place ? "" : "?"}${r.from}`.replace(/ \?$/, ""));
+/** The first rows of the box for each text, or [] when there are none at all. */
+function check(cases: Record<string, string | string[]>) {
+  for (const [text, want] of Object.entries(cases)) {
+    const rows = listed(text);
+    const first = typeof want === "string" ? [want] : want;
+    assert.deepEqual(first.length ? rows.slice(0, first.length) : rows, first, `"${text}" lists ${rows.join(", ") || "nothing"}`);
+  }
+}
 
 test("the airport is found by its code, its city or its name, wherever it's typed", () => {
   assert.deepEqual(split("JFK T4"), ["JFK|t4"]);
@@ -52,4 +67,96 @@ test("what's left is read as a place at that airport", () => {
   assert.deepEqual(placesAt("JFK", "t4").slice(0, 3).map((p) => p.value), ["@4", "@4A", "@4B"]);
   assert.deepEqual(placesAt("JFK", ""), []);
   assert.deepEqual(placesAt("XXX", "t4"), []);
+});
+
+test("an airport's code settles it, and a terminal's name is its own airport's", () => {
+  check({
+    "LAX Tom Bradley International Terminal": "LAX @B",
+    "Tom Bradley International Terminal LAX": "LAX @B",
+    "Tom Bradley International Terminal": "LAX @B",
+    "LAX Tom Bradley International Terminal gate 148": "LAX 148",
+    TBIT: "LAX @B",
+    "Bradley International": ["BDL"],
+    "hartford bradley": ["BDL"],
+  });
+  assert.deepEqual(split("LAX Tom Bradley International Terminal").map((s) => s.slice(0, 3)), ["LAX"], "not Hartford's Bradley International");
+});
+
+test("\"international\" before a terminal is the terminal's, and otherwise the airport's", () => {
+  check({
+    "Atlanta international terminal": "ATL @F",
+    "LAX international terminal": "LAX @B",
+    "Los Angeles international terminal": "LAX @B",
+    "Boston international terminal": "BOS @E",
+    "boston international departures": "BOS @E",
+    "Delhi international terminal": "DEL @3",
+    "Mexico City international terminal": "MEX @1N",
+    "Mumbai international terminal": "BOM @2I",
+    "Tokyo international terminal": "HND @3",
+    "SFO international terminal G": "SFO @G",
+    "Miami international airport": ["MIA"],
+    "Denver International": ["DEN"],
+    "Chicago O'Hare International Airport T1": ["ORD @B", "ORD @C", "ORD"],
+  });
+});
+
+test("a word many cities share doesn't offer an airport, unless a place there goes with it", () => {
+  for (const elsewhere of ["San Antonio", "san juan", "fort lauderdale", "fort myers", "saint louis", "saint louis terminal 1", "saint thomas", "playa del carmen", "port of spain", "las palmas", "New Orleans", "jackson hole"])
+    assert.deepEqual(listed(elsewhere), [], elsewhere);
+  check({ "san t2": ["SAN @2E", "SAN @2W", "SAN"], "san diego": ["SAN"], "las t3": "LAS @E", "las southwest": ["LAS ?southwest"], "salt lake": ["SLC"], "fort worth": ["DFW"], san: "SAN" });
+  // While the terminals load, there's no telling yet.
+  assert.deepEqual(searchResults("san antonio", ours, null).map((r) => `${r.airport.code} ${r.from}`), ["SAN antonio"]);
+});
+
+test("every airport the words name is offered, by its nicknames and with its name misspelled too", () => {
+  check({
+    "New York Newark": "EWR",
+    "new york newark c74": ["EWR C74", "EWR"],
+    nyc: ["JFK", "EWR", "LGA"],
+    "nyc t4": "JFK @4",
+    "new york terminal b": "LGA @B",
+    "la guardia": ["LGA"],
+    "la guardia terminal b": ["LGA @B", "LGA"],
+    seatac: ["SEA"],
+    "sea-tac n gates": ["SEA @N", "SEA"],
+    "O'Hare T5": ["ORD @M", "ORD"],
+    philly: ["PHL"],
+    dc: ["DCA", "IAD", "BWI"],
+    "jfk to lax": ["JFK", "LAX"],
+    "newyork t4": "JFK @4",
+    "pheonix t4": ["PHX @4", "PHX"],
+    "san fransisco g9": ["SFO G9", "SFO"],
+    "losangeles": ["LAX"],
+  });
+});
+
+test("the box lists the places typed before the airport, all that fit equally well, and leaves the rest to its page", () => {
+  check({
+    "I am at JFK terminal 4": "JFK @4",
+    "JFK, not through security yet, T4": ["JFK landside:4", "JFK"],
+    "B22 at JFK, by security": ["JFK B22", "JFK"],
+    "paris 2E": ["CDG @2EK", "CDG @2EL", "CDG @2EM", "CDG"],
+    "paris terminal 2": ["CDG @2A", "CDG @2C", "CDG @2B", "CDG @2D", "CDG @2F", "CDG @2EK", "CDG @2EL", "CDG @2EM", "CDG @2G", "CDG"],
+    "heathrow t5a": ["LHR @5", "LHR"],
+    "ewr c1": ["EWR @C1", "EWR"],
+    "sydney 1": ["SYD @1B", "SYD @1C", "SYD 1", "SYD"],
+    "JFK foo": ["JFK ?foo"],
+    "denver xyz": ["DEN ?xyz"],
+    "terminal 4": [],
+    "": [],
+  });
+  const [top] = searchResults("jfk capital one lounge", ours, terminals);
+  assert.match(top.place?.title ?? "", /Capital One/);
+});
+
+test("every airport is found by its code, its city and its own name, with a terminal too", () => {
+  for (const a of ours) {
+    for (const text of [a.code, a.code.toLowerCase(), a.city, `${a.city} airport`, `I'm at ${a.code}`]) {
+      const rows = searchResults(text, ours, terminals);
+      assert.ok(rows.some((r) => r.airport.code === a.code && !r.place), `"${text}" lists ${rows.map((r) => r.airport.code).join(", ") || "nothing"}`);
+    }
+    const [zone] = airportNav[a.code].zones;
+    const [top] = searchResults(`${a.code} ${zone.name}`, ours, terminals);
+    assert.equal(`${top?.airport.code} ${top?.place?.zone}`, `${a.code} ${zone.id}`, `"${a.code} ${zone.name}"`);
+  }
 });
