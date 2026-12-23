@@ -4,7 +4,7 @@
 
 A web app for getting the most out of rewards credit cards, built around airport lounge access:
 
-- **Lounge finder** (`/lounges`) — search an airport, with your terminal or gate if you like ("JFK T4"), or pick one of the big airports, and see every Centurion, Chase Sapphire, Capital One, Delta Sky Club, Priority Pass, Plaza Premium, Escape and airline lounge, matched against the cards in your wallet.
+- **Lounge finder** (`/lounges`) — tap "Use my location" to open the airport you're at with the closest lounge picked, search an airport, with your terminal or gate if you like ("JFK T4"), or pick one of the big airports, and see every Centurion, Chase Sapphire, Capital One, Delta Sky Club, Priority Pass, Plaza Premium, Escape and airline lounge, matched against the cards in your wallet.
 - **Airport pages** (`/lounges/JFK`) — type where you are ("T4", "gate B22", "before security"), tap the map or use your phone's location, and see the closest lounges, by the walk to each one and marked with the ones your cards open.
 - **3D airport maps** — every airport's terminals in 3D (drawn from OpenStreetMap and Overture Maps data), with the way from your gate, or the middle of your terminal, to any lounge you pick: turns, trains, walkways, and whether you'd have to leave and re-clear security. Move, turn and zoom it, step through the directions, or watch the walk.
 - **Explore cards** (`/cards`) — 37 popular cards (Amex Platinum & Gold, Chase Sapphire Reserve & Preferred, Capital One Venture X, Citi Strata Elite, Bilt, airline & hotel cards, cash back) with filters by issuer, category, fee and lounge access.
