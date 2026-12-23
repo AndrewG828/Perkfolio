@@ -163,6 +163,8 @@ export function shortLoungeName(name: string, max = 28): string {
   return `${(space > max / 2 ? cut.slice(0, space) : cut).trim()}…`;
 }
 
+const shortTerminal = (zoneName: string) => zoneName.split(",")[0].replace(/^Terminal\s+/, "T");
+
 /**
  * A zone name for the map: the concourse when the name has a terminal in front ("Terminal 4, Concourse A"), and
  * "Intl" for "International" ("Tom Bradley Intl", without "Terminal" when that's long).
@@ -170,7 +172,8 @@ export function shortLoungeName(name: string, max = 28): string {
 export function shortZoneName(name: string): string {
   const parts = name.split(",");
   const gates = /^\s*gates\s+(\S+)/i.exec(parts.length > 1 ? parts[parts.length - 1] : "")?.[1];
-  if (gates) return /^\d/.test(gates) ? `${parts[0].replace(/^Terminal\s+/, "T")} gates ${gates}` : `Gates ${gates}`;
+  const isBareNumber = /^\d/.test(gates ?? "");
+  if (gates) return isBareNumber ? `${shortTerminal(name)} gates ${gates}` : `Gates ${gates}`;
   const short = (parts.length > 1 ? parts[parts.length - 1] : name)
     .replace(/[()]/g, "")
     .replace(/\bInternational\b/g, "Intl")
@@ -181,6 +184,6 @@ export function shortZoneName(name: string): string {
 
 export function zoneLabels(zones: readonly { id: string; name: string }[]): Map<string, string> {
   const short = zones.map((z) => shortZoneName(z.name));
-  const clash = new Set(short).size < short.length;
-  return new Map(zones.map((z, i) => [z.id, clash && z.name.includes(",") ? `${z.name.split(",")[0].replace(/^Terminal\s+/, "T")} ${short[i]}` : short[i]]));
+  const someReadTheSame = new Set(short).size < short.length;
+  return new Map(zones.map((z, i) => [z.id, someReadTheSame && z.name.includes(",") ? `${shortTerminal(z.name)} ${short[i]}` : short[i]]));
 }

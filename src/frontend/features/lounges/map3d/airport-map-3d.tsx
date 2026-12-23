@@ -418,7 +418,7 @@ export default function AirportMap3D(given: AirportMap3DProps) {
     fly(frameRoute(stretch), 800);
   }, [stepKey, enginesMade, frameRoute, fly]);
 
-  const pinKey = pins.map(({ way }) => `${way.lounge.id}:${way.n}:${way.minutes}:${way.state}`).join() + (target?.id ?? "");
+  const pinKey = pins.map(({ way }) => `${way.lounge.id}:${way.pinNumber}:${way.minutes}:${way.state}`).join() + (target?.id ?? "");
   useLayoutEffect(() => {
     pinNames.current.clear();
     for (const [id, pin] of pinEls.current) {
@@ -578,7 +578,7 @@ export default function AirportMap3D(given: AirportMap3DProps) {
               data-map-pin
               onClick={() => onPick(way.lounge)}
               aria-pressed={chosen}
-              aria-label={`${way.n ? `${way.n}. ` : ""}${way.lounge.name}${way.minutes !== null ? `, about ${way.minutes} minute${way.minutes === 1 ? "" : "s"} away` : ""}${way.state === "no" ? ", not with your cards" : way.state === "closed" ? ", closed for now" : ""}`}
+              aria-label={`${way.pinNumber ? `${way.pinNumber}. ` : ""}${way.lounge.name}${way.minutes !== null ? `, about ${way.minutes} minute${way.minutes === 1 ? "" : "s"} away` : ""}${way.state === "no" ? ", not with your cards" : way.state === "closed" ? ", closed for now" : ""}`}
               className="group invisible absolute top-0 left-0 cursor-pointer rounded-full outline-none hover:z-[940]! focus-visible:z-[940]!"
               style={{ width: 2 * r, height: 2 * r }}
             >
@@ -590,7 +590,7 @@ export default function AirportMap3D(given: AirportMap3DProps) {
                 )}
                 style={!chosen && !muted ? { background: loungeNetworks[way.lounge.network].color } : undefined}
               >
-                {way.n ?? <span className={cn("h-2 w-2 rounded-full", muted && !chosen ? "bg-[#8a97a8]" : "bg-white")} />}
+                {way.pinNumber ?? <span className={cn("h-2 w-2 rounded-full", muted && !chosen ? "bg-[#8a97a8]" : "bg-white")} />}
               </span>
               <span
                 data-name

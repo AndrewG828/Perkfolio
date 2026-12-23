@@ -1,18 +1,16 @@
 "use client";
 
-import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type MouseEvent } from "react";
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { LoaderCircle, LocateFixed, Search, X } from "lucide-react";
 import type { Airport, Lounge } from "@/shared/data/types";
 import type { AirportNav } from "@/shared/data/airport-nav";
 import { cn } from "@/shared/lib/format";
 import { allPlaces, clearWinner, findPlaces, placeValue, type PlaceMatch } from "@/shared/lib/place-search";
 import { checkpointWord, nearestNeedsOrigin, type OriginResult } from "@/shared/lib/wayfinding";
-import { PLACE_ICON } from "./place-icon";
+import { keepFocusInBox, PLACE_ICON } from "./suggestions";
 
 const TYPING_PAUSE_MS = 450;
-const MOST_PLACES = 9;
-
-const keepFocusInBox = (e: MouseEvent) => e.preventDefault();
+export const MOST_PLACES = 9;
 
 export interface Locating {
   available: boolean;
@@ -27,9 +25,9 @@ export function PlacePicker({
   lounges,
   value,
   label,
-  note,
+  missingGateNote,
   result,
-  notYet,
+  notThroughYet,
   onPick,
   locating,
 }: {
@@ -38,25 +36,25 @@ export function PlacePicker({
   lounges: readonly Lounge[];
   value: string;
   label: string | null;
-  note: string | null;
+  missingGateNote: string | null;
   result: OriginResult;
-  notYet: { past: string; value: string } | null;
+  notThroughYet: { past: string; value: string } | null;
   onPick: (value: string) => void;
   locating: Locating;
 }) {
   const id = useId();
   const input = useRef<HTMLInputElement>(null);
   const [text, showText] = useState<string | null>(null);
-  const typed = useRef<string | null>(null);
+  const latestText = useRef<string | null>(null);
   const setText = (t: string | null) => {
-    typed.current = t;
+    latestText.current = t;
     showText(t);
   };
   const [open, setOpen] = useState(false);
-  const [active, setActive] = useState(-1);
+  const [arrowedTo, setArrowedTo] = useState(-1);
   const places = useMemo(() => (text?.trim() ? findPlaces(nav, text, lounges).slice(0, MOST_PLACES) : allPlaces(nav)), [nav, text, lounges]);
   const shown = text ?? label ?? value;
-  const at = active >= 0 ? active : text?.trim() ? 0 : -1;
+  const highlighted = arrowedTo >= 0 ? arrowedTo : text?.trim() ? 0 : -1;
 
   const latest = useRef({ onPick, value });
   useEffect(() => {
@@ -72,10 +70,10 @@ export function PlacePicker({
   }, [nav, text, lounges]);
 
   // The browser places its caret after the click, so the selection waits for the next frame.
-  const selectPlace = () => window.requestAnimationFrame(() => typed.current === null && input.current === document.activeElement && input.current?.select());
+  const selectPlace = () => window.requestAnimationFrame(() => latestText.current === null && input.current === document.activeElement && input.current?.select());
   const close = () => {
     setOpen(false);
-    setActive(-1);
+    setArrowedTo(-1);
   };
   const pick = (p: PlaceMatch) => {
     setText(null);
@@ -83,33 +81,38 @@ export function PlacePicker({
     onPick(p.value);
     input.current?.blur();
   };
-  const settle = () => {
-    const t = typed.current;
+  const commitText = () => {
+    const typed = latestText.current;
     close();
-    if (t === null) return;
+    if (typed === null) return;
     setText(null);
-    const next = placeValue(nav, t, lounges);
-    if (next !== value || !next) onPick(next);
+    const next = placeValue(nav, typed, lounges);
+    const isEmptied = !next;
+    if (isEmptied || next !== value) onPick(next);
   };
 
-  const whichSecurity = text === null && result.ok && result.origin.kind === "landside" && !result.origin.zone && nearestNeedsOrigin(nav);
-  const asking = text === null && (whichSecurity || (!result.ok && result.reason !== "empty"));
-  const could = !asking ? [] : whichSecurity ? findPlaces(nav, "before security", lounges).filter((p) => p.zone) : findPlaces(nav, value, lounges).slice(0, MOST_PLACES);
-  const oneGate = could.length > 1 && could.every((p) => p.kind === "gate" && p.title === could[0].title);
+  const isTyping = text !== null;
+  const needsCheckpoint = !isTyping && result.ok && result.origin.kind === "landside" && !result.origin.zone && nearestNeedsOrigin(nav);
+  const asking = needsCheckpoint || (!isTyping && !result.ok && result.reason !== "empty");
+  const candidates = !asking ? [] : needsCheckpoint ? findPlaces(nav, "before security", lounges).filter((p) => p.zone) : findPlaces(nav, value, lounges).slice(0, MOST_PLACES);
+  const isGateInSeveralTerminals = candidates.length > 1 && candidates.every((p) => p.kind === "gate" && p.title === candidates[0].title);
   const chipText = (p: PlaceMatch) => {
-    if (oneGate || whichSecurity) return p.detail;
+    if (isGateInSeveralTerminals || needsCheckpoint) return p.detail;
     if (p.kind === "gate") return `${p.title} · ${p.detail}`;
     if (p.kind !== "lounge") return p.title;
     const gate = p.value.split(":")[1];
     return [p.title, nav.zones.find((z) => z.id === p.zone)?.name, p.value.startsWith("@") && gate && `gate ${gate}`].filter(Boolean).join(" · ");
   };
-  const chips = could.length ? could.map((p) => ({ ...p, text: chipText(p) })) : allPlaces(nav).map((p) => ({ ...p, text: p.title }));
+  const chips = candidates.length ? candidates.map((p) => ({ ...p, text: chipText(p) })) : allPlaces(nav).map((p) => ({ ...p, text: p.title }));
   const listId = `${id}-places`;
 
   useEffect(() => {
-    if (open && active >= 0) document.getElementById(`${id}-place-${active}`)?.scrollIntoView({ block: "nearest" });
-  }, [open, active, id]);
-  useLayoutEffect(() => () => setOpen(false), []);
+    if (open && arrowedTo >= 0) document.getElementById(`${id}-place-${arrowedTo}`)?.scrollIntoView({ block: "nearest" });
+  }, [open, arrowedTo, id]);
+  useLayoutEffect(() => {
+    const closeWhenPageIsHidden = () => setOpen(false);
+    return closeWhenPageIsHidden;
+  }, []);
 
   return (
     <div>
@@ -119,7 +122,7 @@ export function PlacePicker({
       <div
         className="relative mt-2"
         onBlur={(e) => {
-          if (!e.currentTarget.contains(e.relatedTarget as Node | null)) settle();
+          if (!e.currentTarget.contains(e.relatedTarget as Node | null)) commitText();
         }}
       >
         <Search className="pointer-events-none absolute top-1/2 left-3.5 h-[18px] w-[18px] -translate-y-1/2 text-brand" aria-hidden />
@@ -131,7 +134,7 @@ export function PlacePicker({
           value={shown}
           onChange={(e) => {
             setText(e.target.value);
-            setActive(-1);
+            setArrowedTo(-1);
             setOpen(true);
           }}
           onFocus={() => {
@@ -147,10 +150,10 @@ export function PlacePicker({
               e.preventDefault();
               if (!open) return setOpen(true);
               const n = places.length;
-              if (n) setActive(e.key === "ArrowDown" ? (at + 1) % n : (at <= 0 ? n : at) - 1);
+              if (n) setArrowedTo(e.key === "ArrowDown" ? (highlighted + 1) % n : (highlighted <= 0 ? n : highlighted) - 1);
             } else if (e.key === "Enter") {
               e.preventDefault();
-              if (open && places[at]) pick(places[at]);
+              if (open && places[highlighted]) pick(places[highlighted]);
               else input.current?.blur();
             } else if (e.key === "Escape" && open) {
               e.preventDefault();
@@ -163,7 +166,7 @@ export function PlacePicker({
           aria-expanded={open}
           aria-controls={listId}
           aria-autocomplete="list"
-          aria-activedescendant={open && places[at] ? `${id}-place-${at}` : undefined}
+          aria-activedescendant={open && places[highlighted] ? `${id}-place-${highlighted}` : undefined}
           aria-describedby={`${id}-hint`}
           autoComplete="off"
           autoCorrect="off"
@@ -219,8 +222,8 @@ export function PlacePicker({
                   key={`${p.kind}${p.value}${p.title}`}
                   id={`${id}-place-${i}`}
                   role="option"
-                  aria-selected={i === at}
-                  className={cn("flex cursor-pointer items-center gap-3 px-3.5 py-2.5", i === at ? "bg-sky" : "hover:bg-sky/60")}
+                  aria-selected={i === highlighted}
+                  className={cn("flex cursor-pointer items-center gap-3 px-3.5 py-2.5", i === highlighted ? "bg-sky" : "hover:bg-sky/60")}
                   onMouseDown={keepFocusInBox}
                   onClick={() => pick(p)}
                 >
@@ -243,22 +246,22 @@ export function PlacePicker({
 
       <div id={`${id}-hint`} aria-live="polite">
         {locating.problem && <p className="mt-2 text-sm text-warn">{locating.problem}</p>}
-        {note && text === null && <p className="mt-2 text-[13px] leading-snug text-ink-2">{note}</p>}
-        {notYet && text === null && (
+        {missingGateNote && !isTyping && <p className="mt-2 text-[13px] leading-snug text-ink-2">{missingGateNote}</p>}
+        {notThroughYet && !isTyping && (
           <p className="mt-2 text-[13px] leading-snug text-ink-2">
-            Times start past {notYet.past}.{" "}
-            <button type="button" className="link cursor-pointer font-semibold" onClick={() => onPick(notYet.value)}>
+            Times start past {notThroughYet.past}.{" "}
+            <button type="button" className="link cursor-pointer font-semibold" onClick={() => onPick(notThroughYet.value)}>
               Not through yet?
             </button>
           </p>
         )}
         {asking && (
           <p className="mt-2 text-sm text-warn">
-            {whichSecurity
+            {needsCheckpoint
               ? `${airport.code} has more than one ${checkpointWord(nav)}. Which one will you go through?`
-              : oneGate
-                ? `${could[0].title} is in more than one terminal at ${airport.code}. Which one?`
-                : could.length
+              : isGateInSeveralTerminals
+                ? `${candidates[0].title} is in more than one terminal at ${airport.code}. Which one?`
+                : candidates.length
                   ? "That could be more than one place. Which one?"
                   : `We don't know “${value}” at ${airport.code}. Pick where you are:`}
           </p>

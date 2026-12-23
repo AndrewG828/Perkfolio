@@ -12,12 +12,12 @@ import { appleMapsUrl, googleMapsUrl, inSentence, type Route } from "@/shared/li
 import { LoungeCheckIn } from "./lounge-check-in";
 import { StepIcon } from "./step-icon";
 
-export type WayState = "open" | "no" | "closed" | "any";
+export type LetsYouIn = "yes" | "no" | "closed" | "unchecked";
 
 export interface LoungeWay {
   lounge: Lounge;
-  state: WayState;
-  n: number | null;
+  state: LetsYouIn;
+  pinNumber: number | null;
   minutes: number | null;
   meters: number | null;
   approx: boolean;
@@ -25,7 +25,7 @@ export interface LoungeWay {
   offLimits: Route["offLimits"];
   otherSide: Route["otherSide"];
   steps: MapStep[];
-  cards: string[];
+  cardNames: string[];
   checkIn: CheckIn | null;
 }
 
@@ -41,12 +41,17 @@ interface ListProps {
   onPick: (l: Lounge) => void;
   step: number | null;
   onStep?: (i: number | null) => void;
-  pending: boolean;
-  waiting: boolean;
+  timesPending: boolean;
+  orderPending: boolean;
   miles: boolean;
 }
 
-export const placeOf = (l: Lounge) => `${l.terminal}${l.location ? ` · ${inSentence(l.location)}` : ""}`;
+const ROW_HEAD_PX = 90;
+const GAP_ABOVE_ROW_PX = 8;
+const STRIP_PADDING_PX = 16;
+const PLACEHOLDER_NAME_WIDTHS = ["52%", "40%", "60%", "46%", "56%"];
+
+const placeOf = (l: Lounge) => `${l.terminal}${l.location ? ` · ${inSentence(l.location)}` : ""}`;
 
 function Badge({ way, chosen }: { way: LoungeWay; chosen: boolean }) {
   const muted = way.state === "no" || way.state === "closed";
@@ -60,7 +65,7 @@ function Badge({ way, chosen }: { way: LoungeWay; chosen: boolean }) {
       style={!chosen && !muted ? { background: loungeNetworks[way.lounge.network].color } : undefined}
       aria-hidden
     >
-      {way.n ?? (way.state === "closed" ? <Clock className="h-3.5 w-3.5" /> : way.state === "no" ? <Lock className="h-3 w-3" /> : <span className="h-2 w-2 rounded-full bg-current" />)}
+      {way.pinNumber ?? (way.state === "closed" ? <Clock className="h-3.5 w-3.5" /> : way.state === "no" ? <Lock className="h-3 w-3" /> : <span className="h-2 w-2 rounded-full bg-current" />)}
     </span>
   );
 }
@@ -85,22 +90,22 @@ function Entry({ way }: { way: LoungeWay }) {
       </span>
     );
   if (way.state === "no") return <span className="mt-1 block text-xs text-ink-3">{way.lounge.cardAccessUnconfirmed ? "Card access not confirmed" : "Not with your cards"}</span>;
-  if (way.state === "any") return null;
-  const names = way.cards.slice(0, 2).join(", ");
+  if (way.state === "unchecked") return null;
+  const names = way.cardNames.slice(0, 2).join(", ");
   return (
     <span className="mt-1 flex items-start gap-1 text-xs font-semibold text-success">
       <Check className="mt-px h-3.5 w-3.5 shrink-0" aria-hidden />
       <span>
         {names}
-        {way.cards.length > 2 ? ` +${way.cards.length - 2}` : ""}
+        {way.cardNames.length > 2 ? ` +${way.cardNames.length - 2}` : ""}
       </span>
     </span>
   );
 }
 
-function Time({ way, pending, miles }: { way: LoungeWay; pending: boolean; miles: boolean }) {
+function Time({ way, timesPending, miles }: { way: LoungeWay; timesPending: boolean; miles: boolean }) {
   if (way.minutes === null) return null;
-  if (pending) return <span className="mt-1 h-4 w-12 shrink-0 animate-pulse rounded bg-line" aria-hidden />;
+  if (timesPending) return <span className="mt-1 h-4 w-12 shrink-0 animate-pulse rounded bg-line" aria-hidden />;
   return (
     <span className="shrink-0 text-right">
       <span className="block text-base leading-tight font-bold text-navy tabular-nums">{way.minutes} min</span>
@@ -118,16 +123,16 @@ const Waiting = () => (
 );
 
 export function WayList(props: ListProps) {
-  const { groups, selected, waiting } = props;
-  if (waiting)
+  const { groups, selected, orderPending } = props;
+  if (orderPending)
     return (
       <div className="divide-y divide-line">
         <Waiting />
-        {[52, 40, 60, 46, 56].slice(0, groups.flatMap((g) => g.ways).length).map((w, i) => (
+        {PLACEHOLDER_NAME_WIDTHS.slice(0, groups.flatMap((g) => g.ways).length).map((width, i) => (
           <div key={i} className="flex items-start gap-3 px-4 py-3" aria-hidden>
             <Bar className="h-7 w-7 shrink-0 rounded-full" />
             <span className="flex-1 space-y-2 pt-1">
-              <span className="block" style={{ width: `${w}%` }}>
+              <span className="block" style={{ width }}>
                 <Bar className="h-3.5" />
               </span>
               <Bar className="h-3 w-2/3" />
@@ -137,17 +142,17 @@ export function WayList(props: ListProps) {
         ))}
       </div>
     );
-  const only = !groups.some((g) => g.title === null && g.ways.length);
+  const isMainGroupEmpty = !groups.some((g) => g.title === null && g.ways.length);
   return (
     <div>
       {groups.map((g) => (
-        <Group key={g.title ?? "main"} group={g} {...props} holds={only || g.ways.some((w) => w.lounge.id === selected?.lounge.id)} />
+        <Group key={g.title ?? "main"} group={g} {...props} openByDefault={isMainGroupEmpty || g.ways.some((w) => w.lounge.id === selected?.lounge.id)} />
       ))}
     </div>
   );
 }
 
-function Group({ group, holds, ...props }: ListProps & { group: WayGroup; holds: boolean }) {
+function Group({ group, openByDefault, ...props }: ListProps & { group: WayGroup; openByDefault: boolean }) {
   const chosen = props.selected?.lounge.id;
   const [byHand, setByHand] = useState<{ open: boolean; chosen?: string } | null>(null);
   if (!group.ways.length) return null;
@@ -159,7 +164,9 @@ function Group({ group, holds, ...props }: ListProps & { group: WayGroup; holds:
     </ol>
   );
   if (!group.title) return rows;
-  const shown = byHand && (byHand.open || byHand.chosen === chosen) ? byHand.open : holds;
+  const openedByHand = byHand?.open === true;
+  const closedByHand = byHand?.open === false && byHand.chosen === chosen;
+  const shown = openedByHand || (openByDefault && !closedByHand);
   return (
     <div className="border-t border-line">
       <button
@@ -176,16 +183,21 @@ function Group({ group, holds, ...props }: ListProps & { group: WayGroup; holds:
   );
 }
 
-function Row({ way, selected, onPick, pending, miles, ...rest }: Omit<ListProps, "groups"> & { way: LoungeWay }) {
+function scrollListNotPage(row: HTMLElement) {
+  const list = row.closest<HTMLElement>("[data-ways]");
+  if (!list || list.scrollHeight <= list.clientHeight) return;
+  const rowTop = row.getBoundingClientRect().top;
+  const { top, bottom } = list.getBoundingClientRect();
+  const isInView = rowTop >= top && rowTop <= bottom - ROW_HEAD_PX;
+  if (!isInView) list.scrollTo({ top: list.scrollTop + rowTop - top - GAP_ABOVE_ROW_PX, behavior: "smooth" });
+}
+
+function Row({ way, selected, onPick, timesPending, miles, ...rest }: Omit<ListProps, "groups"> & { way: LoungeWay }) {
   const chosen = selected?.lounge.id === way.lounge.id;
   const row = useRef<HTMLLIElement>(null);
   useEffect(() => {
-    const el = row.current;
-    const list = el?.closest<HTMLElement>("[data-ways]");
-    if (!chosen || !el || !list || list.scrollHeight <= list.clientHeight) return;
-    const [a, b] = [el.getBoundingClientRect(), list.getBoundingClientRect()];
-    if (a.top < b.top || a.top > b.bottom - 90) list.scrollTo({ top: list.scrollTop + a.top - b.top - 8, behavior: "smooth" });
-  }, [chosen, pending, way.n]);
+    if (chosen && row.current) scrollListNotPage(row.current);
+  }, [chosen, timesPending, way.pinNumber]);
   return (
     <li ref={row} className={cn(chosen && "bg-sky/50")}>
       <button
@@ -200,9 +212,9 @@ function Row({ way, selected, onPick, pending, miles, ...rest }: Omit<ListProps,
           <span className="mt-0.5 block text-[13px] leading-snug text-ink-2">{placeOf(way.lounge)}</span>
           <Access way={way} />
         </span>
-        <Time way={way} pending={pending} miles={miles} />
+        <Time way={way} timesPending={timesPending} miles={miles} />
       </button>
-      {chosen && <WayDetails way={way} pending={pending} miles={miles} {...rest} className="border-l-4 border-brand pr-4 pb-4 pl-3" />}
+      {chosen && <WayDetails way={way} timesPending={timesPending} miles={miles} {...rest} className="border-l-4 border-brand pr-4 pb-4 pl-3" />}
     </li>
   );
 }
@@ -212,10 +224,10 @@ export function WayDetails({
   way,
   step,
   onStep,
-  pending,
+  timesPending,
   miles,
   className,
-}: Pick<ListProps, "airport" | "step" | "onStep" | "pending" | "miles"> & { way: LoungeWay; className?: string }) {
+}: Pick<ListProps, "airport" | "step" | "onStep" | "timesPending" | "miles"> & { way: LoungeWay; className?: string }) {
   const { lounge, steps } = way;
   return (
     <div className={className}>
@@ -234,8 +246,8 @@ export function WayDetails({
           <Info className="mt-0.5 h-3.5 w-3.5 shrink-0 text-brand" aria-hidden /> {lounge.notes}
         </p>
       )}
-      {way.checkIn && <LoungeCheckIn checkIn={way.checkIn} cardsChecked={way.state !== "any"} className="mt-3 mb-3 first:mt-0" />}
-      {!pending && steps.length > 0 && (
+      {way.checkIn && <LoungeCheckIn checkIn={way.checkIn} cardsChecked={way.state !== "unchecked"} className="mt-3 mb-3 first:mt-0" />}
+      {!timesPending && steps.length > 0 && (
         <ol>
           {steps.map((s, i) => {
             const last = i === steps.length - 1;
@@ -294,18 +306,18 @@ export function WayDetails({
   );
 }
 
-export function WayStrip({ groups, selected, onPick, pending, waiting, miles }: Pick<ListProps, "groups" | "selected" | "onPick" | "pending" | "waiting" | "miles">) {
+export function WayStrip({ groups, selected, onPick, timesPending, orderPending, miles }: Pick<ListProps, "groups" | "selected" | "onPick" | "timesPending" | "orderPending" | "miles">) {
   const strip = useRef<HTMLOListElement>(null);
   const id = selected?.lounge.id;
   const ways = groups.flatMap((g) => g.ways);
-  const at = ways.findIndex((w) => w.lounge.id === id);
+  const placeInStrip = ways.findIndex((w) => w.lounge.id === id);
   useEffect(() => {
     const el = strip.current;
     const card = id ? el?.querySelector<HTMLElement>(`[data-lounge="${CSS.escape(id)}"]`) : null;
-    if (el && card) el.scrollTo({ left: card.offsetLeft - 16, behavior: "smooth" });
-  }, [id, at, waiting]);
+    if (el && card) el.scrollTo({ left: card.offsetLeft - STRIP_PADDING_PX, behavior: "smooth" });
+  }, [id, placeInStrip, orderPending]);
   if (!ways.length) return null;
-  if (waiting)
+  if (orderPending)
     return (
       <div className="flex gap-2.5 overflow-hidden px-4 pb-2">
         <Waiting />
@@ -339,7 +351,7 @@ export function WayStrip({ groups, selected, onPick, pending, waiting, miles }: 
                 <span className="mt-0.5 line-clamp-2 text-xs leading-snug text-ink-2">{placeOf(w.lounge)}</span>
                 <Access way={w} />
               </span>
-              <Time way={w} pending={pending} miles={miles} />
+              <Time way={w} timesPending={timesPending} miles={miles} />
             </button>
           </li>
         );

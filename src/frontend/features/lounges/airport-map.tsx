@@ -42,6 +42,7 @@ const SEGMENT_STYLE: Record<SegmentMode, { dash?: (w: number) => string; color: 
 const CONTROLS = { w: 52, h: 124 };
 /** How far in from the map's edges (px) the You marker and the lounge sit when fitted, so their labels fit too. */
 const EDGE = { x: 24, y: 44 };
+const GUESSED_SPOT_METERS = 38;
 const isRide = (m: SegmentMode) => m === "train" || m === "bus" || m === "landside";
 
 /** A view around the points: short routes zoom in further, so a 40 m walk is still visible. */
@@ -150,8 +151,8 @@ export default function AirportMap({ data, nav, lounges, grants, closed = () => 
   // One path per ring: OSM's outer rings are unioned (overlapping ones mustn't cut holes in each other).
   const outlines = useMemo(() => {
     const path = (r: Pt[]) => `M${r.map((p) => `${p[0]} ${p[1]}`).join("L")}Z`;
-    const holes = terminalHoles(data);
-    return terminalRings(data).flatMap((rings, i) => rings.map((r, k) => path(r) + (k ? "" : holes[i].map(path).join(""))));
+    const courtyards = terminalHoles(data);
+    return terminalRings(data).flatMap((rings, i) => rings.map((ring, k) => (k === 0 ? [ring, ...courtyards[i]] : [ring]).map(path).join("")));
   }, [data]);
   const markers = useMemo(() => zoneMarkers(data, nav), [data, nav]);
 
@@ -514,7 +515,7 @@ export default function AirportMap({ data, nav, lounges, grants, closed = () => 
           {/* The lounge's ring, under the stations, so a train that stops beside it still shows its stop. */}
           {targetPin && (
             <g aria-hidden="true">
-              <circle cx={targetPin.p[0]} cy={targetPin.p[1]} r={spotKnown(data, nav, targetPin.lounge) ? px(19) : Math.max(38, px(24))} fill="var(--color-brand)" opacity={0.16} />
+              <circle cx={targetPin.p[0]} cy={targetPin.p[1]} r={spotKnown(data, nav, targetPin.lounge) ? px(19) : Math.max(GUESSED_SPOT_METERS, px(24))} fill="var(--color-brand)" opacity={0.16} />
               <circle cx={targetPin.p[0]} cy={targetPin.p[1]} r={px(14.5)} fill="none" stroke="var(--color-brand)" strokeWidth={2.5} vectorEffect="non-scaling-stroke" />
             </g>
           )}
