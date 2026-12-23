@@ -436,13 +436,54 @@ test("a pin keeps its side while the map moves a little", () => {
   assert.equal(new Set(sides).size, 1, sides.join(" | "));
 });
 
-test("pins don't jump from side to side while the map turns", () => {
-  const nav = airportNav.ATL;
-  const data: AirportMapData = JSON.parse(readFileSync(join(__dirname, "..", "public", "airport-maps", "ATL.json"), "utf8"));
-  const pins = lounges.filter((l) => l.airportCode === "ATL").flatMap((l) => {
-    const at = loungePoint(data, nav, l);
+const pinsAt = (code: string): PinSpec[] => {
+  const data: AirportMapData = JSON.parse(readFileSync(join(__dirname, "..", "public", "airport-maps", `${code}.json`), "utf8"));
+  return lounges.filter((l) => l.airportCode === code).flatMap((l) => {
+    const at = loungePoint(data, airportNav[code], l);
     return at ? [pin(l.id, ...at)] : [];
   });
+};
+
+test("on a phone, the busiest airports' pins cover neither each other nor the chosen lounge's name", () => {
+  const cards: Rect[] = [{ x: 12, y: 12, w: 280, h: 56 }, { x: 304, y: 12, w: 40, h: 216 }, { x: 12, y: 372, w: 336, h: 40 }];
+  for (const code of ["ATL", "DFW", "JFK", "SFO", "DXB", "LHR", "MEX"]) {
+    const all = pinsAt(code);
+    const v = fitView(all.map((p) => [p.x, p.y]), 0, 50, phone, 20, 400);
+    for (const heading of [0, 90, 180, 270])
+      for (const chosen of all) {
+        const space = new Space(phone.width, phone.height);
+        for (const c of cards) space.take(c.x, c.y, c.w, c.h, TAKEN.panel);
+        const turned = { ...v, heading };
+        const pins = all.map((p) => ({ ...p, selected: p === chosen }));
+        const placed = placeMarks({ pins, you: null, way: [], nameAll: false }, turned, phone, space).pins;
+        const where = `${code} facing ${heading}, ${chosen.id} chosen`;
+        const inTheOpen = all.filter((p) => {
+          const g = project(turned, phone, p.x, p.y);
+          const isOver = (c: Rect, margin: number) => g.x > c.x - margin && g.x < c.x + c.w + margin && g.y > c.y - margin && g.y < c.y + c.h + margin;
+          return isOver({ x: 0, y: 0, w: phone.width, h: phone.height }, -10) && !cards.some((c) => isOver(c, 10));
+        });
+        for (const p of inTheOpen) assert.ok(placed.some((q) => q.id === p.id), `${where}: ${p.id} has no pin`);
+        const its = placed.find((p) => p.id === chosen.id);
+        placed.forEach((p, i) => {
+          for (const q of placed.slice(i + 1)) assert.ok(!overlap(badge(p), badge(q)), `${where}: ${p.id} covers ${q.id}`);
+          if (its?.nameAt && p !== its) assert.ok(!overlap(badge(p), { ...its.nameAt, w: 130, h: 24 }), `${where}: ${p.id} covers the chosen name`);
+        });
+      }
+  }
+});
+
+test("a lounge off the map or under a card has no pin, but the chosen one keeps its own as long as it can", () => {
+  const middle = project(above, phone, 0, 0);
+  const onTop: Rect = { x: middle.x - 20, y: middle.y - 10, w: 40, h: 20 };
+  assert.equal(place(phone, { pins: [pin("other", 0, 0)] }, [onTop]).pins.length, 0, "under a card");
+  assert.equal(place(phone, { pins: [pin("chosen", 0, 0, true)] }, [onTop]).pins.length, 1, "chosen, under a card");
+  const [, southOfTheMap] = groundAt(above, phone, middle.x, phone.height + 40)!;
+  assert.equal(place(phone, { pins: [pin("other", 0, southOfTheMap)] }).pins.length, 0, "just off the map");
+  assert.equal(place(phone, { pins: [pin("chosen", 0, southOfTheMap, true)] }).pins.length, 1, "chosen, just off the map");
+});
+
+test("pins don't jump from side to side while the map turns", () => {
+  const pins = pinsAt("ATL");
   assert.ok(pins.length > 8);
   const jumps = (last?: Map<string, number>) => {
     let before = new Map<string, number>();

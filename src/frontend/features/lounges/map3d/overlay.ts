@@ -111,10 +111,11 @@ export function placeMarks(m: Marks, view: View, frame: Frame, space: Space): { 
   const stem = stemLength(view.tilt);
   const levelsAbove = (foot: Pixel, r: number) => [0, 1, 2, 3, 4].map((k) => foot.y - stem - r - k * (2 * r + 4));
 
-  const footOf = (p: PinSpec): Pixel | null => {
-    const g = project(view, frame, p.x, p.y);
-    const outOfView = g.depth <= 0 || g.x < -30 || g.x > frame.width + 30 || g.y < -10 || g.y > frame.height + 80;
-    return outOfView ? null : g;
+  const footOf = ({ x, y, selected }: PinSpec): Pixel | null => {
+    const g = project(view, frame, x, y);
+    const canBeSeen = inFrame(g, frame) && space.free(g.x - 2, g.y - 2, 4, 4, TAKEN.mark);
+    const pinCanBeSeen = selected && inFrame(g, frame, stem + 2 * PIN_R_SELECTED);
+    return canBeSeen || pinCanBeSeen ? g : null;
   };
   const put = (p: PinSpec, foot: Pixel, r: number, at: Pixel, nameAt: Pixel | null): PlacedPin => {
     space.take(at.x - r, at.y - r, 2 * r, 2 * r);
@@ -127,9 +128,10 @@ export function placeMarks(m: Marks, view: View, frame: Frame, space: Space): { 
     const levels = levelsAbove(foot, r);
     const usual = levels[0];
     const justAboveFoot = foot.y - r - 8;
-    return [0, 1, -1, 2, -2, 3, -3].flatMap((side) => {
+    const below = [1, 2, 3].map((k) => foot.y + k * step);
+    return [0, 1, -1, 2, -2, 3, -3, 4, -4, 5, -5].flatMap((side) => {
       const lastResort = Math.abs(side) > 2 ? 200 : 0;
-      const heights = [...levels, justAboveFoot, ...(side ? [foot.y] : [])];
+      const heights = [...levels, justAboveFoot, ...(side ? [foot.y] : []), ...below];
       return heights.map((y) => ({ x: foot.x + side * step, y, away: Math.hypot(1.4 * side * step, y - usual) + lastResort }));
     });
   };
