@@ -168,12 +168,14 @@ The repository's upsert only writes if the stored version equals `base`; the new
   from `location` ("near gate B18").
 - **Where you are:** `place-picker.tsx` takes a terminal, gate or place in the visitor's words ("T4", "gate b 32",
   "TBIT", "haven't cleared security at terminal 1", a lounge). `shared/lib/place-words.ts` reads the words (flight
-  numbers, waits and checkpoint numbers aren't gates; "22B" is gate B22; "5B" is Terminal 5, unless there's a gate B5)
-  and `place-search.ts` scores the airport's zones against them by name, `aliases` and gate rules. The list and the map
-  follow the typing once one place clearly leads (`clearWinner`); otherwise the page asks, with one-tap choices ("before
-  security" asks which checkpoint). Words that only describe ("main hall", "north") ask unless they're a place's whole
-  name, a name several zones share is an alias on each (Honolulu's "Terminal 2"), and a lounge brand that isn't at the
-  airport never leads to another lounge. The address bar holds a place's value (`B32`, `@8:5` = gate 5 in zone 8, `@4`,
+  numbers, waits, group sizes and checkpoint numbers aren't gates; "22B" is gate B22; "5B" is Terminal 5, unless there's
+  a gate B5) and `place-search.ts` scores the airport's zones against them by name, `aliases` and gate rules. The list
+  and the map follow the typing once one place clearly leads (`clearWinner`); otherwise the page asks, with one-tap
+  choices ("before security" asks which checkpoint). A lounge that was picked outlasts the pauses while a gate is being
+  typed; it's let go once you settle on a place that can't walk to it. Words that only describe ("main hall", "north")
+  ask unless they're a place's whole name, a name several zones share is an alias on each (Honolulu's "Terminal 2"), the
+  airport's own name ("Haneda Terminal 3") says nothing about which place, and a lounge brand that isn't at the airport
+  never leads to another lounge. The address bar holds a place's value (`B32`, `@8:5` = gate 5 in zone 8, `@4`,
   `landside:4`) or the unclear words (`placeValue()`); `resolvePlace()` reads both. A visit starts afresh (`AirportView`
   is keyed by the router's `bfcacheId`), and going Back shows what the address says. The box on `/lounges` takes airport
   and place together ("JFK T4": `airport-query.ts`, with `airport-places.ts` loading the nav data only then). A tap on
