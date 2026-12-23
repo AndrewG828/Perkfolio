@@ -37,6 +37,7 @@ export interface NavLink {
   via?: string;
   /** Shown as a warning when the route uses this link (restrictions, construction). */
   caution?: string;
+  connectingOnly?: true;
 }
 
 export interface LandsideWay {
@@ -143,6 +144,7 @@ export const airportNav: Record<string, AirportNav> = {
         mode: "bus",
         minutes: 15,
         via: "airside Terminal Transfer Bus",
+        connectingOnly: true,
         caution: "Only for connecting passengers with a same-day flight from the terminal you're going to, and only during set hours. Otherwise take the ATS train and clear security again.",
       },
     ],
@@ -282,16 +284,17 @@ export const airportNav: Record<string, AirportNav> = {
     landside: { how: "Everything at CLT is connected after security", minutes: 0 },
   },
   IAH: {
-    zones: [terminal("A"), terminal("B", { checkpoint: undefined }), terminal("C"), terminal("D", { aliases: ["International Terminal"] }), terminal("E")],
+    zones: [terminal("A"), terminal("B"), terminal("C"), terminal("D", { aliases: ["International Terminal"] }), terminal("E")],
     links: [
       { a: "A", b: "B", mode: "train", minutes: 3, via: "Skyway train" },
       { a: "B", b: "C", mode: "train", minutes: 3, via: "Skyway train" },
       { a: "C", b: "D", mode: "train", minutes: 3, via: "Skyway train" },
+      { a: "C", b: "D", mode: "walk", minutes: 5 },
       { a: "C", b: "E", mode: "walk", minutes: 5 },
       { a: "D", b: "E", mode: "walk", minutes: 5 },
     ],
     landside: { how: "Subway train between terminals (before security)", minutes: 8 },
-    note: "Terminal B's security checkpoint is closed for construction: go through security at Terminal C, then take the Skyway train. After security you can also walk between Terminals B, C, D and E, but the Skyway is faster.",
+    note: "After security you can also walk between Terminals B, C, D and E, but the Skyway is usually faster.",
   },
   LAS: {
     zones: [
@@ -430,6 +433,7 @@ export const airportNav: Record<string, AirportNav> = {
         mode: "bus",
         minutes: 15,
         via: "Delta shuttle bus",
+        connectingOnly: true,
         caution: "For Delta customers with a connecting flight, about 4:30 a.m.–10:30 p.m. It runs between gates A13–A22 and gate E13; staff check boarding passes, and waits can be long.",
       },
     ],
@@ -513,6 +517,7 @@ export const airportNav: Record<string, AirportNav> = {
         mode: "bus",
         minutes: 15,
         via: "United shuttle bus",
+        connectingOnly: true,
         caution: "For United customers with a connecting flight, about 4 a.m.–11 p.m. It runs between gate A28 and gate C71; have your boarding pass ready.",
       },
       { a: "C1", b: "C2", mode: "walk", minutes: 4 },

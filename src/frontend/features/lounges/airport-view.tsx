@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
-import type { AirportNav } from "@/shared/data/airport-nav";
+import type { AirportNav, NavLink } from "@/shared/data/airport-nav";
 import type { Lounge, LoungeNetwork } from "@/shared/data/types";
 import { loungeNetworks } from "@/shared/data/networks";
 import {
@@ -24,7 +24,7 @@ import {
   checkpointWord,
   clearedAt,
   isConnected,
-  linkKey,
+  joins,
   originAt,
   rankByDistance,
   routeTo,
@@ -236,7 +236,7 @@ function Visit({ code, nav, photo }: AirportViewProps) {
   const candidates = !nav ? openToday.filter(visible) : nearestUnknown ? [] : onYourSide;
   const target = shownPick ?? candidates.find(mightLetYouIn) ?? null;
   const mineOutOfReach = nav && accessKnown && !reachable.some(canEnter) ? unreachable.filter(canEnter) : [];
-  const route = nav && origin && target ? routeTo(nav, origin, target) : null;
+  const route = target ? routeOf(target) : null;
   const selected = target ? wayOf(target) : null;
   const [prevTargetId, setPrevTargetId] = useState(target?.id);
   if (prevTargetId !== target?.id) {
@@ -299,7 +299,8 @@ function Visit({ code, nav, photo }: AirportViewProps) {
   const rows: MapRow[] = nav
     ? nav.zones.map((z, i) => {
         const nextZone = nav.zones[i + 1];
-        const link = nextZone ? nav.links.find((l) => linkKey(l.a, l.b) === linkKey(z.id, nextZone.id)) : undefined;
+        const isToNext = (l: NavLink) => nextZone !== undefined && joins(l, z.id, nextZone.id);
+        const link = route?.links.find(isToNext) ?? nav.links.find(isToNext);
         return {
           id: z.id,
           title: z.name,
@@ -566,7 +567,6 @@ function Visit({ code, nav, photo }: AirportViewProps) {
             visible={visible}
             route={mapRoute}
             onPick={pick}
-            linkKey={linkKey}
           />
 
           <section aria-labelledby="lounge-list-title" className="space-y-4">

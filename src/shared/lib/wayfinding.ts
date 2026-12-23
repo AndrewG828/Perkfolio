@@ -97,8 +97,7 @@ export interface Route {
   minutes: number;
   /** Zone ids in order, for highlighting the map. */
   zones: string[];
-  /** Links used, as "a|b" keys. */
-  links: string[];
+  links: NavLink[];
   /** Route leaves and re-clears security. */
   reclearsSecurity: boolean;
   changesTerminal: boolean;
@@ -107,12 +106,15 @@ export interface Route {
   otherSide: { flights: "schengen" | "non-schengen"; only: boolean } | null;
 }
 
-export const linkKey = (a: string, b: string) => [a, b].sort().join("|");
-/** Cautioned links (closures, restrictions) cost extra so routes prefer a clean alternative. */
-const linkCost = (l: NavLink) => l.minutes + (l.caution ? 8 : 0);
+export const wayKey = ({ zones, links }: Pick<Route, "zones" | "links">): string => [...zones, ...links.map((l) => l.mode)].join(" ");
+export const joins = (l: NavLink, a: string, b: string): boolean => (l.a === a && l.b === b) || (l.a === b && l.b === a);
+
+const EXTRA_MINUTES_FOR_A_CAUTION = 8;
+export const minutesForCautions = (links: readonly NavLink[]): number => EXTRA_MINUTES_FOR_A_CAUTION * links.filter((l) => l.caution).length;
+const linkCost = (l: NavLink) => l.minutes + minutesForCautions([l]);
 
 /** Cheapest airside path between zones (Dijkstra). Null if they aren't connected after security. */
-function airsidePath(nav: AirportNav, from: string, to: string): { zones: string[]; links: NavLink[] } | null {
+function airsidePath(nav: AirportNav, from: string, to: string, closed: readonly NavLink[] = []): { zones: string[]; links: NavLink[] } | null {
   const dist = new Map<string, number>([[from, 0]]);
   const prev = new Map<string, { zone: string; link: NavLink }>();
   const todo = new Set(nav.zones.map((z) => z.id));
@@ -124,7 +126,7 @@ function airsidePath(nav: AirportNav, from: string, to: string): { zones: string
     if (cur === to) break;
     for (const l of nav.links) {
       const next = l.a === cur ? l.b : l.b === cur ? l.a : null;
-      if (!next || !todo.has(next)) continue;
+      if (!next || !todo.has(next) || closed.includes(l)) continue;
       const d = dist.get(cur)! + linkCost(l);
       if (d < (dist.get(next) ?? Infinity)) {
         dist.set(next, d);
@@ -232,11 +234,15 @@ function otherSideOf(nav: AirportNav, origin: Origin, dest: NavZone, lounge: Lou
   return yours && flights && flights !== yours ? { flights, only: lounge.flights !== undefined } : null;
 }
 
+function pathFromSecurity(nav: AirportNav, checkpoint: string, to: string, closed: readonly NavLink[]) {
+  return airsidePath(nav, checkpoint, to, [...closed, ...nav.links.filter((l) => l.connectingOnly)]);
+}
+
 /** Best checkpoint to enter by for a destination zone: its own, else the one with the shortest airside ride. */
-function bestCheckpoint(nav: AirportNav, dest: string): { zone: NavZone; path: { zones: string[]; links: NavLink[] } } | null {
+function bestCheckpoint(nav: AirportNav, dest: string, closed: readonly NavLink[] = []): { zone: NavZone; path: { zones: string[]; links: NavLink[] } } | null {
   let best: { zone: NavZone; path: { zones: string[]; links: NavLink[] }; cost: number } | null = null;
   for (const z of nav.zones.filter((z) => z.checkpoint)) {
-    const path = airsidePath(nav, z.id, dest);
+    const path = pathFromSecurity(nav, z.id, dest, closed);
     if (!path) continue;
     const cost = path.links.reduce((s, l) => s + linkCost(l), 0);
     if (!best || cost < best.cost) best = { zone: z, path, cost };
@@ -264,7 +270,7 @@ function whyOffLimits(nav: AirportNav, lounge: Lounge, flyingFrom: string | unde
 }
 
 /** Step-by-step route from an origin to a lounge, or null if we can't place the lounge. */
-export function routeTo(nav: AirportNav, origin: Origin, lounge: Lounge): Route | null {
+export function routeTo(nav: AirportNav, origin: Origin, lounge: Lounge, closed: readonly NavLink[] = []): Route | null {
   const dest = zoneForLounge(nav, lounge);
   if (!dest) return null;
   const steps: RouteStep[] = [];
@@ -275,7 +281,7 @@ export function routeTo(nav: AirportNav, origin: Origin, lounge: Lounge): Route 
   let clears: Route["clears"] = null;
 
   const zoneOf = (id: string | undefined) => nav.zones.find((z) => z.id === id);
-  const enter = (cp = bestCheckpoint(nav, dest.id)) => {
+  const enter = (cp = bestCheckpoint(nav, dest.id, closed)) => {
     if (!cp?.zone.checkpoint) return false;
     clears = clearedAt(cp.zone.checkpoint);
     const lines = clears === "security" ? "Security lines vary" : "Lines vary";
@@ -305,7 +311,7 @@ export function routeTo(nav: AirportNav, origin: Origin, lounge: Lounge): Route 
     const text = isInOneHall && zoneOf(from)?.landsideOf ? `Walk over to ${to.checkpoint ?? to.name}` : `Go to ${to.name}: ${how}`;
     steps.push({ kind: "landside", text, minutes, by: landsideMode(how), indoors: isInOneHall || undefined });
   };
-  const zoneToEnterBy = () => bestCheckpoint(nav, dest.id)?.zone ?? dest;
+  const zoneToEnterBy = () => bestCheckpoint(nav, dest.id, closed)?.zone ?? dest;
 
   const landsideAt = origin.kind === "landside" ? zoneOf(origin.zone) : undefined;
   const nearest = landsideAt && zoneOf(pathToNearestCheckpoint(nav, landsideAt.landsideOf ?? landsideAt.id).zones.at(-1));
@@ -336,7 +342,7 @@ export function routeTo(nav: AirportNav, origin: Origin, lounge: Lounge): Route 
     }
     if (steps.at(-1)?.kind !== "exit") steps.push(last);
   } else if (origin.kind === "landside") {
-    const path = ownCheckpoint ? airsidePath(nav, ownCheckpoint.id, dest.id) : null;
+    const path = ownCheckpoint ? pathFromSecurity(nav, ownCheckpoint.id, dest.id, closed) : null;
     if (ownCheckpoint && landsideStart && (landsideStart !== ownCheckpoint.id || !path)) {
       zones.push(landsideStart);
       changesTerminal = !path;
@@ -345,7 +351,7 @@ export function routeTo(nav: AirportNav, origin: Origin, lounge: Lounge): Route 
     if (!enter(ownCheckpoint && path ? { zone: ownCheckpoint, path } : undefined)) return null;
     steps.push(finalWalk(lounge, dest));
   } else {
-    const path = airsidePath(nav, origin.zone, dest.id);
+    const path = airsidePath(nav, origin.zone, dest.id, closed);
     if (path) {
       zones.push(...path.zones);
       used.push(...path.links);
@@ -373,7 +379,7 @@ export function routeTo(nav: AirportNav, origin: Origin, lounge: Lounge): Route 
     steps,
     minutes: steps.reduce((s, x) => s + x.minutes, 0),
     zones: Array.from(new Set(zones)),
-    links: used.map((l) => linkKey(l.a, l.b)),
+    links: used,
     reclearsSecurity: reclears || origin.kind === "landside",
     changesTerminal,
     offLimits: whyOffLimits(nav, lounge, landsideAt?.landsideOf ?? origin.zone, changesTerminal),

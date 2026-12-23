@@ -183,18 +183,19 @@ The repository's upsert only writes if the stored version equals `base`; the new
   stays in memory: never sent, stored or put in the URL. Neither can tell which side of security you're on, so in a
   terminal they count as past it and "Not through yet?" switches.
 - **Directions:** `shared/data/airport-nav.ts` describes every airport in the directory as zones (gates, checkpoints,
-  airside train/walk/bus links with minutes and optional `caution`, and `landside`, the way between terminals before
-  security, `exceptFor` those with another, like Singapore's Terminal 4); `shared/lib/wayfinding.ts` routes with
-  Dijkstra (cautioned links cost extra) and falls back to leave → landside → re-clear security. `measured-route.ts` then
-  measures the walks on the drawn way, so "closest" is by distance walked, and writes the steps (which way out of the
-  gate, gates passed), whose whole minutes add up to the total (a short one is "under 1 min"); trains, buses, trips
-  outside security and security lines keep the nav's minutes, and so does everything when there's no map. A lounge
-  marked `beforeSecurity` is reached without any, and from the gates by going out of it first (`"likely"`, when sources
-  disagree, says so: Monterrey's Terminal B). Two kinds of zone have no gates because they're before security: a public
-  building joined to a terminal (`landsideOf`: Singapore's Jewel) and a hall where people only check in (`checkInOnly`:
-  Hong Kong's Terminal 2). A terminal that's closed says so in its name (Los Angeles's Terminal 5). Any lounge can be
-  picked. Add a new lounge's terminal string to a zone's `terminals`. Times are estimates; re-verify links when airports
-  announce construction.
+  airside train/walk/bus links with minutes and optional `caution`, `connectingOnly` for a bus you can't take from
+  outside security, and `landside`, the way between terminals before security, `exceptFor` those with another, like
+  Singapore's Terminal 4); `shared/lib/wayfinding.ts` routes with Dijkstra (cautioned links cost extra) and falls back
+  to leave → landside → re-clear security. `measured-route.ts` then measures the walks on the drawn way, and on the ways
+  without each of its links, so the way is the quickest and "closest" is by distance walked, and writes the steps (which
+  way out of the gate's door, gates passed), whose whole minutes add up to the total (a short one is "under 1 min");
+  trains, buses, trips outside security and security lines keep the nav's minutes, and so does everything when there's
+  no map (`minutesBetweenPiers` for a terminal whose piers are far apart). A lounge marked `beforeSecurity` is reached
+  without any, and from the gates by going out of it first (`"likely"`, when sources disagree, says so: Monterrey's
+  Terminal B). Two kinds of zone have no gates because they're before security: a public building joined to a terminal
+  (`landsideOf`: Singapore's Jewel) and a hall where people only check in (`checkInOnly`: Hong Kong's Terminal 2). A
+  terminal that's closed says so in its name (Los Angeles's Terminal 5). Any lounge can be picked. Add a new lounge's
+  terminal string to a zone's `terminals`. Times are estimates; re-verify links when airports announce construction.
 - **Which lounge is the closest:** only ones you can use rank. `ownTerminalOnly` leaves out lounges across a landside
   trip: `security` where you can only clear security in your own terminal (Heathrow), `lounges` where they only take
   their own terminal's passengers (Toronto); a lounge with `flightsFromZones` takes only passengers of those zones

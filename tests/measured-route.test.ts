@@ -49,6 +49,37 @@ test("closest first: by the walk the map measures, with lounges behind another c
   }
 });
 
+const wayTo = (code: string, from: string, lounge: string): MeasuredRoute => {
+  const m = measureRoute(mapOf(code), airportNav[code], at(code, from), loungesAt(code).find((l) => l.id === lounge)!);
+  assert.ok(m, `${code} ${from} → ${lounge}`);
+  return m;
+};
+
+test("between concourses, the quickest way by the walk the map measures", () => {
+  const found: [string, string, string, string, number][] = [
+    ["IAH", "D3", "united-club-iah-c1", "D C", 4],
+    ["MSP", "G1", "pp-msp-portal", "G Mall C", 7],
+    ["SIN", "B1", "pp-sin-sats-premier-t2", "3B 3A 2F 2E", 15],
+  ];
+  for (const [code, gate, lounge, zones, atMost] of found) {
+    const m = wayTo(code, gate, lounge);
+    assert.equal(m.route.zones.join(" "), zones, `${code} ${gate} → ${lounge}`);
+    assert.ok(m.minutes <= atMost, `${code} ${gate} → ${lounge}: ${m.minutes} min`);
+  }
+  assert.equal(ranked("IAH", "D3")[0].lounge.id, "united-club-iah-c1");
+});
+
+test("a bus only for connecting passengers isn't the way from outside security", () => {
+  for (const [code, { zones, links }] of Object.entries(airportNav)) {
+    const forConnections = links.filter((l) => l.connectingOnly);
+    if (!forConnections.length) continue;
+    assert.ok(forConnections.every((l) => l.mode === "bus" && l.caution), code);
+    const outside: Origin[] = [{ kind: "landside" }, ...zones.map((z): Origin => ({ kind: "landside", zone: z.id }))];
+    for (const origin of outside) for (const l of loungesAt(code)) assert.ok(!routeTo(airportNav[code], origin, l)?.links.some((link) => link.connectingOnly), `${code} ${origin.zone} → ${l.id}`);
+  }
+  assert.ok(wayTo("BOS", "E1", "delta-sky-club-bos-a18").route.links.some((l) => l.connectingOnly));
+});
+
 test("a measured route's steps add up, cover the line in order, and end at the lounge", () => {
   for (const [code, from] of [["ATL", "B18"], ["JFK", "B32"], ["LHR", "@5"], ["DEN", "landside"], ["SIN", "@1C"], ["AMS", "D7"]]) {
     for (const m of ranked(code, from)) {

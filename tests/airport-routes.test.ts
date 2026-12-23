@@ -2,14 +2,14 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
-import { airportNav, type AirportNav } from "../src/shared/data/airport-nav";
+import { airportNav, type AirportNav, type NavLink } from "../src/shared/data/airport-nav";
 import { gatesNamed } from "../src/shared/lib/gate-refs";
 import { gateOf, loungesAt } from "../src/shared/lib/lounge-access";
 import { closestOnSegment, distance, lengthOf, pointAlong, type Pt } from "../src/shared/lib/map-geometry";
 import { measureRoute, rankMeasured, type MeasuredRoute } from "../src/shared/lib/measured-route";
-import { linkKey, rankingTier, parseGate, routeTo, sharePublicHall, WALK_METERS_PER_MINUTE, zoneForLounge, zonesForGate, type Origin, type ParsedGate } from "../src/shared/lib/wayfinding";
+import { joins, rankingTier, parseGate, sharePublicHall, WALK_METERS_PER_MINUTE, zoneForLounge, zonesForGate, type Origin, type ParsedGate } from "../src/shared/lib/wayfinding";
 import { cellAt, cellCenter, isWalkable, rasterize, terminalHoles, terminalRings, visible, walkGrid, type WalkGrid } from "../src/shared/lib/walkable";
-import { gateNodes, gatePoint, gatesOnWay, isInZone, loungePoint, originGeometry, placeAt, prepareMapStep, routeGeometry, trainStations, zoneAt, zoneMarkers, type AirportMapData, type RouteGeometry } from "../src/shared/lib/airport-map";
+import { gateNodes, gatePoint, gatesOnWay, isInZone, loungePoint, originGeometry, placeAt, prepareMapStep, trainStations, zoneAt, zoneMarkers, type AirportMapData, type RouteGeometry } from "../src/shared/lib/airport-map";
 
 /**
  * Every pre-built airport map with wayfinding data, from security, from each zone, from every gate OSM has (each
@@ -27,8 +27,7 @@ import { gateNodes, gatePoint, gatesOnWay, isInZone, loungePoint, originGeometry
 const dir = join(__dirname, "..", "public", "airport-maps");
 /** Longest allowed connector: LAX's Midfield Satellite tunnel to Tom Bradley is about 280 m on the map. */
 const MAX_CONNECTOR = 300;
-const namedWalkwayLimits = (nav: AirportNav) =>
-  new Map(nav.links.flatMap((l) => (l.mode === "walk" && l.via ? [[linkKey(l.a, l.b), Math.max(MAX_CONNECTOR, l.minutes * WALK_METERS_PER_MINUTE)] as const] : [])));
+const longestConnector = (walkway: NavLink | undefined) => (walkway?.via ? Math.max(MAX_CONNECTOR, walkway.minutes * WALK_METERS_PER_MINUTE) : MAX_CONNECTOR);
 
 /** Points every ~2 m along a segment. */
 const along = (a: Pt, b: Pt) => {
@@ -332,8 +331,6 @@ for (const code of maps) {
       }
     }
 
-    const walkLinks = new Set(nav.links.filter((l) => l.mode === "walk").map((l) => linkKey(l.a, l.b)));
-    const limits = namedWalkwayLimits(nav);
     const stations = nav.zones.flatMap((z) => trainStations(data, nav, z));
     /** Meters of a polyline over the buildings' real outlines, but for its runs out of (or into) the buildings at its ends. */
     const overBuildings = (pts: Pt[], canWalkThrough: (p: Pt) => boolean) => {
@@ -346,13 +343,13 @@ for (const code of maps) {
     const alongWall = (p: Pt) => g.room[cellAt(g, p)] < 3 && g.room[cellAt(g, p)] < 0.45 * roomNear(g, p, 9);
     for (const { origin, name, to } of origins) {
       for (const l of to) {
-        const route = routeTo(nav, origin, l);
-        if (!route || (route.offLimits && !routeGeometry(data, nav, origin, route, l).segments.length)) continue;
         const t0 = performance.now();
-        const geo = routeGeometry(data, nav, origin, route, l);
+        const measured = measureRoute(data, nav, origin, l);
         slowest = Math.max(slowest, performance.now() - t0);
+        if (!measured || (measured.route.offLimits && !measured.geo.segments.length)) continue;
+        const { route, geo } = measured;
         const where = `${name} → ${l.id}`;
-        const leavesFrom = route.zones.findIndex((z, i) => i + 1 < route.zones.length && !route.links.includes(linkKey(z, route.zones[i + 1])));
+        const leavesFrom = route.zones.findIndex((z, i) => i + 1 < route.zones.length && !route.links.some((link) => joins(link, z, route.zones[i + 1])));
         const isThroughHall = leavesFrom >= 0 && sharePublicHall(nav, route.zones[leavesFrom], route.zones[leavesFrom + 1]);
         for (const p of [geo.start, geo.end]) assert.ok(p && isWalkable(g, p), `${where}: end point ${p} is outside`);
         // The start is in the zone you said (at your gate, or its middle when the gate isn't on the map).
@@ -394,9 +391,10 @@ for (const code of maps) {
             const [a, b] = [s.pts[0], s.pts[s.pts.length - 1]];
             const [za, zb] = [zoneAt(data, nav, a), zoneAt(data, nav, b)];
             assert.ok(za && zb, `${where}: connector end outside every zone`);
-            assert.ok(distance(a, b) <= (limits.get(linkKey(za, zb)) ?? MAX_CONNECTOR), `${where}: ${Math.round(distance(a, b))} m connector`);
+            const walkway = nav.links.find((link) => link.mode === "walk" && joins(link, za!, zb!));
+            assert.ok(distance(a, b) <= longestConnector(walkway), `${where}: ${Math.round(distance(a, b))} m connector`);
             for (const p of [a, b]) assert.ok(wellInside(p, 4, 20), `${where}: the walkway starts or ends in a jet bridge at ${p.map(Math.round)}`);
-            if (za !== zb) assert.ok(walkLinks.has(linkKey(za, zb)), `${where}: connector between ${za} and ${zb}, which have no walkway`);
+            if (za !== zb) assert.ok(walkway, `${where}: connector between ${za} and ${zb}, which have no walkway`);
             // One walkway, one place, whatever the route.
             const key = [za, zb].sort().join("|");
             const at = [a, b].map((p) => p.map(Math.round).join(",")).sort().join(" ");

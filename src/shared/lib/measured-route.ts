@@ -5,7 +5,7 @@ import { gatesNamed } from "./gate-refs";
 import { gateNodes, gatesOnWay, halfOf, isInZone, routeGeometry, routeToArea, spotKnown, type AirportMapData, type RouteGeometry, type SegmentMode } from "./airport-map";
 import { closestOnSegment, distance, lengthOf, partOfLine, pointAlong, type Pt } from "./map-geometry";
 import { doorOnConcourse, walkGrid, type WalkGrid } from "./walkable";
-import { inSentence, lowerFirst, parseGate, rankingTier, routeTo, WALK_METERS_PER_MINUTE, type Origin, type Route, type RouteStep, type StepKind } from "./wayfinding";
+import { inSentence, lowerFirst, minutesForCautions, parseGate, rankingTier, routeTo, WALK_METERS_PER_MINUTE, wayKey, type Origin, type Route, type RouteStep, type StepKind } from "./wayfinding";
 
 type RouteStretch = [fromShare: number, toShare: number];
 
@@ -113,9 +113,7 @@ const SHORTEST_STEP_METERS = 15;
 const totalMinutes = (steps: readonly TimedStep[]) => steps.reduce((sum, s) => sum + s.exactMinutes, 0);
 const bothCautions = (a: string | undefined, b: string | undefined) => (a && b && a !== b ? `${a} ${b}` : (a ?? b));
 
-export function measureRoute(data: AirportMapData, nav: AirportNav, origin: Origin, lounge: Lounge): MeasuredRoute | null {
-  const route = routeTo(nav, origin, lounge);
-  if (!route) return null;
+function measureWay(data: AirportMapData, nav: AirportNav, origin: Origin, lounge: Lounge, route: Route): MeasuredRoute {
   const geo = routeGeometry(data, nav, origin, route, lounge);
   const approx = !spotKnown(data, nav, lounge);
   if (route.offLimits) return { lounge, route, geo, steps: [], minutes: route.minutes, meters: null, exactMinutes: Infinity, approx };
@@ -132,6 +130,25 @@ export function measureRoute(data: AirportMapData, nav: AirportNav, origin: Orig
   const hasWalkOffTheMap = steps.some((s) => s.by === "walk" && s.meters === undefined);
   const meters = approx || hasWalkOffTheMap ? null : steps.reduce((sum, s) => sum + (s.meters ?? 0), 0);
   return { lounge, route, geo, steps: inWholeMinutes(steps, minutes), minutes, meters, exactMinutes, approx };
+}
+
+const isMeasured = (m: MeasuredRoute) => m.steps.every((s) => s.span || s.kind === "security");
+const minutesAndCautions = (m: MeasuredRoute) => m.exactMinutes + minutesForCautions(m.route.links);
+
+const WORTH_ANOTHER_WAY_MINUTES = 1;
+
+export function measureRoute(data: AirportMapData, nav: AirportNav, origin: Origin, lounge: Lounge): MeasuredRoute | null {
+  const usual = routeTo(nav, origin, lounge);
+  if (!usual) return null;
+  const measured = measureWay(data, nav, origin, lounge, usual);
+  if (usual.offLimits || !isMeasured(measured)) return measured;
+  const otherWays = usual.links.flatMap((link) => {
+    const other = routeTo(nav, origin, lounge, [link]);
+    const isAsGood = other && !other.links.includes(link) && rankingTier(other) === rankingTier(usual);
+    return isAsGood ? [measureWay(data, nav, origin, lounge, other)] : [];
+  });
+  const quickest = otherWays.filter(isMeasured).sort((a, b) => minutesAndCautions(a) - minutesAndCautions(b))[0];
+  return quickest && minutesAndCautions(quickest) < minutesAndCautions(measured) - WORTH_ANOTHER_WAY_MINUTES ? quickest : measured;
 }
 
 function gatesAtBothEnds(data: AirportMapData, nav: AirportNav, origin: Origin, route: Route, lounge: Lounge): Set<string> {
@@ -252,7 +269,7 @@ function minutesToArea(data: AirportMapData, nav: AirportNav, origin: Origin, ro
   if (!byOrigin) minutesToAreas.set(data, (byOrigin = new WeakMap()));
   let byArea = byOrigin.get(origin);
   if (!byArea) byOrigin.set(origin, (byArea = new Map()));
-  const key = [route.zones[route.zones.length - 1], lounge.terminal, halfOf(lounge), Boolean(lounge.beforeSecurity)].join(" ");
+  const key = [wayKey(route), lounge.terminal, halfOf(lounge), Boolean(lounge.beforeSecurity)].join(" ");
   let minutes = byArea.get(key);
   if (minutes === undefined) {
     const area = routeToArea(data, nav, origin, route, lounge);
@@ -311,7 +328,7 @@ function directionLeaving(place: Pt, way: readonly Pt[], meters: number): Pt {
   return from(distance(nearest, place) <= RIGHT_BY_METERS ? nearest : place, leaves);
 }
 
-export function turnOutOfGate(grid: WalkGrid | null, gate: Pt, way: readonly Pt[], meters: number): Turn | null {
+function turnOutOfGate(grid: WalkGrid | null, gate: Pt, way: readonly Pt[], meters: number): Turn | null {
   const door = grid && doorOnConcourse(grid, gate);
   if (door) return turnFor(door.facing, directionLeaving(door.inside, way, meters));
   const start = way[0];
