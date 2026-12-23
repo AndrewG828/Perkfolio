@@ -1,4 +1,4 @@
-import type { Lounge } from "@/shared/data/types";
+import type { Lounge, LoungeNetwork } from "@/shared/data/types";
 import type { AirportNav, NavZone } from "@/shared/data/airport-nav";
 import { gateOf } from "./lounge-directory";
 import {
@@ -91,8 +91,10 @@ function loungeNameWords(l: Lounge): string[] {
   return tellingWords(l.name.replace(/\(gate \w+\)/i, "").replace(airportCodeAtEnd, ""));
 }
 
+const OPERATORS: Partial<Record<LoungeNetwork, string>> = { centurion: "amex", "amex-international": "amex", "admirals-club": "american admirals" };
+
 function loungeWords(l: Lounge): string[] {
-  const network = l.network === "centurion" ? "amex" : l.network.replace("-international", "");
+  const network = OPERATORS[l.network] ?? l.network;
   const words = [...loungeNameWords(l), ...tellingWords(network)];
   return words.includes("theclub") ? [...words, "club"] : words;
 }
@@ -122,6 +124,7 @@ function vocabularyAt(nav: AirportNav, lounges: readonly Lounge[]): AirportVocab
 
 const DESCRIBING = wordSet("satellite north south east west main central international domestic national schengen nonschengen great head new building");
 const TOO_VAGUE_ALONE = [...DESCRIBING, ...GENERIC_WORDS].filter((w) => w !== "satellite");
+const SAID_OF_MANY_LOUNGES = wordSet("club business first class air airline airlines airways");
 
 function isOrStartsOneOf(words: Iterable<string>, { word, mayBeUnfinished }: Word): boolean {
   const mayStartOne = word.length >= (mayBeUnfinished ? 3 : 4) && !DESCRIBING.has(word);
@@ -137,6 +140,7 @@ export function knowsWords(nav: AirportNav, text: string, lounges: readonly Loun
 
 const says = (t: Thing, word: string) => (t.kind === "word" ? t.word : t.kind === "name" ? t.type : null) === word;
 const isGeneric = (t: Thing) => t.kind === "word" && (GENERIC_WORDS.has(t.word) || (isTypeWord(t.word) && t.word !== "satellite"));
+const isSaidOfManyLounges = (t: Thing) => t.kind === "word" && isOrStartsOneOf(SAID_OF_MANY_LOUNGES, t);
 const isDescribing = (t: Thing) => t.kind === "word" && DESCRIBING.has(t.word);
 const isTooVagueAlone = (t: Thing) => t.kind === "word" && TOO_VAGUE_ALONE.some((w) => w === t.word || (t.mayBeUnfinished && w.startsWith(t.word)));
 
@@ -326,8 +330,10 @@ function placesBeforeSecurity(nav: AirportNav, zones: readonly ZoneFit[]): Place
 function loungePlaces(nav: AirportNav, lounges: readonly Lounge[], typed: readonly Thing[], meansLounge: boolean): PlaceMatch[] {
   return lounges.flatMap((l): PlaceMatch[] => {
     const words = loungeWords(l);
-    const rest = typed.filter((t) => t.kind !== "word" || !isOrStartsOneOf(words, t));
-    const wordsThatFit = typed.length - rest.length;
+    const itsWords = typed.filter((t) => t.kind === "word" && isOrStartsOneOf(words, t));
+    const isItsBrandSaid = itsWords.some((t) => !isSaidOfManyLounges(t));
+    const rest = typed.filter((t) => !itsWords.includes(t) && !(isItsBrandSaid && isSaidOfManyLounges(t)));
+    const wordsThatFit = itsWords.length;
     const zone = wordsThatFit ? zoneForLounge(nav, l) : null;
     if (!zone) return [];
     const fit = rest.every(isGeneric) ? 0 : zoneScore(zone, rest);
@@ -369,7 +375,7 @@ function gatesNumbersCouldBe(nav: AirportNav, typed: readonly Thing[]): PlaceMat
   return labels.flatMap((label) => nav.zones.flatMap((z) => gatesIn(nav, z, label, false).map((g) => gatePlace(nav, z, g, scoreOf(g)))));
 }
 
-const COMMON_IN_LOUNGES = wordSet("club business first class air airline airlines airways", ...DESCRIBING);
+const COMMON_IN_LOUNGES = new Set([...SAID_OF_MANY_LOUNGES, ...DESCRIBING]);
 
 function knownThings(here: AirportVocabulary, things: readonly Thing[]): Thing[] {
   const isKnown = (t: Thing) => isInPlaceNames(here, t) || isInLoungeNames(here, t);
