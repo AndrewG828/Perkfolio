@@ -57,6 +57,7 @@ const ROOM_FOR_CONTROLS = { top: 92, right: 58, bottom: 58, left: 22 };
 const ROOM_FOR_CONTROLS_NARROW = { ...ROOM_FOR_CONTROLS, right: 50, left: 12 };
 const CLOSEST_METERS = { airport: 500, way: 330, step: 240 };
 const SHORTEST_FOCUS_METERS = 8;
+const HELD_KEY_SHARE = 0.25;
 const TAP_REACH_METERS = 14;
 const AT_THE_LOUNGE_METERS = 60;
 const ASSUMED_HEIGHT_SCALE = 1.6;
@@ -539,23 +540,24 @@ export default function AirportMap3D(given: AirportMap3DProps) {
       return setPopup(null);
     }
     if (e.target !== e.currentTarget) return;
+    const share = e.repeat ? HELD_KEY_SHARE : 1;
     const pan = (right: number, up: number) =>
       nudge((v, f) => {
-        const px = f.height * 0.16;
+        const px = f.height * 0.16 * share;
         const mpp = metersPerPixel(v, f);
         const h = rad(v.heading);
         return clampView({ ...v, x: v.x + (right * Math.cos(h) + up * Math.sin(h)) * px * mpp, y: v.y + (right * Math.sin(h) - up * Math.cos(h)) * px * mpp });
       });
-    const tilt = (deg: number) => nudge((v) => ({ ...v, tilt: v.tilt + deg }));
-    const turn = (deg: number) => nudge((v, f) => turnAt(v, f, deg, ...freeCenter(f)));
+    const tilt = (deg: number) => nudge((v) => ({ ...v, tilt: v.tilt + deg * share }));
+    const turn = (deg: number) => nudge((v, f) => turnAt(v, f, deg * share, ...freeCenter(f)));
     const keys: Record<string, () => void> = {
       ArrowUp: () => (e.shiftKey && !flat ? tilt(-8) : pan(0, 1)),
       ArrowDown: () => (e.shiftKey && !flat ? tilt(8) : pan(0, -1)),
       ArrowLeft: () => (e.shiftKey ? turn(-15) : pan(-1, 0)),
       ArrowRight: () => (e.shiftKey ? turn(15) : pan(1, 0)),
-      "+": () => zoom(1 / 1.4),
-      "=": () => zoom(1 / 1.4),
-      "-": () => zoom(1.4),
+      "+": () => zoom(1.4 ** -share),
+      "=": () => zoom(1.4 ** -share),
+      "-": () => zoom(1.4 ** share),
       "0": refit,
     };
     const run = keys[e.key];
