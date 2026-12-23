@@ -50,7 +50,7 @@ const GATE_BY_NUMBER_ALONE = TERMINAL_BY_NUMBER_ALONE - CLEAR_LEAD;
 const GATE_BY_NUMBER_THEN_LETTER = TERMINAL_BY_NUMBER_ALONE - TOO_CLOSE_TO_CALL;
 const BEFORE_SECURITY = 20;
 const BEFORE_ANY_CHECKPOINT = 12;
-const LOUNGE_WHEN_NOT_SAID = 5;
+const LOUNGE_WHEN_NOT_SAID = 4;
 
 const GENERIC_WORDS = new Set(["terminal", "concourse", "pier", "hall"]);
 
@@ -336,16 +336,17 @@ function placesBeforeSecurity(nav: AirportNav, zones: readonly ZoneFit[]): Place
 }
 
 const pastItsSecurity = (nav: AirportNav, fit: ZoneFit): ZoneFit[] =>
-  isBeforeSecurity(fit.zone)
+  fit.zone.checkInOnly
     ? nav.zones.filter((zone) => !isBeforeSecurity(zone) && isConnected(nav, fit.zone.id, zone.id)).map((zone) => ({ ...fit, zone }))
     : [fit];
 
 function loungePlaces(nav: AirportNav, lounges: readonly Lounge[], typed: readonly Thing[], meansLounge: boolean): PlaceMatch[] {
-  return lounges.flatMap((l): PlaceMatch[] => {
+  const found = lounges.flatMap((l): { place: PlaceMatch; fitsEveryWord: boolean }[] => {
     const words = loungeWords(l);
     const itsWords = typed.filter((t) => t.kind === "word" && isOrStartsOneOf(words, t));
     const isItsBrandSaid = itsWords.some((t) => !isSaidOfManyLounges(t));
-    const rest = typed.filter((t) => !itsWords.includes(t) && !(isItsBrandSaid && isSaidOfManyLounges(t)));
+    const otherWords = typed.filter((t) => !itsWords.includes(t));
+    const rest = otherWords.filter((t) => !isItsBrandSaid || !isSaidOfManyLounges(t));
     const wordsThatFit = itsWords.length;
     const zone = wordsThatFit ? zoneForLounge(nav, l) : null;
     if (!zone) return [];
@@ -354,17 +355,18 @@ function loungePlaces(nav: AirportNav, lounges: readonly Lounge[], typed: readon
     const isLoungeInFull = loungeNameWords(l, "without subtitle").every((w) => typed.some((t) => t.kind === "word" && t.word === w));
     const gate = parseGate(gateOf(l) ?? "");
     const outside = l.beforeSecurity ? checkpointZone(nav, zone) : null;
-    return [
-      {
-        value: outside ? `landside:${outside.id}` : gate ? `@${zone.id}:${gate.label}` : `@${zone.id}`,
-        kind: "lounge",
-        title: `At ${l.name}`,
-        detail: l.location ? `${zone.name} · ${l.location}` : zone.name,
-        zone: zone.id,
-        score: meansLounge ? fit + FIT.word * wordsThatFit + (isLoungeInFull ? WHOLE_NAME_BONUS : 0) : LOUNGE_WHEN_NOT_SAID + CLEAR_LEAD * (wordsThatFit - 1),
-      },
-    ];
+    const place: PlaceMatch = {
+      value: outside ? `landside:${outside.id}` : gate ? `@${zone.id}:${gate.label}` : `@${zone.id}`,
+      kind: "lounge",
+      title: `At ${l.name}`,
+      detail: l.location ? `${zone.name} · ${l.location}` : zone.name,
+      zone: zone.id,
+      score: meansLounge ? fit + FIT.word * wordsThatFit + (isLoungeInFull ? WHOLE_NAME_BONUS : 0) : LOUNGE_WHEN_NOT_SAID + wordsThatFit,
+    };
+    return [{ place, fitsEveryWord: rest.length === otherWords.length }];
   });
+  const exact = found.filter((f) => f.fitsEveryWord);
+  return (exact.length ? exact : found).map((f) => f.place);
 }
 
 function loungesBeside(
