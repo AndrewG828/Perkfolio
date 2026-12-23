@@ -16,6 +16,7 @@ import {
   terminalsAt,
   type LoungeAccessGrant,
 } from "@/shared/lib/lounge-access";
+import { checkInFor } from "@/shared/lib/lounge-check-in";
 import { originGeometry } from "@/shared/lib/airport-map";
 import { rankMeasured, type MapStep } from "@/shared/lib/measured-route";
 import { checkpointZone, resolvePlace } from "@/shared/lib/place-search";
@@ -37,7 +38,6 @@ import { isoDate } from "@/shared/lib/dates";
 import { useHydrated } from "@/frontend/state/wallet-store";
 import { cn } from "@/shared/lib/format";
 import { AccessPicker, useAccessSelection } from "./access-picker";
-import { checkInFor } from "@/shared/lib/lounge-check-in";
 import { LoungeRow } from "./lounge-row";
 import { LoungeMap } from "./lounge-map";
 import { flightsOf, WayDetails, WayList, WayStrip, type LetsYouIn, type LoungeWay, type WayGroup } from "./lounge-ways";
