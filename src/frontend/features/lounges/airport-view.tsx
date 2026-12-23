@@ -292,8 +292,9 @@ function Visit({ code, nav, photo }: AirportViewProps) {
   };
   const showStep = (i: number | null) => {
     setStep(i);
-    const isMapCutOff = mapBox.current && mapBox.current.getBoundingClientRect().top < 0;
-    if (i !== null && isMapCutOff) mapBox.current?.scrollIntoView({ block: "nearest" });
+    const box = mapBox.current;
+    const isUnderHeader = box && box.getBoundingClientRect().top < parseFloat(getComputedStyle(box).scrollMarginTop);
+    if (i !== null && isUnderHeader) box.scrollIntoView({ block: "start" });
   };
 
   const rows: MapRow[] = nav
@@ -399,7 +400,7 @@ function Visit({ code, nav, photo }: AirportViewProps) {
                 locating={locating}
               />
             </div>
-            <div ref={mapBox} className="h-[min(50svh,470px)] min-h-[330px] scroll-mt-20 px-4 lg:[grid-area:1/2/3/3] lg:h-auto lg:min-h-0 lg:px-0 lg:[&>div]:rounded-l-none">
+            <div ref={mapBox} className="h-[min(50svh,470px)] min-h-[330px] scroll-mt-20 px-4 md:scroll-mt-28 lg:[grid-area:1/2/3/3] lg:h-auto lg:min-h-0 lg:px-0 lg:[&>div]:rounded-l-none">
               <LoungeMap
                 map={map}
                 nav={nav}

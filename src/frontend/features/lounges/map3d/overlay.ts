@@ -3,6 +3,8 @@ import { metersPerPixel, project, rad, type Frame, type View } from "./camera";
 import { WALL_HEIGHT } from "./geometry";
 
 const CELL_PX = 6;
+const GAP_BY_PANEL_PX = 5;
+const PANEL_INSET_PX = 12;
 
 export const TAKEN = { nothing: 0, way: 1, mark: 2, panel: 3 } as const;
 type TakenBy = (typeof TAKEN)[keyof typeof TAKEN];
@@ -22,6 +24,7 @@ export class Space {
   private cols: number;
   private rows: number;
   private taken: Uint8Array;
+  private panels: { left: number; top: number; right: number; bottom: number }[] = [];
 
   constructor(
     readonly width: number,
@@ -55,6 +58,21 @@ export class Space {
 
   take(left: number, top: number, w: number, h: number, by: TakenBy = TAKEN.mark) {
     for (const i of this.cells(left, top, w, h)) this.taken[i] = Math.max(this.taken[i], by);
+  }
+
+  takePanel(left: number, top: number, w: number, h: number) {
+    const [right, bottom] = [left + w, top + h];
+    this.take(left - GAP_BY_PANEL_PX, top - GAP_BY_PANEL_PX, w + 2 * GAP_BY_PANEL_PX, h + 2 * GAP_BY_PANEL_PX, TAKEN.panel);
+    this.panels.push({
+      left: left <= PANEL_INSET_PX ? 0 : left,
+      top: top <= PANEL_INSET_PX ? 0 : top,
+      right: right >= this.width - PANEL_INSET_PX ? this.width : right,
+      bottom: bottom >= this.height - PANEL_INSET_PX ? this.height : bottom,
+    });
+  }
+
+  isUnderPanel({ x, y }: Pixel): boolean {
+    return this.panels.some((p) => x >= p.left && x <= p.right && y >= p.top && y <= p.bottom);
   }
 
   takeLine(pts: readonly Pixel[], halfWidth: number, by: TakenBy) {
@@ -113,7 +131,7 @@ export function placeMarks(m: Marks, view: View, frame: Frame, space: Space): { 
 
   const footOf = ({ x, y, selected }: PinSpec): Pixel | null => {
     const g = project(view, frame, x, y);
-    const canBeSeen = inFrame(g, frame) && space.free(g.x - 2, g.y - 2, 4, 4, TAKEN.mark);
+    const canBeSeen = inFrame(g, frame) && !space.isUnderPanel(g);
     const pinCanBeSeen = selected && inFrame(g, frame, stem + 2 * PIN_R_SELECTED);
     return canBeSeen || pinCanBeSeen ? g : null;
   };
