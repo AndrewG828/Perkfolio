@@ -81,6 +81,7 @@ const allPairs = (ids: string[], mode: LinkMode, minutes: number, via?: string):
 const LISA_BACK = "This train runs outside the gates' security check, so allow time to clear security again on your way back.";
 const T5_TRANSIT_BACK = "Travelers report that the transit train back to the main building lets you off in arrivals, so walk.";
 const ARN_TRANSFER_BUS_RULES = "Only for flights within the Schengen area, about 5:30am to 10pm: press the button at the stop and the bus comes within 20 minutes.";
+const MCO_NEW_TRAINS = "These trains are being replaced: one runs by day, and shuttle buses run day and night.";
 const SIN_T4_SHUTTLE_RULES = "Only if your flight leaves in 3 hours or more. Connecting passengers must already be checked in through to their final destination. Staff check documents, and Terminal 4 passengers clear security again on the way back.";
 
 export const airportNav: Record<string, AirportNav> = {
@@ -458,12 +459,11 @@ export const airportNav: Record<string, AirportNav> = {
   },
   CVG: {
     zones: [
-      { id: "A", name: "Concourse A", gates: letters("A"), terminals: ["Concourse A"], checkpoint: "Main Terminal security" },
+      { id: "M", name: "Main Terminal", checkpoint: "Main Terminal security", checkInOnly: true },
+      { id: "A", name: "Concourse A", gates: letters("A"), terminals: ["Concourse A"] },
       { id: "B", name: "Concourse B", gates: letters("B"), terminals: ["Concourse B"] },
     ],
-    links: [
-      { a: "A", b: "B", mode: "train", minutes: 3, via: "underground train" },
-    ],
+    links: chain(["M", "A", "B"], "train", 2, "underground train"),
     landside: { how: "Everything at CVG is connected after security", minutes: 0 },
     note: "A train and a walkway run underground from security to Concourse A and on to Concourse B, about 6 minutes on foot all the way.",
   },
@@ -552,13 +552,19 @@ export const airportNav: Record<string, AirportNav> = {
   },
   MCO: {
     zones: [
-      { id: "1", name: "Airside 1", aliases: ["Terminal A", "Terminal B"], gates: numbers([1, 29]), terminals: ["Terminal A/B, Airside 1"], checkpoint: "security for gates 1–59" },
-      { id: "3", name: "Airside 3", aliases: ["Terminal A", "Terminal B"], gates: numbers([30, 59]), terminals: ["Terminal A/B, Airside 3"], checkpoint: "security for gates 1–59" },
-      { id: "2", name: "Airside 2", aliases: ["Terminal A", "Terminal B"], gates: numbers([100, 129]), checkpoint: "security for gates 70–129" },
-      { id: "4", name: "Airside 4", aliases: ["Terminal A", "Terminal B"], gates: numbers([70, 99]), terminals: ["Terminal A/B, Airside 4"], checkpoint: "security for gates 70–129" },
+      { id: "W", name: "Main Terminal, gates 1–59", aliases: ["Terminal A", "Terminal B", "West Hall"], alsoInBuildings: ["Terminal A", "Terminal B"], checkpoint: "security for gates 1–59", checkInOnly: true },
+      { id: "1", name: "Airside 1", aliases: ["Terminal A", "Terminal B"], gates: numbers([1, 29]), terminals: ["Terminal A/B, Airside 1"] },
+      { id: "3", name: "Airside 3", aliases: ["Terminal A", "Terminal B"], gates: numbers([30, 59]), terminals: ["Terminal A/B, Airside 3"] },
+      { id: "E", name: "Main Terminal, gates 70–129", aliases: ["Terminal A", "Terminal B", "East Hall"], alsoInBuildings: ["Terminal A", "Terminal B"], checkpoint: "security for gates 70–129", checkInOnly: true },
+      { id: "2", name: "Airside 2", aliases: ["Terminal A", "Terminal B"], gates: numbers([100, 129]) },
+      { id: "4", name: "Airside 4", aliases: ["Terminal A", "Terminal B"], gates: numbers([70, 99]), terminals: ["Terminal A/B, Airside 4"] },
       { id: "C", name: "Terminal C", aliases: ["South Terminal"], gates: [{ prefix: "", from: 230, to: 254 }, { prefix: "C", from: 230, to: 254 }], terminals: ["Terminal C"], checkpoint: "Terminal C security" },
     ],
     links: [
+      { a: "W", b: "1", mode: "train", minutes: 3, via: "Gate Link train" },
+      { a: "W", b: "3", mode: "train", minutes: 3, via: "Gate Link train" },
+      { a: "E", b: "2", mode: "train", minutes: 3, via: "Gate Link train", caution: MCO_NEW_TRAINS },
+      { a: "E", b: "4", mode: "train", minutes: 3, via: "Gate Link train", caution: MCO_NEW_TRAINS },
       {
         a: "1",
         b: "3",
@@ -573,10 +579,10 @@ export const airportNav: Record<string, AirportNav> = {
         mode: "train",
         minutes: 5,
         via: "Gate Link trains",
-        caution: "Change trains in the main terminal without leaving security. These trains are being replaced: one runs by day, and shuttle buses run day and night. While international flights are arriving this can be closed, and you'd have to go out and clear security again.",
+        caution: `Change trains in the main terminal without leaving security. ${MCO_NEW_TRAINS} While international flights are arriving this can be closed, and you'd have to go out and clear security again.`,
       },
     ],
-    landside: { how: "Walk across the main terminal to the other security checkpoint, or take the Terminal Link train to Terminal C", minutes: 10 },
+    landside: { how: "Walk across the main terminal to the other security checkpoint", minutes: 5, exceptFor: [{ zone: "C", how: "Terminal Link train", minutes: 10 }] },
     ownTerminalOnly: "security",
     note: "Gates 1–59, gates 70–129 and Terminal C are three separate security areas, and you can only go through security for the gates you're leaving from.",
   },

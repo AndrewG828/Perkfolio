@@ -89,7 +89,7 @@ test("\"before security\" alone gives every checkpoint, for the page to ask whic
 test("before security, at a terminal if they say which", () => {
   assert.equal(where("JFK", "terminal 4 security"), "Before security · Terminal 4 (main hall)");
   assert.equal(where("JFK", "check-in at terminal 1"), "Before security · Terminal 1");
-  assert.equal(where("DEN", "security"), "Before security · Jeppesen Terminal", "one checkpoint: that's the one");
+  assert.equal(where("DEN", "security"), "Jeppesen Terminal · before security", "one checkpoint: that's the one");
   assert.equal(first("JFK", "outside"), "landside");
   assert.equal(where("JFK", "terminal 4 after security"), "Terminal 4 (main hall)", "after security isn't before it");
 });
@@ -351,7 +351,10 @@ test("\"gate 16 Minute Suites\" is gate 16 next to the Minute Suites, not a 16-m
 
 test("a name two places share asks, and a lounge's \"Concourse H/J\" doesn't stand in for the place next door", () => {
   check("MIA", { "Terminal J": "@J", "concourse h": "@H" });
-  check("MCO", { "Terminal A": ["@1", "@3", "@2", "@4"], "Terminal B": ["@1", "@3", "@2", "@4"], "Terminal A gate 102": "102", "terminal a gate 40": "40", "Terminal B, Airside 4": "@4" });
+  const mainTerminalAndAirsides = ["landside:W", "@1", "@3", "landside:E", "@2", "@4"];
+  check("MCO", { "Terminal A": mainTerminalAndAirsides, "Terminal B": mainTerminalAndAirsides, "Terminal A gate 102": "102", "terminal a gate 40": "40", "Terminal B, Airside 4": "@4" });
+  check("MCO", { "main terminal": ["landside:W", "landside:E"], "terminal a before security": ["landside:W", "landside:E"], "checking in at terminal b": ["landside:W", "landside:E"] });
+  check("MCO", { "Main Terminal, gates 1–59": "landside:W", "Main Terminal, gates 70–129": "landside:E", "west checkpoint": "landside:W", "gate 5 before security": "landside:W", "airside 4, not through security yet": "landside:E" });
   check("YYZ", { T1: ["@1D", "@1E", "@1F"], "T1 departures": ["@1D", "@1E", "@1F"], "Terminal 3": ["@3A", "@3BC"], "Terminal 1 international": "@1E" });
   check("PHL", { "concourse B": "@B", "concourse C": "@C", "concourse E": "@E" });
   check("BOS", { "concourse C": "@C" });
@@ -412,6 +415,7 @@ test("a check-in hall is before security, and past security elsewhere can say wh
   check("HKG", { "Terminal 2": "landside:T2", "east hall": "@East" });
   const via = (code: string, id: string) => checkpointZone(airportNav[code], airportNav[code].zones.find((z) => z.id === id)!)?.id ?? null;
   assert.deepEqual([via("DEN", "J"), via("DEN", "A"), via("DEN", "B"), via("JFK", "8")], ["J", "J", null, "8"]);
+  assert.deepEqual(["1", "3", "2", "4", "C"].map((id) => via("MCO", id)), ["W", "W", "E", "E", "C"]);
 });
 
 test("Frankfurt's and Stockholm's split piers: a gate says which side, the pier's name alone asks", () => {
@@ -427,6 +431,7 @@ test("a word that only describes says too little alone, unless it's a place's wh
   check("JFK", { "main terminal": ["@4"], "great hall": [], "T4 main hall": "@4" });
   check("PDX", { "main hall": ["@C", "@B", "@D", "@E"], "south hall": "@C", "north hall": [] });
   check("DEN", { "great hall": "landside:J", "main terminal": "landside:J", hall: ["landside:J"] });
+  check("CVG", { "main terminal": "landside:M", "before security": "landside:M", "concourse b before security": "landside:M", "terminal a": "@A" });
   check("CDG", { schengen: ["@1S"], "non-schengen": ["@1"] });
   check("SEA", { north: ["@N"], "north satellite": "@N", "south security": ["landside:B", "landside:A"] });
   const withoutKindOrParentheses = (name: string) => name.toLowerCase().replace(/ \(.*\)| ?\b(?:terminal|concourse|hall|gates|departures)\b/g, "");
