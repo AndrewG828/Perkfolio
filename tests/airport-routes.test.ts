@@ -254,7 +254,8 @@ function placesToStart(data: AirportMapData, nav: AirportNav): { origin: Origin;
 function passedAt(line: Pt[], from: number, to: number, spots: { x: number; y: number }[]): number {
   for (let at = from; at <= to; at += 2) {
     const p = pointAt(line, at);
-    if (spots.some((g) => dist(p, [g.x, g.y]) < 30)) return at;
+    // (Looking every 2 m can miss the nearest point by 1 m: a gate 29.99 m from the line is 30.01 m from what's looked at.)
+    if (spots.some((g) => dist(p, [g.x, g.y]) < Math.hypot(30, 1))) return at;
   }
   return Infinity;
 }
@@ -372,9 +373,9 @@ for (const code of maps) {
     const walkLinks = new Set(nav.links.filter((l) => l.mode === "walk").map((l) => linkKey(l.a, l.b)));
     const limits = walkwayLimits(nav);
     const stations = nav.zones.flatMap((z) => trainStations(data, nav, z));
-    /** Meters of a polyline over the buildings' real outlines, but for its runs out of (or into) the buildings at its ends. */
-    const overBuildings = (pts: Pt[]) => {
-      const inside = pts.slice(1).flatMap((b, i) => along(pts[i], b).slice(1)).map(inOutline);
+    /** Meters of a polyline over the buildings' real outlines, but for ones it can go `through`, and its runs out of (or into) the buildings at its ends. */
+    const overBuildings = (pts: Pt[], through: (p: Pt) => boolean) => {
+      const inside = pts.slice(1).flatMap((b, i) => along(pts[i], b).slice(1)).map((p) => inOutline(p) && !through(p));
       const [lo, hi] = [inside.indexOf(false), inside.lastIndexOf(false)];
       return { over: lo < 0 ? 0 : 2 * inside.slice(lo, hi + 1).filter(Boolean).length, ends: 2 * (lo < 0 ? inside.length : lo + inside.length - 1 - hi) };
     };
@@ -412,7 +413,10 @@ for (const code of maps) {
             // A bus or a trip outside security keeps off the buildings between its stops; a walk never runs back over one
             // it leaves or meets (an arc past the lounge, or set off back over the walk to the exit), or turns straight
             // back to it.
-            const { over, ends } = overBuildings(s.pts);
+            // It can cross the terminal a public building is joined to, which you can walk through (Haneda's Airport
+            // Garden is behind Terminal 3).
+            const joined = route.zones.flatMap((id) => nav.zones.find((z) => z.id === id)?.outside ?? []);
+            const { over, ends } = overBuildings(s.pts, (p) => joined.some((id) => isInZone(data, nav, p, id)));
             assert.ok(over <= 40 && ends <= 80, `${where}: the ${s.mode} runs ${over} m over buildings (${ends} m getting out and in)`);
             // Nor over a runway, unless one is right between them.
             const [crossed, between] = [runwaysCrossed(data, s.pts), runwaysCrossed(data, [s.pts[0], s.pts[s.pts.length - 1]])];
