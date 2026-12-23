@@ -299,14 +299,15 @@ export default function AirportMap3D(given: AirportMap3DProps) {
     const now = latest.current;
     const f = frame.current;
     const card = cardEl.current;
-    const [from, to] = (stretch ?? [0, 1]).map((share) => share * e.routeLength);
+    const [from, endOfStep] = (stretch ?? [0, 1]).map((share) => share * e.routeLength);
+    const endsAtLounge = endOfStep > e.routeLength - AT_THE_LOUNGE_METERS;
+    const to = endsAtLounge ? e.routeLength : endOfStep;
     const path = stretch ? pathBetween(e.path, from, to) : e.path;
     const points: [number, number, number][] = path.map((p) => [p.x, p.z, p.y * ASSUMED_HEIGHT_SCALE]);
     const noWayToIt = !path.length && now.end && shown.current !== "airport";
     if (noWayToIt) for (const p of [now.geo?.start, now.end]) if (p) points.push([...p, 0]);
     if (!points.length) return airportView(now.data, now.nav, now.pins.map((p) => p.at), f, now.flat);
     const tooShortToAim = stretch && to - from < 10;
-    const endsAtLounge = to > e.routeLength - AT_THE_LOUNGE_METERS;
     return wayView(points, f, {
       card: card ? { right: card.offsetLeft + card.offsetWidth, bottom: card.offsetTop + card.offsetHeight } : { right: 0, bottom: 0 },
       flat: now.flat,

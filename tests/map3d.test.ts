@@ -141,6 +141,17 @@ test("the lounge's pin stands under the step card, however tall the card and sma
           }
 });
 
+test("with a short walk left, you stay on a small map together with the lounge", () => {
+  for (const [width, height, bottom] of [[356, 330, 133], [356, 330, 115], [286, 328, 133]])
+    for (const flat of [false, true])
+      for (const lounge of [[30, -40], [-45, 10], [5, 55], [0, -12], [-58, -8]] as Pt[]) {
+        const f: Frame = { width, height, pad: phone.pad };
+        const v = wayView([[0, 0, 0], [...lounge, 0]], f, { card: { right: width - 54, bottom }, flat, closest: 240, pin: lounge, pinHeight: 82 });
+        const you = project(v, f, 0, 0);
+        assert.ok(you.x > 0 && you.x < width - phone.pad.right && you.y > bottom && you.y < height - 36, `${width}x${height}${flat ? ", flat" : ""}, to ${lounge}: you at ${Math.round(you.x)},${Math.round(you.y)}`);
+      }
+});
+
 test("a route is turned so you're at the bottom and the lounge is above you", () => {
   for (const f of [wide, phone])
     for (const deg of [0, 45, 90, 135, 180, 225, 270, 315]) {
