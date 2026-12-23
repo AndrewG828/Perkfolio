@@ -13,6 +13,9 @@ const KIND_ICON = { gate: Plane, zone: MapPin, landside: DoorOpen, lounge: Armch
 /** How long to wait after a keystroke before showing the lounges near what's typed so far. */
 const PAUSE = 450;
 
+/** The most places offered at once: Paris's Terminal 2 has nine halls. */
+const MOST_PLACES = 9;
+
 export interface Locating {
   /** The browser can say where it is. */
   available: boolean;
@@ -64,7 +67,7 @@ export function PlacePicker({
   const [open, setOpen] = useState(false);
   const [active, setActive] = useState(-1);
   // Everywhere there is until something is typed, then the best few.
-  const places = useMemo(() => (text?.trim() ? findPlaces(nav, text, lounges).slice(0, 9) : allPlaces(nav)), [nav, text, lounges]);
+  const places = useMemo(() => (text?.trim() ? findPlaces(nav, text, lounges).slice(0, MOST_PLACES) : allPlaces(nav)), [nav, text, lounges]);
   const shown = text ?? label ?? value;
   // While typing, the first suggestion is what Enter picks.
   const at = active >= 0 ? active : text?.trim() ? 0 : -1;
@@ -110,7 +113,7 @@ export function PlacePicker({
   const whichSecurity = text === null && result.ok && result.origin.kind === "landside" && !result.origin.zone && nearestNeedsOrigin(nav);
   const asking = text === null && (whichSecurity || (!result.ok && result.reason !== "empty"));
   // What it could be, one tap each: gates by their terminals when it's one gate in several.
-  const could = !asking ? [] : whichSecurity ? findPlaces(nav, "before security", lounges).filter((p) => p.zone) : findPlaces(nav, value, lounges).slice(0, 6);
+  const could = !asking ? [] : whichSecurity ? findPlaces(nav, "before security", lounges).filter((p) => p.zone) : findPlaces(nav, value, lounges).slice(0, MOST_PLACES);
   const oneGate = could.length > 1 && could.every((p) => p.kind === "gate" && p.title === could[0].title);
   const chips = could.length
     ? could.map((p) => ({ value: p.value, text: oneGate || whichSecurity ? p.detail : p.kind === "gate" ? `${p.title} · ${p.detail}` : p.title }))

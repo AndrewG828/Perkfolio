@@ -501,8 +501,8 @@ export const airportNav: Record<string, AirportNav> = {
   DTW: {
     zones: [
       { id: "A", name: "Concourse A", aliases: ["McNamara Terminal"], gates: letters("A"), terminals: ["McNamara Terminal, Concourse A"], checkpoint: "McNamara Terminal security" },
-      { id: "B", name: "Concourse B", aliases: ["McNamara Terminal, Concourse B"], gates: letters("B") },
-      { id: "C", name: "Concourse C", aliases: ["McNamara Terminal, Concourse C"], gates: letters("C"), terminals: ["McNamara Terminal, Concourse C"] },
+      { id: "B", name: "Concourse B", aliases: ["McNamara Terminal", "McNamara Terminal, Concourse B"], gates: letters("B") },
+      { id: "C", name: "Concourse C", aliases: ["McNamara Terminal", "McNamara Terminal, Concourse C"], gates: letters("C"), terminals: ["McNamara Terminal, Concourse C"] },
       { id: "D", name: "Evans Terminal", aliases: ["North Terminal", "Concourse D", "Warren Cleage Evans Terminal"], gates: letters("D"), terminals: ["Concourse D"], checkpoint: "Evans Terminal security" },
     ],
     links: [
@@ -542,9 +542,9 @@ export const airportNav: Record<string, AirportNav> = {
     zones: [
       { id: "A", name: "Terminal 1, A gates", aliases: ["Concourse A", "Mauka Concourse", "Interisland Terminal"], gates: letters("A"), terminals: ["Terminal 1"], checkpoint: "Terminal 1 security" },
       { id: "B", name: "Terminal 1, B gates", aliases: ["Terminal 1", "Concourse B"], gates: letters("B"), checkpoint: "Terminal 1 security" },
-      { id: "C", name: "Terminal 2, C gates", aliases: ["Concourse C", "Ewa Concourse"], gates: letters("C"), checkpoint: "Terminal 2 security" },
-      { id: "E", name: "Terminal 2, D–F gates", aliases: ["Concourse D", "Concourse E", "Concourse F", "Central Concourse"], gates: letters("D", "E", "F"), terminals: ["Terminal 2"], checkpoint: "Terminal 2 security" },
-      { id: "G", name: "Terminal 2, G gates", aliases: ["Concourse G", "Diamond Head Concourse"], gates: letters("G"), checkpoint: "Terminal 2 security" },
+      { id: "C", name: "Terminal 2, C gates", aliases: ["Terminal 2", "Concourse C", "Ewa Concourse"], gates: letters("C"), checkpoint: "Terminal 2 security" },
+      { id: "E", name: "Terminal 2, D–F gates", aliases: ["Terminal 2", "Concourse D", "Concourse E", "Concourse F", "Central Concourse"], gates: letters("D", "E", "F"), terminals: ["Terminal 2"], checkpoint: "Terminal 2 security" },
+      { id: "G", name: "Terminal 2, G gates", aliases: ["Terminal 2", "Concourse G", "Diamond Head Concourse"], gates: letters("G"), checkpoint: "Terminal 2 security" },
     ],
     links: [
       { a: "A", b: "B", mode: "walk", minutes: 2 },

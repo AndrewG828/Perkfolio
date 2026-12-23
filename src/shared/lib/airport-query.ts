@@ -25,7 +25,7 @@ const list = (words: string) => new Set(words.split(" "));
 /** Words in airports' names that don't say which airport it is. */
 const COMMON = list("international airport regional metropolitan county city north south east west northern southern central united states");
 /** Words in the names of many places, so one of them alone doesn't say which airport it is either. */
-const SHARED = list("san las los la del fort port saint new salt lake john paul george charles jackson wayne smith marshall douglas stevens kentucky");
+const SHARED = list("san las los la del fort port saint new ny salt lake john paul george charles jackson wayne smith marshall douglas stevens kentucky");
 /** Before one of these, "international" is the terminal's: "Boston international departures". */
 const PLACE_WORDS = list("departures arrivals hall check checkin security");
 
@@ -37,10 +37,58 @@ const WRITTEN: [string, string][] = [
   ["ft", "fort"],
   ["intl", "international"],
   ["la guardia", "laguardia"],
+  ["la gaurdia", "laguardia"],
   ["o hare", "ohare"],
   ["sea tac", "seatac"],
   ["tbit", "lax tbit"],
   ["tom bradley", "lax tom bradley"],
+];
+
+/** What people write after a city: its state or province, by the airports in it. */
+const STATES: Record<string, string> = {
+  "alaska, ak": "ANC",
+  "arizona, az": "PHX",
+  "california, ca": "LAX SAN SFO SJC SMF",
+  "colorado, co": "DEN",
+  "connecticut, ct": "BDL",
+  "florida, fl": "MCO MIA",
+  "georgia, ga": "ATL",
+  "hawaii, hi": "HNL",
+  "illinois, il": "ORD",
+  "kentucky, ky, ohio, oh": "CVG",
+  "maryland, md": "BWI",
+  "massachusetts, ma": "BOS",
+  "michigan, mi": "DTW",
+  "minnesota, mn": "MSP",
+  "nevada, nv": "LAS",
+  "new jersey, nj": "EWR",
+  "new york, ny": "JFK LGA",
+  "north carolina, nc": "CLT",
+  "ontario": "YYZ",
+  "oregon, or": "PDX",
+  "pennsylvania, pa": "PHL",
+  "texas, tx": "AUS DFW IAH",
+  "utah, ut": "SLC",
+  "virginia, va": "DCA IAD",
+  "washington, wa": "SEA",
+};
+/** Its country, as people write it besides the name in our list. */
+const COUNTRIES: Record<string, string> = {
+  "United States": "usa, us",
+  "United Kingdom": "uk, england",
+  "United Arab Emirates": "uae",
+  Netherlands: "holland",
+  // What's left of its name once the city is read.
+  "Hong Kong SAR": "sar, china",
+};
+
+/** A state or country before one of these is an airline: "Anchorage Alaska Lounge", "Tokyo Japan Airlines". */
+const AFTER_AIRLINE = list("lounge airlines airways air");
+/** What may follow an airport's name: its state, then its country. */
+const regionsOf = (a: Airport): string[] => [
+  ...Object.entries(STATES).flatMap(([names, codes]) => (codes.includes(a.code) ? names.split(", ") : [])),
+  a.country,
+  ...(COUNTRIES[a.country]?.split(", ") ?? []),
 ];
 
 const wordsOf = (text: string): string[] =>
@@ -56,7 +104,11 @@ interface Names {
   words: Set<string>;
   /** What it's searched by together with the airports nearby ("nyc", "bay area"), and its place among them. */
   areas: { words: string[]; place: number }[];
+  /** What may follow its name: its state, then its country. */
+  regions: string[][];
 }
+/** The areas people search for several airports at once, with a short form of their own. */
+const AREAS = { ...METRO_AIRPORTS, ny: METRO_AIRPORTS.nyc };
 const cache = new WeakMap<Airport, Names>();
 function namesOf(a: Airport): Names {
   let n = cache.get(a);
@@ -65,7 +117,8 @@ function namesOf(a: Airport): Names {
       codes: new Set([a.code.toLowerCase(), NICKNAMES[a.code]].filter(Boolean)),
       city: wordsOf(a.city),
       words: new Set(wordsOf(`${a.city} ${a.name}`)),
-      areas: Object.entries(METRO_AIRPORTS).flatMap(([area, codes]) => (codes.includes(a.code) ? { words: area.split(" "), place: codes.indexOf(a.code) } : [])),
+      areas: Object.entries(AREAS).flatMap(([area, codes]) => (codes.includes(a.code) ? { words: area.split(" "), place: codes.indexOf(a.code) } : [])),
+      regions: regionsOf(a).map((r) => clean(r).split(" ")),
     };
     cache.set(a, n);
   }
@@ -122,6 +175,12 @@ function hitFor(tokens: readonly string[], airport: Airport, cities: ReadonlySet
     place = area.place;
   }
   if (!used.size) return null;
+  // "Austin, TX", "Paris, France".
+  for (const region of names.regions) {
+    const next = Math.max(...used) + 1;
+    const isThere = region.every((w, j) => tokens[next + j] === w) && !AFTER_AIRLINE.has(tokens[next + region.length]);
+    if (isThere) region.forEach((_, j) => used.add(next + j));
+  }
 
   const typed = [...used].map((i) => tokens[i]);
   const telling = typed.filter((t) => !COMMON.has(t));
@@ -163,27 +222,30 @@ function hitsFor(tokens: readonly string[], airports: readonly Airport[]): Hit[]
 
 /** The airports what was typed could name, best first, each with the words left over. */
 export function splitAirportQuery(text: string, airports: readonly Airport[]): AirportQuery[] {
-  const typed = wordsOf(text);
-  const respelled = corrected(typed, airports);
+  let tokens = wordsOf(text);
+  let hits = hitsFor(tokens, airports);
   // As typed, "san fransisco" could only be San Diego's code, so then a better spelling counts.
-  const tokens = hitsFor(typed, airports).some((h) => !h.beside) || !hitsFor(respelled, airports).some((h) => !h.beside) ? typed : respelled;
-  const hits = hitsFor(tokens, airports);
+  if (!hits.some((h) => !h.beside)) {
+    const respelled = corrected(tokens, airports);
+    const better = hitsFor(respelled, airports);
+    if (better.some((h) => !h.beside)) [tokens, hits] = [respelled, better];
+  }
   const used = new Set(hits.flatMap((h) => h.used));
   const rest = tokens.filter((_, i) => !used.has(i));
   return hits.map(({ airport, beside }) => ({ airport, rest: rest.every(isSmall) ? "" : rest.join(" "), ...(beside && { beside }) }));
 }
 
-/** Airports whose code, name, city or country has what was typed in it: the exact code first, then the starts of names. */
+/** Airports whose code, name, city, state or country has what was typed in it: the exact code first, then the starts of names. */
 export function airportsMatching(text: string, airports: readonly Airport[]): Airport[] {
   const typed = [...new Set([clean(text), wordsOf(text).join(" ")])].filter(Boolean);
   const rank = (a: Airport, q: string): number => {
-    const { codes, city } = namesOf(a);
-    const all = ` ${[...codes, clean(`${a.city} ${a.name} ${a.country}`)].join(" ")}`;
+    const { codes, city, regions } = namesOf(a);
+    const names = clean(`${a.city} ${a.name}`);
     if (codes.has(q)) return 0;
     if (` ${a.code.toLowerCase()} ${city.join(" ")}`.includes(` ${q}`)) return 1;
-    if (all.includes(` ${q}`)) return 2;
-    // "Port" is in every "airport", which says nothing.
-    return all.replaceAll("airport", "").includes(q) ? 3 : 4;
+    if (` ${[...codes, names, ...regions.flat()].join(" ")}`.includes(` ${q}`)) return 2;
+    // "Port" is in every "airport", and two letters are in many names, which says nothing.
+    return q.length > 2 && names.replaceAll("airport", "").includes(q) ? 3 : 4;
   };
   return airports
     .map((a) => ({ a, at: Math.min(4, ...typed.map((q) => rank(a, q))) }))
@@ -204,7 +266,8 @@ export interface AirportResult {
 export function searchResults(text: string, airports: readonly Airport[], terminals: typeof AirportPlaces | null): AirportResult[] {
   const split = splitAirportQuery(text, airports)
     .filter(({ airport, beside }) => !beside || !terminals || terminals.isPlaceWord(airport.code, beside))
-    .map((s) => ({ ...s, places: (s.rest && terminals?.placesAt(s.airport.code, s.rest)) || [] }))
+    // Here the airport itself is what to choose when none of the places that fit is the one they mean.
+    .map((s) => ({ ...s, places: ((s.rest && terminals?.placesAt(s.airport.code, s.rest)) || []).filter((p) => !p.isOther) }))
     // "New York terminal B" is at LaGuardia before it's at JFK.
     .sort((a, b) => (b.places[0]?.score ?? 0) - (a.places[0]?.score ?? 0));
   // A few for each, but every one that fits as well as the first: Paris has nine halls in Terminal 2.
