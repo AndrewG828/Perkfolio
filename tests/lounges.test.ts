@@ -45,6 +45,16 @@ test("big airports all have at least five lounges", () => {
   for (const a of bigAirports) assert.ok(lounges.filter((l) => l.airportCode === a.code).length >= 5, a.code);
 });
 
+test("the big airports are the U.S. ones first, each by how many lounges they have", () => {
+  const abroadFrom = bigAirports.findIndex((a) => a.country !== "United States");
+  const [home, abroad] = [bigAirports.slice(0, abroadFrom), bigAirports.slice(abroadFrom)];
+  assert.ok(abroad.every((a) => a.country !== "United States"));
+  for (const list of [home, abroad]) {
+    const counts = list.map((a) => lounges.filter((l) => l.airportCode === a.code).length);
+    assert.deepEqual(counts, [...counts].sort((a, b) => b - a));
+  }
+});
+
 test("closed lounges aren't counted, ranked or offered as the nearest, and say until when", async () => {
   const { isClosed, closedLabel, openToCards } = await import("../src/shared/lib/lounge-access");
   const plat = [card("amex-platinum")];
