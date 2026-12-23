@@ -1,12 +1,14 @@
 import type { Lounge } from "@/shared/data/types";
 import type { AirportNav, NavZone } from "@/shared/data/airport-nav";
-import { parseGate, resolveOrigin, zoneForLounge, zonesForGate, type OriginResult, type ParsedGate } from "./wayfinding";
 import { gateOf } from "./lounge-directory";
+import { clean, isSmall, isType, nameWords, readName, readPlace, withoutGates, type Here, type Name, type Thing, type Word } from "./place-words";
+import { parseGate, resolveOrigin, zoneForLounge, zonesForGate, type OriginResult, type ParsedGate } from "./wayfinding";
 
 /**
  * "Where are you?" in the traveler's own words: "Terminal 4", "T4", "gate B22", "concourse c near gate 12", "TBIT",
- * "before security at terminal 1", "at the Centurion Lounge". Each match says what it is and holds the value the page
- * keeps in `?from=`, so a shared link means the same place.
+ * "before security at terminal 1", "at the Centurion Lounge". place-words.ts reads the words, and this finds the places
+ * at an airport that fit them. Each match says what it is and holds the value the page keeps in `?from=`, so a shared
+ * link means the same place.
  */
 
 export interface PlaceMatch {
@@ -17,193 +19,207 @@ export interface PlaceMatch {
   /** What tells it apart: the terminal a gate is in, the checkpoint you'd clear. */
   detail: string;
   zone?: string;
+  /** Only ranks the matches of one search. One that's 3 ahead is clearly the place (`clearWinner`). */
   score: number;
 }
 
-type TypeWord = "terminal" | "concourse" | "pier" | "satellite" | "gate";
-interface Pair {
-  type: TypeWord | null;
-  des: string;
-}
-interface Query {
-  /** "Terminal 4", "concourse B", or a bare "B" / "4" (no type). */
-  pairs: Pair[];
-  gate: { label: string; explicit: boolean } | null;
-  /** Type words with nothing after them ("terminal", "satellite"). */
-  types: TypeWord[];
-  words: string[];
-  landside: boolean;
-}
+/** What a gate that was typed counts, on top of how well its place fits. */
+const GATE = 24;
+/** What places count that each fit only a part of what was typed: the same, so the page asks which part is right. */
+const EITHER = 8;
+/** What gate 5 counts for a bare "5": clearly less than Terminal 5 (11), where there is one. */
+const BARE_NUMBER = 8;
 
-const NUMBER_WORDS: Record<string, string> = { one: "1", two: "2", three: "3", four: "4", five: "5", six: "6", seven: "7", eight: "8", nine: "9" };
-const TYPE_WORDS: Record<string, TypeWord> = {
-  terminal: "terminal",
-  terminals: "terminal",
-  term: "terminal",
-  tml: "terminal",
-  trml: "terminal",
-  concourse: "concourse",
-  concourses: "concourse",
-  conc: "concourse",
-  con: "concourse",
-  pier: "pier",
-  piers: "pier",
-  satellite: "satellite",
-  sat: "satellite",
-  gate: "gate",
-  gates: "gate",
-  gt: "gate",
-};
-const FILLER = new Set(
-  "i im ive am at in the my is on near nearby by beside next to close around here currently now right just of off standing sitting waiting from located inside area side and or with for go going get closest nearest lounge lounges by airport where what m past after through airside post cleared already".split(" "),
-);
-/** Words that put you before security, unless they follow "after", "past" or "through". */
-const LANDSIDE =
-  /\b(before|pre|not (?:yet )?(?:through|past)|haven ?t cleared|outside|landside|check ?in|checkin|check in desks?|curb|curbside|kerb|drop ?off|dropoff|pick ?up|ticketing|ticket counters?|ticket hall|lobby|entrance|front doors?|bag(?:gage)? claim|bag(?:gage)? drop|arrivals|parking|garage|taxi|uber|lyft|rideshare|train station|subway|airtrain|public side)\b/;
-const SECURITY = /\b(security|tsa|checkpoint|check ?point|pre ?check|clear lane|screening)\b/g;
-const AIRSIDE = /\b(after|past|through|cleared|post|airside|beyond)\b/;
-
-const clean = (s: string) =>
-  s
-    .toLowerCase()
-    .normalize("NFD")
-    .replace(/[\u0300-\u036f’']/g, "")
-    .replace(/&/g, " and ")
-    .replace(/[^a-z0-9]+/g, " ")
-    .trim();
-
-/** Splits text into the pieces a place is named by. */
-export function readPlace(text: string): Query {
-  let s = clean(text);
-  const airside = AIRSIDE.test(s);
-  const hasSecurity = s.search(SECURITY) >= 0;
-  // "outside gate B22" is a place by the gate; "outside" alone, or "outside security", is before security.
-  const outsideGate = /\boutside (?:of )?(?:gate|the gate|[a-z]{0,2} ?\d)/.test(s);
-  const landside = !airside && ((LANDSIDE.test(s) && !outsideGate) || hasSecurity);
-  s = s
-    .replace(SECURITY, " ")
-    .replace(new RegExp(LANDSIDE.source, "g"), (w) => (landside || w === "outside" ? " " : w))
-    .replace(/\s+/g, " ")
-    .trim();
-  const tokens = s
-    .split(" ")
-    .filter(Boolean)
-    .map((t) => NUMBER_WORDS[t] ?? t);
-  const q: Query = { pairs: [], gate: null, types: [], words: [], landside };
-  /** The gate so far is only the "T2" of a terminal, so a number after it is the gate ("T2 81"). */
-  let half = false;
-  const isDes = (t: string | undefined) => t !== undefined && /^(?:[a-z]|\d{1,3}[a-z]?|[a-z]\d{1,3}[a-z]?)$/.test(t);
-  for (let i = 0; i < tokens.length; i++) {
-    const t = tokens[i];
-    const next = tokens[i + 1];
-    const only = tokens.length === 1;
-    // A type word, whole or half typed ("term", "conco").
-    const type = TYPE_WORDS[t] ?? (t.length >= 3 && i === tokens.length - 1 ? (["terminal", "concourse", "satellite", "gate"] as const).find((w) => w.startsWith(t)) : undefined);
-    if (type === "gate") {
-      // "gate b22", "gate b 22", "gate 22".
-      if (/^[a-z]{1,2}$/.test(next ?? "") && /^\d{1,3}[a-z]?$/.test(tokens[i + 2] ?? "") && !TYPE_WORDS[next!]) {
-        q.gate = { label: next! + tokens[i + 2], explicit: true };
-        i += 2;
-      } else if (/^[a-z]{0,2}\d{1,3}[a-z]?$/.test(next ?? "")) {
-        q.gate = { label: next!, explicit: true };
-        i++;
-      } else if (/^[a-z]$/.test(next ?? "")) {
-        q.pairs.push({ type: null, des: next! });
-        i++;
-      } else if (q.pairs.length === 0 && !next) q.types.push("gate");
-      continue;
-    }
-    if (type) {
-      if (isDes(next) && next !== undefined) {
-        // "terminal a west" keeps its last word as a word; "terminal 2e" is a name of its own.
-        q.pairs.push({ type, des: next });
-        i++;
-      } else if (q.pairs.some((p) => p.type === null)) q.pairs.find((p) => p.type === null)!.type = type;
-      else q.types.push(type);
-      continue;
-    }
-    // "T4" or "t 4": Terminal 4, or gate T4 where there's a Concourse T (Atlanta).
-    const t4 = /^t(\d{1,2}[a-z]?)$/.exec(t === "t" && /^\d{1,2}[a-z]?$/.test(next ?? "") ? t + next : t);
-    if (t4) {
-      q.pairs.push({ type: "terminal", des: t4[1] });
-      if (!q.gate) {
-        q.gate = { label: `t${t4[1]}`, explicit: false };
-        half = true;
-      }
-      if (t === "t") i++;
-      continue;
-    }
-    if (/^[a-z]{1,2}\d{1,3}[a-z]?$/.test(t)) {
-      q.gate = { label: t, explicit: true };
-      continue;
-    }
-    if (/^[a-z]$/.test(t) && /^\d{1,3}[a-z]?$/.test(next ?? "") && !(t === "a" && i > 0 && !TYPE_WORDS[tokens[i - 1]] && FILLER.has(tokens[i - 1]))) {
-      q.gate = { label: t + next, explicit: true };
-      i++;
-      continue;
-    }
-    if (/^\d{1,3}[a-z]?$/.test(t)) {
-      if (t.length <= 2 || /[a-z]$/.test(t)) q.pairs.push({ type: null, des: t });
-      if (!q.gate || half) q.gate = { label: t, explicit: false };
-      half = false;
-      continue;
-    }
-    if (/^[a-z]$/.test(t)) {
-      // "a" is usually just a word, but "a gates" and a lone "a" are Concourse A.
-      if (t !== "a" || only || TYPE_WORDS[next ?? ""]) q.pairs.push({ type: null, des: t });
-      continue;
-    }
-    if (!FILLER.has(t)) q.words.push(t);
-  }
-  return q;
-}
+/** What kind of place a name is, which people leave out: "north" for the North Terminal. */
+const KINDS = new Set(["terminal", "concourse", "pier", "hall"]);
 
 interface ZoneName {
-  pairs: Pair[];
+  names: Name[];
   words: string[];
-  /** The whole name is one pair ("Terminal 4"), so asking for that pair means exactly this. */
-  exact: boolean;
+  /**
+   * The letters in it needn't be this place's: one in a lounge's "Concourse H/J" is the zone next door, and a building
+   * called "Preembarque C" isn't Terminal C.
+   */
+  loose: boolean;
 }
+const isLoose = (text: string, { names, words }: { names: Name[]; words: string[] }) =>
+  /\w\/\w/.test(text) || (names.some((x) => x.type === null) && words.some((w) => !KINDS.has(w)));
+
+/** With what's in parentheses and without, as that only explains: "Main terminal (Schengen)" is "Main terminal" to people. */
+const bothWays = (text: string) => (text.includes(" (") ? [text, text.replace(/ \(.*\)/, "")] : [text]);
 
 const zoneNames = new WeakMap<NavZone, ZoneName[]>();
 function namesOf(z: NavZone): ZoneName[] {
   let names = zoneNames.get(z);
   if (!names) {
-    names = [z.name, ...(z.terminals ?? []), ...(z.aliases ?? [])].map((n) => {
-      const q = readPlace(n);
-      return { pairs: q.pairs, words: [...q.words, ...q.types], exact: q.pairs.length === 1 && !q.words.length };
-    });
+    const own = [z.name, ...(z.aliases ?? [])].flatMap(bothWays);
+    const others = (z.terminals ?? []).flatMap(bothWays).filter((n) => !own.includes(n));
+    names = [
+      ...own.map((n) => ({ ...readName(n), loose: false })),
+      ...others.map((n) => ({ ...readName(n), loose: isLoose(n, readName(n)) })),
+    ];
     zoneNames.set(z, names);
   }
   return names;
 }
 
-/** How well a zone fits what was typed (0: it doesn't). */
-function zoneScore(z: NavZone, q: Query): number {
-  const names = namesOf(z);
-  const prefixes = new Set((z.gates ?? []).map((r) => r.prefix.toLowerCase()).filter(Boolean));
-  let score = 0;
-  for (const p of q.pairs) {
-    const same = names.filter((n) => n.pairs.some((x) => x.des === p.des && (p.type === null || x.type === p.type || x.type === null)));
-    if (same.length) score += (p.type ? 10 : 8) + (same.some((n) => n.exact) ? 3 : 0) + (z.id.toLowerCase() === p.des ? 1 : 0);
-    // Terminals and concourses get mixed up ("terminal B" for Denver's Concourse B).
-    else if (z.id.toLowerCase() === p.des || prefixes.has(p.des) || names.some((n) => n.pairs.some((x) => x.des === p.des))) score += 6;
-    else return 0;
-  }
-  for (const t of q.types) {
-    if (names.some((n) => n.pairs.some((p) => p.type === t) || n.words.includes(t))) score += 2;
-    else return 0;
-  }
-  let missed = 0;
-  for (const w of q.words) {
-    const hit = names.some((n) => n.words.includes(w)) ? 6 : w.length >= 2 && names.some((n) => n.words.some((x) => x.startsWith(w))) ? 5 : 0;
-    if (hit) score += hit;
-    else missed++;
-  }
-  return score > 0 ? Math.max(0, score - 4 * missed) : 0;
+const tellingWords = (text: string) => nameWords(text).filter((w) => !isSmall(w) && !isType(w));
+/** The words of a lounge's name, without the gate or the airport's code that some have in it ("The Club ATL"). */
+const loungeName = (l: Lounge) => tellingWords(l.name.replace(/\(gate \w+\)/i, "").replace(new RegExp(` ${l.airportCode}$`), ""));
+/** All the words it goes by: its network's too, "amex" for the Centurion Lounge, and "club" for The Club. */
+function loungeWords(l: Lounge): string[] {
+  const words = [...loungeName(l), ...tellingWords(l.network === "centurion" ? "amex" : l.network.replace("-international", ""))];
+  return words.includes("theclub") ? [...words, "club"] : words;
 }
 
-const gateTitle = (g: ParsedGate) => `Gate ${g.label}`;
+/** What the places at an airport are called, for reading what was typed. */
+function hereAt(nav: AirportNav, lounges: readonly Lounge[]): Here {
+  const all = nav.zones.flatMap(namesOf);
+  const written = nav.zones.flatMap((z) => [z.name, ...(z.aliases ?? [])].map(nameWords));
+  // "E" is Hartford's East concourse, whose gates only have numbers.
+  const letterIds = nav.zones.map((z) => z.id.toLowerCase()).filter((id) => /^[a-z]$/.test(id));
+  const halls = all.flatMap((n) => {
+    const [numbers, letters] = [/^\d$/, /^[a-z]$/].map((kind) => n.names.map((x) => x.des).filter((des) => kind.test(des)));
+    return n.loose ? [] : numbers.flatMap((number) => letters.map((letter) => number + letter));
+  });
+  return {
+    names: new Set([...all.flatMap((n) => n.names.map((x) => x.des)), ...letterIds]),
+    halls: new Set(halls),
+    prefixes: new Set(nav.zones.flatMap((z) => (z.gates ?? []).map((r) => r.prefix.toLowerCase()))),
+    words: new Set(all.flatMap((n) => n.words)),
+    afterA: new Set(written.flatMap((words) => words.filter((_, i) => words[i - 1] === "a"))),
+    lounges: new Set(lounges.flatMap(loungeWords)),
+  };
+}
+
+/** Whether a typed word is one of these, or the start of one: "brad" while it's being typed, "jepp terminal". */
+const isOneOf = (words: Iterable<string>, { word, last }: Word) => [...words].some((w) => w === word || (word.length >= (last ? 2 : 4) && w.startsWith(word)));
+/** Whether what was typed is in a place's name at the airport, or in a lounge's. */
+const isInPlaces = (here: Here, t: Thing) => t.kind !== "word" || isType(t.word) || isOneOf(here.words, t);
+const isInLounges = (here: Here, t: Thing) => t.kind === "word" && isOneOf(here.lounges, t);
+
+/** Whether every word means something at an airport: "t2 gate 22", "centurion", but not "antonio". */
+export function knowsWords(nav: AirportNav, text: string, lounges: readonly Lounge[] = []): boolean {
+  const here = hereAt(nav, lounges);
+  return readPlace(text, here).things.every((t) => isInPlaces(here, t) || isInLounges(here, t));
+}
+
+/** Words that also just describe ("the north end", "main hall"): a place without one ranks lower, but still counts. */
+const DESCRIBING = new Set("satellite north south east west main central international domestic national hall great head new building".split(" "));
+const isTypeWord = (t: Thing) => t.kind === "word" && isType(t.word);
+const isDescribing = (t: Thing) => t.kind === "word" && DESCRIBING.has(t.word);
+
+/** Whether a typed name (`t`) is the kind of place that `x` in the name `n` is: "satellite E" is "Concourse E satellite". */
+const sameType = (n: ZoneName, x: Name, t: Name) =>
+  x.type === null || t.type === null || x.type === t.type || (t.type === "satellite" && n.words.includes("satellite"));
+
+/** How well a zone goes by a typed name (0: it doesn't). */
+function nameFit(z: NavZone, t: Name): number {
+  // Terminals and concourses get mixed up ("terminal B" for Denver's Concourse B), and gates' letters are names too.
+  const fits = namesOf(z).flatMap((n) => n.names.filter((x) => x.des === t.des).map((x) => (n.loose ? 3 : !sameType(n, x, t) ? 6 : t.type ? 10 : 8)));
+  const byLetter = z.id.toLowerCase() === t.des || (z.gates ?? []).some((r) => r.prefix.toLowerCase() === t.des);
+  return Math.max(byLetter ? 6 : 0, ...fits);
+}
+
+/** How well a zone goes by a typed word (0: it doesn't). */
+function wordFit(z: NavZone, t: Word): number {
+  const names = namesOf(z);
+  const words = names.flatMap((n) => n.words);
+  if (isType(t.word)) return words.includes(t.word) || names.some((n) => n.names.some((x) => x.type === t.word)) ? 3 : 0;
+  return words.includes(t.word) ? 6 : isOneOf(words, t) ? 5 : 0;
+}
+
+/** Whether all of one of its names was typed ("T4", "TBIT", "food court"), so this is exactly the place they mean. */
+const isWhole = (z: NavZone, typed: readonly Thing[]) =>
+  namesOf(z).some((n) => {
+    const words = n.words.filter((w) => !KINDS.has(w));
+    return (
+      !n.loose &&
+      n.names.length + words.length > 0 &&
+      n.names.every((x) => typed.some((t) => t.kind === "name" && t.des === x.des && sameType(n, x, t))) &&
+      words.every((w) => typed.some((t) => t.kind === "word" && t.word === w))
+    );
+  });
+
+/** How well a zone fits the names and words typed, or null when one of them is somewhere else. */
+function zoneScore(z: NavZone, typed: readonly Thing[]): number | null {
+  let score = 0;
+  for (const t of typed) {
+    if (t.kind === "gate") continue;
+    const fit = t.kind === "name" ? nameFit(z, t) : wordFit(z, t);
+    if (!fit && !isTypeWord(t) && !isDescribing(t)) return null;
+    score += fit || (isDescribing(t) ? -4 : 0);
+  }
+  if (isWhole(z, typed)) score += 3;
+  return typed.some((t) => t.kind === "name") ? Math.max(1, score) : score > 0 ? score : null;
+}
+
+/**
+ * The gates in a zone that a typed one could be: "22" is gate 22, or B22 where the gates have letters (`lettered`),
+ * because people in Concourse B often leave the letter out.
+ */
+function gatesIn(nav: AirportNav, z: NavZone, label: string, lettered: boolean): ParsedGate[] {
+  const [, prefix, number] = /^([a-z]{0,2})(\d{1,3})[a-z]?$/.exec(label) ?? [];
+  const prefixes = lettered && !prefix ? new Set((z.gates ?? []).map((r) => r.prefix)) : [prefix];
+  return [...prefixes].flatMap((p) => parseGate(`${p}${number}`) ?? []).filter((g) => zonesForGate(nav, g).includes(z));
+}
+
+/** Words that may be true of other places too, even where only one has them in its name: "domestic", "terminal". */
+const VAGUE = new Set(["domestic", "international", "terminal", "concourse", "pier"]);
+const isVague = (t: Thing) => t.kind === "word" && VAGUE.has(t.word);
+/** "Satellite 3" where Terminal 3 isn't called a satellite, so it's only a guess. (A letter or "5B" is only one place's.) */
+const isNoSatellite = (z: NavZone, t: Thing) => t.kind === "name" && t.type === "satellite" && /^\d$/.test(t.des) && !wordFit(z, { kind: "word", word: "satellite" });
+
+interface Fit {
+  zone: NavZone;
+  score: number;
+  /** The gates in it that were typed. */
+  gates: ParsedGate[];
+}
+
+/** The zones that fit everything typed, or else those that fit a part of it. */
+function zonesFor(nav: AirportNav, typed: readonly Thing[]): Fit[] {
+  if (!typed.length) return [];
+  const labels = typed.flatMap((t) => (t.kind === "gate" ? [t.label] : []));
+  const rest = typed.filter((t) => t.kind !== "gate");
+  for (const lettered of labels.length ? [false, true] : [false]) {
+    const found = nav.zones.flatMap((zone): Fit[] => {
+      const score = rest.length ? zoneScore(zone, rest) : 0;
+      const gates = labels.map((label) => gatesIn(nav, zone, label, lettered));
+      if (score === null || gates.some((g) => !g.length)) return [];
+      return [{ zone, score: score + (labels.length ? GATE : 0), gates: gates[0] ?? [] }];
+    });
+    if (!found.length) continue;
+    const [{ zone }] = found;
+    const isSure = found.length > 1 || isWhole(zone, typed) || !typed.every((t) => isVague(t) || isNoSatellite(zone, t));
+    return isSure ? found : withTheRest(nav, found[0]);
+  }
+  return zonesForParts(nav, typed);
+}
+
+/** The one place found, and all the others just below it, so the page asks. */
+const withTheRest = (nav: AirportNav, found: Fit): Fit[] => [found, ...nav.zones.filter((zone) => zone !== found.zone).map((zone) => ({ zone, score: found.score - 1, gates: [] }))];
+
+/** The zones with a gate that was typed. */
+const zonesWithGate = (nav: AirportNav, label: string): Fit[] => nav.zones.map((zone) => ({ zone, score: EITHER, gates: gatesIn(nav, zone, label, false) })).filter((f) => f.gates.length);
+
+/** For what no one place has ("concourse B gate C32"): the places of each part, as any of them could be the slip. */
+function zonesForParts(nav: AirportNav, typed: readonly Thing[]): Fit[] {
+  const isAtGate = typed.some((t) => t.kind === "gate" && zonesWithGate(nav, t.label).length > 0);
+  const found = typed.flatMap((t): Fit[] => {
+    if (t.kind === "gate") return zonesWithGate(nav, t.label);
+    if (isTypeWord(t) || isDescribing(t)) return [];
+    const fits = nav.zones.map((zone) => ({ zone, score: zoneScore(zone, [t]) ?? 0 })).filter((f) => f.score);
+    const best = Math.max(...fits.map((f) => f.score));
+    const near = fits.filter((f) => f.score >= best - 3).sort((a, b) => b.score - a.score);
+    // "C12 near the Mall": a place without gates of its own is only what the gate is near.
+    if (isAtGate && near.every(({ zone }) => !zone.gates?.length)) return [];
+    return near.map(({ zone }) => ({ zone, score: EITHER, gates: [] }));
+  });
+  // "Terminal 7 gate 12", where there's no Terminal 7: ask, rather than go by the gate alone.
+  const isNowhere = typed.some((t) => t.kind === "name" && !nav.zones.some((z) => nameFit(z, t)));
+  return isNowhere && found.length === 1 ? withTheRest(nav, found[0]) : found;
+}
 
 /** The checkpoint you'd go through from outside in a zone, or null (Concourse A of JFK's Terminal 4 has none). */
 const checkpointZone = (nav: AirportNav, zone: NavZone): NavZone | null => {
@@ -214,13 +230,22 @@ const checkpointZone = (nav: AirportNav, zone: NavZone): NavZone | null => {
 
 export const zonePlace = (z: NavZone, score = 1): PlaceMatch => ({ value: `@${z.id}`, kind: "zone", title: z.name, detail: gateRange(z), zone: z.id, score });
 
+const gatePlace = (nav: AirportNav, z: NavZone, g: ParsedGate, score: number): PlaceMatch => ({
+  value: zonesForGate(nav, g).length === 1 ? g.label : `@${z.id}:${g.label}`,
+  kind: "gate",
+  title: `Gate ${g.label}`,
+  detail: z.name,
+  zone: z.id,
+  score,
+});
+
 /** The gates in a zone, as signs give them: "Gates B1–B49", "Gates A and B", or nothing when they aren't known. */
 export function gateRange(z: NavZone): string {
   const rules = z.gates ?? [];
   if (!rules.length) return z.checkpoint ? "" : "Main hall";
   const parts = rules.map((r) => {
     if (r.from === undefined || r.to === undefined) return r.prefix;
-    return `${r.prefix}${r.from}–${r.prefix}${r.to}`;
+    return r.from === r.to ? `${r.prefix}${r.from}` : `${r.prefix}${r.from}–${r.prefix}${r.to}`;
   });
   return `Gates ${parts.length > 1 ? `${parts.slice(0, -1).join(", ")} and ${parts[parts.length - 1]}` : parts[0]}`;
 }
@@ -237,84 +262,76 @@ const landsidePlace = (z: NavZone | null, score: number): PlaceMatch => ({
 /** Every place to start from, for when nothing is typed yet. */
 export const allPlaces = (nav: AirportNav): PlaceMatch[] => [...nav.zones.map((z) => zonePlace(z)), landsidePlace(null, 1)];
 
-/** Places that match what the traveler typed, best first. */
-export function findPlaces(nav: AirportNav, text: string, lounges: readonly Lounge[] = []): PlaceMatch[] {
-  if (!clean(text)) return allPlaces(nav);
-  const q = readPlace(text);
-  const out: PlaceMatch[] = [];
-  const zones = nav.zones.map((z) => ({ z, s: zoneScore(z, q) })).filter((x) => x.s > 0);
+/** Before security at the zones that were typed, or anywhere, followed by each checkpoint. */
+function outsidePlaces(nav: AirportNav, zones: readonly Fit[]): PlaceMatch[] {
+  const at = zones.flatMap((f) => {
+    const cp = checkpointZone(nav, f.zone);
+    return cp ? [landsidePlace(cp, 20 + f.score)] : [];
+  });
+  if (at.length) return at;
+  const checkpoints = nav.zones.filter((z) => z.checkpoint);
+  if (checkpoints.length === 1) return [landsidePlace(checkpoints[0], 20)];
+  return [landsidePlace(null, 20), ...(zones.length ? [] : checkpoints.map((z) => landsidePlace(z, 12)))];
+}
 
-  if (q.landside) {
-    const seen = new Set<string>();
-    for (const { z, s } of zones) {
-      const cp = checkpointZone(nav, z);
-      if (cp && !seen.has(cp.id)) {
-        seen.add(cp.id);
-        out.push(landsidePlace(cp, 20 + s));
-      }
-    }
-    const checkpoints = nav.zones.filter((z) => z.checkpoint);
-    if (!out.length) out.push(landsidePlace(checkpoints.length === 1 ? checkpoints[0] : null, 20));
-    if (!zones.length && checkpoints.length > 1) out.push(...checkpoints.map((z) => landsidePlace(z, 12)));
-    return out.sort((a, b) => b.score - a.score);
-  }
+/** "At the Centurion Lounge": next to a lounge that was typed, in the terminal typed with it if there was one. */
+function loungePlaces(nav: AirportNav, lounges: readonly Lounge[], typed: readonly Thing[], meansLounge: boolean): PlaceMatch[] {
+  return lounges.flatMap((l): PlaceMatch[] => {
+    const words = loungeWords(l);
+    const rest = typed.filter((t) => t.kind !== "word" || !isOneOf(words, t));
+    const hits = typed.length - rest.length;
+    const zone = hits ? zoneForLounge(nav, l) : null;
+    // "Delta terminal" is by its lounge, whether or not there are terminals here.
+    const fit = !zone ? null : rest.every(isTypeWord) ? 0 : zoneScore(zone, rest);
+    if (!zone || fit === null) return [];
+    const isNamed = loungeName(l).every((w) => typed.some((t) => t.kind === "word" && t.word === w));
+    const g = parseGate(gateOf(l) ?? "");
+    return [
+      {
+        value: g ? `@${zone.id}:${g.label}` : `@${zone.id}`,
+        kind: "lounge",
+        title: `At ${l.name}`,
+        detail: l.location ? `${zone.name} · ${l.location}` : zone.name,
+        zone: zone.id,
+        // "Delta terminal 4" is the airline's terminal before it's the lounge.
+        score: meansLounge ? fit + 6 * hits + (isNamed ? 3 : 0) : 4 + hits,
+      },
+    ];
+  });
+}
 
-  if (q.gate) {
-    const digits = q.gate.label.replace(/[a-z]$/, "");
-    const typed = parseGate(digits) ?? parseGate(q.gate.label);
-    // The zones named along with the gate ("terminal 4 gate b32"), without the bare number standing for both.
-    const named = q.pairs.filter((p) => !(p.type === null && p.des === q.gate!.label));
-    const context = named.length || q.words.length ? nav.zones.filter((z) => zoneScore(z, { ...q, pairs: named }) > 0) : [];
-    if (typed) {
-      const found: { z: NavZone; g: ParsedGate; s: number }[] = [];
-      const add = (z: NavZone, g: ParsedGate, s: number) => !found.some((f) => f.z === z) && found.push({ z, g, s });
-      for (const z of zonesForGate(nav, typed)) if (!context.length || context.includes(z)) add(z, typed, 24);
-      // "Concourse B gate 22": the letter comes from the concourse.
-      if (!typed.prefix)
-        for (const z of context)
-          for (const r of z.gates ?? []) {
-            const g = parseGate(`${r.prefix}${typed.number}`);
-            if (g && zonesForGate(nav, g).includes(z)) add(z, g, 23);
-          }
-      // Zones whose gate numbers aren't known: any of them could have it (but "T4" at JFK is just Terminal 4).
-      if (!found.length && (q.gate.explicit || !zones.length)) for (const z of context.length ? context : nav.zones) if (!z.gates?.length && (context.length || nav.zones.every((x) => !x.gates?.length))) add(z, typed, 15);
-      // A bare "5" is Terminal 5 where there is one, before gate 5.
-      const weak = q.gate.explicit ? 0 : 13;
-      for (const { z, g, s } of found)
-        out.push({
-          value: found.length === 1 && zonesForGate(nav, g).length === 1 ? g.label : `@${z.id}:${g.label}`,
-          kind: "gate",
-          title: gateTitle(g),
-          detail: z.name,
-          zone: z.id,
-          score: s - weak,
-        });
-    }
-  }
-  if (!q.gate?.explicit || !out.length) out.push(...zones.map(({ z, s }) => zonePlace(z, s)));
-  // A gate that isn't in the terminal they named: either could be the slip, so offer both.
-  const g = q.gate && (q.gate.explicit || !out.length) && !out.some((p) => p.kind === "gate") ? parseGate(q.gate.label.replace(/[a-z]$/, "")) : null;
-  const homes = g ? zonesForGate(nav, g) : [];
-  if (g && homes.length) {
-    const named = q.pairs.filter((p) => !(p.type === null && p.des === q.gate!.label));
-    if (!out.length && (named.length || q.words.length)) out.push(...nav.zones.filter((z) => zoneScore(z, { ...q, pairs: named }) > 0).map((z) => zonePlace(z, 8)));
-    const score = Math.max(8, ...out.map((p) => p.score));
-    for (const z of homes) out.push({ value: homes.length === 1 ? g.label : `@${z.id}:${g.label}`, kind: "gate", title: gateTitle(g), detail: z.name, zone: z.id, score });
-  }
+/**
+ * The lounges typed, for a list that has `places` in it. When none is where they said ("Centurion Lounge terminal 1", and
+ * it's in Terminal 4), either could be the slip, so the lounge counts as much as the place.
+ */
+function loungesWith(nav: AirportNav, lounges: readonly Lounge[], here: Here, known: readonly Thing[], meansLounge: boolean, places: readonly PlaceMatch[]): PlaceMatch[] {
+  const near = loungePlaces(nav, lounges, known, meansLounge);
+  if (near.length || !meansLounge || !places.length) return near;
+  const top = Math.max(...places.map((p) => p.score));
+  const elsewhere = loungePlaces(nav, lounges, known.filter((t) => isInLounges(here, t)), true);
+  return elsewhere.map((p) => ({ ...p, score: top }));
+}
 
-  // "At the Centurion Lounge": next to one of the lounges.
-  if (q.words.length)
-    for (const l of lounges) {
-      const names = clean(`${l.name} ${l.network}`).split(" ");
-      const hits = q.words.filter((w) => w.length >= 3 && names.some((n) => n.startsWith(w))).length;
-      const z = hits ? zoneForLounge(nav, l) : null;
-      if (!z || hits < q.words.length) continue;
-      const g = parseGate(gateOf(l) ?? "");
-      out.push({ value: g ? `@${z.id}:${g.label}` : `@${z.id}`, kind: "lounge", title: `At ${l.name}`, detail: l.location ? `${z.name} · ${l.location}` : z.name, zone: z.id, score: 4 + hits });
-    }
+/** Gate 5 for a bare "5", which is Terminal 5 first. */
+const bareGates = (nav: AirportNav, typed: readonly Thing[]): PlaceMatch[] =>
+  typed
+    .flatMap((t) => (t.kind === "name" && t.gate ? [t.gate] : []))
+    .flatMap((label) => nav.zones.flatMap((z) => gatesIn(nav, z, label, false).map((g) => gatePlace(nav, z, g, BARE_NUMBER))));
 
+/**
+ * What was typed, without the words nothing here is called ("near Starbucks"). If only "terminal" is left ("United
+ * terminal"), that's nothing, unless it's a place's whole name ("Satellite").
+ */
+function knownThings(nav: AirportNav, here: Here, things: readonly Thing[]): Thing[] {
+  const known = things.filter((t) => isInPlaces(here, t) || isInLounges(here, t));
+  const isLost = known.length < things.length && known.every(isTypeWord) && !nav.zones.some((z) => isWhole(z, known));
+  return isLost ? [] : known;
+}
+
+/** Best first, each place once. */
+function ranked(places: readonly PlaceMatch[]): PlaceMatch[] {
   const seen = new Set<string>();
-  return out
+  return [...places]
     .sort((a, b) => b.score - a.score)
     .filter((p) => {
       const key = `${p.kind === "lounge" ? p.title : ""}${p.value}`;
@@ -322,9 +339,45 @@ export function findPlaces(nav: AirportNav, text: string, lounges: readonly Loun
     });
 }
 
+/** Places that match what the traveler typed, best first. */
+export function findPlaces(nav: AirportNav, text: string, lounges: readonly Lounge[] = []): PlaceMatch[] {
+  if (!clean(text)) return allPlaces(nav);
+  const here = hereAt(nav, lounges);
+  // Typed as we write it ("Terminal 1, gates 10–38"), the numbers are in the name: they aren't gates to start from.
+  const inFull = nav.zones.find((z) => withoutGates(z.name) !== z.name && clean(text).includes(clean(z.name)));
+  const query = readPlace(inFull ? clean(text).replace(clean(inFull.name), withoutGates(inFull.name)) : text, here);
+  const known = knownThings(nav, here, query.things);
+  const typed = known.filter((t) => isInPlaces(here, t));
+  const zones = zonesFor(nav, typed).map((f) => (f.zone === inFull ? { ...f, score: f.score + 3 } : f));
+  if (query.landside) return ranked(outsidePlaces(nav, zones));
+
+  const places = zones.flatMap((f) => (f.gates.length ? f.gates.map((g) => gatePlace(nav, f.zone, g, f.score)) : [zonePlace(f.zone, f.score)]));
+  if (places.some((p) => p.kind === "gate")) return ranked(places);
+  return ranked([...places, ...bareGates(nav, typed), ...loungesWith(nav, lounges, here, known, query.lounge, places)]);
+}
+
 /** The one place that clearly fits what was typed best, or null when it could be more than one (or none). */
 export function clearWinner(places: readonly PlaceMatch[]): PlaceMatch | null {
-  return places.length === 1 || (places.length > 1 && places[0].score >= places[1].score + 3) ? places[0] : null;
+  if (!places.length) return null;
+  const [best] = places;
+  // Two lounges by the same gate are one place to start from.
+  const next = places.find((p) => p.value !== best.value);
+  return !next || best.score >= next.score + 3 ? best : null;
+}
+
+/**
+ * What `?from=` gets for what was typed when the visitor leaves the box: the value of the place it clearly means, else
+ * words the page can ask about. "" for nothing. A bare number that could be a terminal comes back as "terminal 5",
+ * because a number alone in the address is a gate (old links like ?from=5 keep meaning gate 5).
+ */
+export function placeValue(nav: AirportNav, text: string, lounges: readonly Lounge[] = []): string {
+  if (!clean(text)) return "";
+  const places = findPlaces(nav, text, lounges);
+  const winner = clearWinner(places);
+  if (winner) return winner.value;
+  const words = text.trim();
+  const isTerminal = /^\d[a-z]?$/i.test(words) && places.some((p) => p.kind === "zone");
+  return isTerminal ? `terminal ${words}` : words;
 }
 
 /**
@@ -334,13 +387,13 @@ export function clearWinner(places: readonly PlaceMatch[]): PlaceMatch | null {
 export function resolvePlace(nav: AirportNav, from: string, lounges: readonly Lounge[] = []): OriginResult {
   // "gate b35" is B35.
   const direct = resolveOrigin(nav, from.replace(/^\s*gate\s+(?=[a-z]{0,2}\s?-?\d)/i, ""));
-  if (direct.ok || direct.reason === "empty") return direct;
+  // A gate in two terminals stays that gate: "5" in an address never becomes Terminal 5.
+  if (direct.ok || direct.reason !== "unknown") return direct;
   const places = findPlaces(nav, from, lounges);
   if (!places.length) return direct;
   const winner = clearWinner(places);
   const best = winner && resolveOrigin(nav, winner.value);
   if (best?.ok) return best;
-  if (direct.reason !== "unknown") return direct;
   const ids = [...new Set(places.filter((p) => p.score >= places[0].score - 2).map((p) => p.zone))];
   const options = nav.zones.filter((z) => ids.includes(z.id));
   return { ok: false, reason: options.length ? "ambiguous" : "unknown", options: options.length ? options : nav.zones, gate: direct.gate };
