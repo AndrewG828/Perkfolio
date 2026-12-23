@@ -6,7 +6,7 @@ import { airportNav, type AirportNav } from "../src/shared/data/airport-nav";
 import { gatesNamed } from "../src/shared/lib/gate-refs";
 import { gateOf, loungesAt } from "../src/shared/lib/lounge-access";
 import { measureRoute, rankMeasured, type MeasuredRoute } from "../src/shared/lib/measured-route";
-import { linkKey, outOfTheWay, parseGate, routeTo, sharesHall, WALK_PACE, zoneForLounge, zonesForGate, type Origin, type ParsedGate } from "../src/shared/lib/wayfinding";
+import { linkKey, rankingTier, parseGate, routeTo, sharePublicHall, WALK_METERS_PER_MINUTE, zoneForLounge, zonesForGate, type Origin, type ParsedGate } from "../src/shared/lib/wayfinding";
 import { cellAt, cellCenter, isWalkable, rasterize, terminalHoles, terminalRings, visible, walkGrid, type Pt, type WalkGrid } from "../src/shared/lib/walkable";
 import { gateNodes, gatePoint, gatesOnWay, isInZone, loungePoint, originGeometry, placeAt, prepareMapStep, routeGeometry, trainStations, zoneAt, zoneMarkers, type AirportMapData, type RouteGeometry } from "../src/shared/lib/airport-map";
 
@@ -30,7 +30,7 @@ const dir = join(__dirname, "..", "public", "airport-maps");
 /** Longest allowed connector: LAX's Midfield Satellite tunnel to Tom Bradley is about 280 m on the map. */
 const MAX_CONNECTOR = 300;
 const walkwayLimits = (nav: AirportNav) =>
-  new Map(nav.links.flatMap((l) => (l.mode === "walk" && l.via ? [[linkKey(l.a, l.b), Math.max(MAX_CONNECTOR, l.minutes * WALK_PACE)] as const] : [])));
+  new Map(nav.links.flatMap((l) => (l.mode === "walk" && l.via ? [[linkKey(l.a, l.b), Math.max(MAX_CONNECTOR, l.minutes * WALK_METERS_PER_MINUTE)] as const] : [])));
 
 const dist = (a: Pt, b: Pt) => Math.hypot(a[0] - b[0], a[1] - b[1]);
 const length = (pts: Pt[]) => pts.slice(1).reduce((s, p, i) => s + dist(pts[i], p), 0);
@@ -241,7 +241,7 @@ function checkList(data: AirportMapData, nav: AirportNav, origin: Origin, name: 
     assert.ok(m.minutes >= 1 && m.steps.every((s) => Number.isInteger(s.minutes) && s.minutes >= 0), `${where}: whole minutes`);
     assert.equal(m.steps.reduce((sum, s) => sum + s.minutes, 0), m.minutes, `${where}: the steps add up to the total`);
     const before = list[i - 1];
-    if (before && outOfTheWay(before.route) === outOfTheWay(m.route)) assert.ok(m.minutes >= before.minutes, `${where}: ${m.minutes} min, listed after ${before.lounge.id} with ${before.minutes}`);
+    if (before && rankingTier(before.route) === rankingTier(m.route)) assert.ok(m.minutes >= before.minutes, `${where}: ${m.minutes} min, listed after ${before.lounge.id} with ${before.minutes}`);
     const line = m.geo.segments.flatMap((s) => s.pts);
     const total = length(line);
     if (!total) assert.ok(m.geo.start && m.geo.end && dist(m.geo.start, m.geo.end) < 25, `${where}: no way is drawn`);
@@ -264,7 +264,7 @@ function checkList(data: AirportMapData, nav: AirportNav, origin: Origin, name: 
     if (!m.approx) return;
     const area = `${m.lounge.terminal}, ${/\b(?:east|west|north|south) side\b/i.exec(m.lounge.location ?? "")?.[0] ?? "anywhere"}`;
     const same = times.get(area) ?? m;
-    assert.equal(m.exact, same.exact, `${where}: not as far as ${same.lounge.id}, whose spot in ${area} isn't known either`);
+    assert.equal(m.exactMinutes, same.exactMinutes, `${where}: not as far as ${same.lounge.id}, whose spot in ${area} isn't known either`);
     times.set(area, same);
   });
 }
@@ -357,7 +357,7 @@ for (const code of maps) {
         slowest = Math.max(slowest, performance.now() - t0);
         const where = `${name} → ${l.id}`;
         const out = route.zones.findIndex((z, i) => i + 1 < route.zones.length && !route.links.includes(linkKey(z, route.zones[i + 1])));
-        const isInHall = out >= 0 && sharesHall(nav, route.zones[out], route.zones[out + 1]);
+        const isInHall = out >= 0 && sharePublicHall(nav, route.zones[out], route.zones[out + 1]);
         for (const p of [geo.start, geo.end]) assert.ok(p && isWalkable(g, p), `${where}: end point ${p} is outside`);
         // The start is in the zone you said (at your gate, or its middle when the gate isn't on the map).
         if (origin.kind === "gate") assert.ok(isInZone(data, nav, geo.start!, origin.zone), `${where}: starts in ${zoneAt(data, nav, geo.start!)} at ${geo.start}`);

@@ -174,8 +174,8 @@ export interface Lounge {
    */
   cardAccessUnconfirmed?: string;
   flights?: "schengen" | "non-schengen";
-  flightsFrom?: string[];
-  beforeSecurity?: boolean | "likely";
+  flightsFromZones?: string[];
+  beforeSecurity?: true | "likely";
 }
 
 export interface Airport {

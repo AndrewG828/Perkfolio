@@ -16,7 +16,7 @@ export interface NavZone {
   aliases?: string[];
   /** Security checkpoint that puts you in this zone, if there is one. */
   checkpoint?: string;
-  landsideOf?: string;
+  landsideOf?: NavZone["id"];
   checkInOnly?: true;
   flights?: "schengen" | "non-schengen";
   /**
@@ -73,6 +73,8 @@ const allPairs = (ids: string[], mode: LinkMode, minutes: number, via?: string):
 
 const LISA_BACK = "This train runs outside the gates' security check, so allow time to clear security again on your way back.";
 const T5_TRANSIT_BACK = "Travelers report that the transit train back to the main building lets you off in arrivals, so walk.";
+const ARN_TRANSFER_BUS_RULES = "Only for flights within the Schengen area, about 5:30am to 10pm: press the button at the stop and the bus comes within 20 minutes.";
+const SIN_T4_SHUTTLE_RULES = "Only if your flight leaves in 3 hours or more. Connecting passengers must already be checked in through to their final destination. Staff check documents, and Terminal 4 passengers clear security again on the way back.";
 
 export const airportNav: Record<string, AirportNav> = {
   ATL: {
@@ -792,7 +794,7 @@ export const airportNav: Record<string, AirportNav> = {
         mode: "bus",
         minutes: 20,
         via: "transfer bus between gate 61C and gate F5",
-        caution: "Only for flights within the Schengen area, about 5:30am to 10pm: press the button at the stop and the bus comes within 20 minutes.",
+        caution: ARN_TRANSFER_BUS_RULES,
       },
       {
         a: "2",
@@ -800,7 +802,7 @@ export const airportNav: Record<string, AirportNav> = {
         mode: "bus",
         minutes: 20,
         via: "transfer bus between gate 61C and transfer gate T11",
-        caution: "Only for flights within the Schengen area, about 5:30am to 10pm: press the button at the stop and the bus comes within 20 minutes.",
+        caution: ARN_TRANSFER_BUS_RULES,
       },
     ],
     landside: { how: "Walk through SkyCity, or ride the Arlanda Express one stop (free between terminals)", minutes: 12 },
@@ -1020,7 +1022,7 @@ export const airportNav: Record<string, AirportNav> = {
         mode: "bus",
         minutes: 23,
         via: "free transit shuttle bus",
-        caution: "Only if your flight leaves in 3 hours or more. Connecting passengers must already be checked in through to their final destination. Staff check documents, and Terminal 4 passengers clear security again on the way back.",
+        caution: SIN_T4_SHUTTLE_RULES,
       },
       {
         a: "4",
@@ -1028,7 +1030,7 @@ export const airportNav: Record<string, AirportNav> = {
         mode: "bus",
         minutes: 16,
         via: "free transit shuttle bus",
-        caution: "Only if your flight leaves in 3 hours or more. Connecting passengers must already be checked in through to their final destination. Staff check documents, and Terminal 4 passengers clear security again on the way back.",
+        caution: SIN_T4_SHUTTLE_RULES,
       },
       {
         a: "4",
@@ -1036,7 +1038,7 @@ export const airportNav: Record<string, AirportNav> = {
         mode: "bus",
         minutes: 16,
         via: "free transit shuttle bus",
-        caution: "Only if your flight leaves in 3 hours or more. Connecting passengers must already be checked in through to their final destination. Staff check documents, and Terminal 4 passengers clear security again on the way back.",
+        caution: SIN_T4_SHUTTLE_RULES,
       },
     ],
     landside: { how: "Free Skytrain between Terminals 1, 2 and 3 before immigration, or the free shuttle bus to and from Terminal 4", minutes: 12 },

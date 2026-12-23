@@ -6,8 +6,8 @@ import type { Airport, Lounge } from "@/shared/data/types";
 import { loungeNetworks } from "@/shared/data/networks";
 import { cn } from "@/shared/lib/format";
 import { closedLabel } from "@/shared/lib/lounge-access";
-import { formatWalk, stepTime, stretchOf, type MapStep } from "@/shared/lib/measured-route";
 import type { CheckIn } from "@/shared/lib/lounge-check-in";
+import { distanceAndTime, formatWalk, stretchOf, type MapStep } from "@/shared/lib/measured-route";
 import { appleMapsUrl, googleMapsUrl, inSentence, type Route } from "@/shared/lib/wayfinding";
 import { LoungeCheckIn } from "./lounge-check-in";
 import { StepIcon } from "./step-icon";
@@ -254,7 +254,7 @@ export function WayDetails({
                 <span className="min-w-0 pt-0.5">
                   <span className={cn("block text-sm leading-snug font-medium group-hover:text-brand", on ? "text-brand" : "text-ink")}>{s.text}</span>
                   <span className="mt-0.5 block text-xs text-ink-2">
-                    {stepTime(s, miles)}
+                    {distanceAndTime(s, miles)}
                     {s.note ? ` · ${s.note}` : ""}
                   </span>
                 </span>

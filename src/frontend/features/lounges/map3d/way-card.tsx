@@ -1,7 +1,7 @@
 import { useLayoutEffect, useRef, type Ref } from "react";
 import { AlertTriangle, ChevronLeft, ChevronRight, ListOrdered, MapPin, X } from "lucide-react";
 import { cn } from "@/shared/lib/format";
-import { formatWalk, stepTime } from "@/shared/lib/measured-route";
+import { distanceAndTime, formatWalk } from "@/shared/lib/measured-route";
 import { AmexAppButton } from "../lounge-check-in";
 import type { LoungeWay } from "../lounge-ways";
 import { StepIcon } from "../step-icon";
@@ -40,7 +40,7 @@ export function WayCard({ ref, way, step, onStep, playing, miles, full }: { ref:
             <StepIcon step={now} className="h-5 w-5" />
           </span>
           <p className={cn("text-[13px] leading-snug font-semibold text-ink [grid-area:text] sm:text-sm", !full && "max-sm:line-clamp-3")}>{now.text}</p>
-          <p className="text-xs text-ink-2 [grid-area:time] sm:mt-0.5">{stepTime(now, miles)}</p>
+          <p className="text-xs text-ink-2 [grid-area:time] sm:mt-0.5">{distanceAndTime(now, miles)}</p>
           {(now.note || now.caution) && (
             <div className="space-y-0.5 text-xs leading-snug [grid-area:more] sm:mt-0.5">
               {now.note && <p className={cn("text-ink-2", !full && (now.caution ? "max-sm:line-clamp-1" : "max-sm:line-clamp-2"))}>{now.note}</p>}

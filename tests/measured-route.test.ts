@@ -6,7 +6,7 @@ import { airportNav } from "../src/shared/data/airport-nav";
 import { gatePoint, gatesOnWay, isInZone, originGeometry, placeAt, routeGeometry, zoneMarkers, type AirportMapData, type Pt } from "../src/shared/lib/airport-map";
 import { isClosed } from "../src/shared/lib/lounge-access";
 import { loungesAt } from "../src/shared/lib/lounge-directory";
-import { formatWalk, measureRoute, passing, pausesOf, rankMeasured, stepTime, stretchOf, turnFor, type MeasuredRoute } from "../src/shared/lib/measured-route";
+import { distanceAndTime, formatWalk, measureRoute, passing, pausesOf, rankMeasured, stretchOf, turnFor, type MeasuredRoute } from "../src/shared/lib/measured-route";
 import { landsideMode, parseGate, resolveOrigin, routeTo, type Origin } from "../src/shared/lib/wayfinding";
 import { withLounges } from "./lounge-data";
 
@@ -42,7 +42,7 @@ test("closest first: by the walk the map measures, with lounges behind another c
   for (const [code, gate, where] of found) {
     const [first, ...rest] = ranked(code, gate);
     assert.equal(first.route.zones.length, 1, `${code} ${gate}: the closest is in ${where}`);
-    assert.ok(rest.every((m) => m.exact >= first.exact || m.route.reclearsSecurity), `${code} ${gate}`);
+    assert.ok(rest.every((m) => m.exactMinutes >= first.exactMinutes || m.route.reclearsSecurity), `${code} ${gate}`);
     const back = rest.findIndex((m) => m.route.reclearsSecurity);
     if (back >= 0) assert.ok(rest.slice(back).every((m) => m.route.reclearsSecurity), `${code}: walks come first`);
   }
@@ -53,7 +53,7 @@ test("a measured route's steps add up, cover the line in order, and end at the l
     for (const m of ranked(code, from)) {
       const what = `${code} ${from} → ${m.lounge.id}`;
       assert.equal(m.minutes, m.steps.reduce((s, x) => s + x.minutes, 0), what);
-      assert.equal(m.minutes, Math.max(1, Math.round(m.exact)), what);
+      assert.equal(m.minutes, Math.max(1, Math.round(m.exactMinutes)), what);
       assert.ok(m.steps.every((s) => Number.isInteger(s.minutes) && s.minutes >= 0), what);
       if (m.meters === null) continue;
       assert.ok(Math.abs(m.meters - m.steps.reduce((s, x) => s + (x.meters ?? 0), 0)) < 1, `${what}: meters`);
@@ -77,13 +77,13 @@ test("steps name the turn out of your gate and gates on the way, as the concours
   assert.equal(passing(["B20", "B23", "B22", "B25"]), "Past gates B20 to B25");
   assert.equal(passing(["B25", "B22", "B23", "B20", "B21"]), "Past gates B25 to B20", "counting down when you walk that way");
   assert.equal(passing(["A2", "A3", "B1"]), "Past gates A2 to B1");
-  const walks: [string, string, string][] = [
+  const numbersOutOfOrder: [string, string, string][] = [
     ["Hong Kong's gate 2 to the West Hall", "1 525 524 523 522 521 520 11 10 12 23 24 34 33 35 36", "Past gates 1 to 36"],
     ["Los Angeles's gate 70 to Terminal 6", "71 61 60 63 62 65 64 67", "Past gates 71 to 67"],
     ["Houston's gate B63 to the train", "B62 B66 B61 B67 B68 B60", "Past gates B62 to B60"],
     ["Newark's gate A29 to the exit", "A27 A9 A10 A26 A11 A25 A12 A24 A23 A14 A22", "Past gates A27 to A22"],
   ];
-  for (const [walk, gates, note] of walks) assert.equal(passing(gates.split(" ")), note, walk);
+  for (const [walk, gates, note] of numbersOutOfOrder) assert.equal(passing(gates.split(" ")), note, `${walk}: the first and the last passed, not the lowest and the highest`);
   for (const code of ["AMS", "BOS", "DTW", "HKG"]) {
     const [data, nav] = [mapOf(code), airportNav[code]];
     for (const z of nav.zones) {
@@ -165,11 +165,11 @@ test("only typed a terminal: the line starts in the middle of it, on its own flo
 test("lounges that don't say where in the terminal they are come out equally far, with no made-up distance", () => {
   const hall = ["centurion-jfk-t4", "capital-one-jfk-t4", "chase-sapphire-jfk-t4"];
   const says = { location: "After security" };
-  withLounges(Object.fromEntries(hall.map((id) => [id, says])), () => {
-    const list = ranked("JFK", "B53", structuredClone(mapOf("JFK")));
+  withLounges(Object.fromEntries(hall.map((id) => [id, says])), (freshMap) => {
+    const list = ranked("JFK", "B53", freshMap("JFK"));
     const found = list.filter((m) => hall.includes(m.lounge.id));
     assert.deepEqual(found.map((m) => m.lounge.id), loungesAt("JFK").map((l) => l.id).filter((id) => hall.includes(id)), "in the data's order: none is nearer");
-    assert.equal(new Set(found.map((m) => m.exact)).size, 1);
+    assert.equal(new Set(found.map((m) => m.exactMinutes)).size, 1);
     for (const { lounge, approx, meters, steps } of found) {
       const last = steps[steps.length - 1];
       assert.ok(approx && meters === null && last.meters === undefined && last.note === undefined, `${lounge.id}: the last walk isn't measured`);
@@ -179,28 +179,28 @@ test("lounges that don't say where in the terminal they are come out equally far
     assert.ok(!byGate.approx && byGate.meters !== null);
   });
   const terminal = "Terminal 2";
-  withLounges({ "centurion-dca-t2": { terminal, location: "After security" }, "admirals-club-dca-t2": { terminal, location: "Near gate C60" } }, () => {
-    const list = ranked("DCA", "D39", structuredClone(mapOf("DCA")));
+  withLounges({ "centurion-dca-t2": { terminal, location: "After security" }, "admirals-club-dca-t2": { terminal, location: "Near gate C60" } }, (freshMap) => {
+    const list = ranked("DCA", "D39", freshMap("DCA"));
     const [inHall, inC] = ["centurion-dca-t2", "admirals-club-dca-t2"].map((id) => list.find((m) => m.lounge.id === id)!);
-    assert.ok(inHall.approx && inC.approx && inC.exact > inHall.exact + 1, `the hall is ${inHall.exact} min away, Concourse C ${inC.exact}`);
+    assert.ok(inHall.approx && inC.approx && inC.exactMinutes > inHall.exactMinutes + 1, `the hall is ${inHall.exactMinutes} min away, Concourse C ${inC.exactMinutes}`);
   });
 });
 
 test("a lounge that only says its side of the concourse, or two terminals, is estimated around there", () => {
   const denver = { "united-club-den-b-west": { location: "West side" }, "united-club-fly-den-b": { location: "Center of concourse" }, "united-club-den-b-east": { location: "East side" } };
-  withLounges(denver, () => {
-    const data = structuredClone(mapOf("DEN"));
+  withLounges(denver, (freshMap) => {
+    const data = freshMap("DEN");
     const order = (from: string) => ranked("DEN", from, data).flatMap((m) => (m.lounge.id in denver ? [m.lounge.location] : []));
     assert.deepEqual(order("B15"), ["West side", "Center of concourse", "East side"]);
     assert.deepEqual(order("B75"), ["East side", "Center of concourse", "West side"]);
   });
-  withLounges({ "delta-sky-club-phl-de": { terminal: "Terminals D/E", location: undefined }, "chase-sapphire-phl-de": { location: "D/E connector" } }, () => {
-    const data = structuredClone(mapOf("PHL"));
+  withLounges({ "delta-sky-club-phl-de": { terminal: "Terminals D/E", location: undefined }, "chase-sapphire-phl-de": { location: "D/E connector" } }, (freshMap) => {
+    const data = freshMap("PHL");
     for (const from of ["D12", "E15"]) {
       const list = ranked("PHL", from, data);
       const [either, between] = ["delta-sky-club-phl-de", "chase-sapphire-phl-de"].map((id) => list.find((m) => m.lounge.id === id)!);
-      const more = either.exact - between.exact;
-      assert.ok(either.approx && !between.approx && more > 0 && more < 3, `from ${from}: ${either.exact} and ${between.exact} min`);
+      const more = either.exactMinutes - between.exactMinutes;
+      assert.ok(either.approx && !between.approx && more > 0 && more < 3, `from ${from}: ${either.exactMinutes} and ${between.exactMinutes} min`);
     }
   });
 });
@@ -225,7 +225,7 @@ test("before security, the way to each checkpoint is measured like any other", (
   }
   const zone = (m: MeasuredRoute) => m.route.zones[m.route.zones.length - 1];
   assert.deepEqual([...new Set(list.map(zone))], ["E", "H", "D", "J"]);
-  assert.ok(list[list.length - 1].exact - list[0].exact > 5, "the far end of Concourse D is further");
+  assert.ok(list[list.length - 1].exactMinutes - list[0].exactMinutes > 5, "the far end of Concourse D is further");
 });
 
 test("the way to a lounge before security is one short walk, from the check-in hall or out from a gate", () => {
@@ -262,17 +262,17 @@ test("a walk through a hall two zones share goes straight across it, but never b
   };
   assert.ok(walk("HKG", "36", "centurion-hkg-t1").detour < 1.15);
   assert.ok(walk("AMS", "D74", "pp-ams-aspire-41").detour < 1.4, "it used to go past the lounge and back");
-  assert.deepEqual(walk("HNL", "E9", "alaska-plumeria-lounge-hnl").modes, ["walk"]);
-  const far: [string, string, string, number][] = [
+  assert.deepEqual(walk("HNL", "E9", "alaska-plumeria-lounge-hnl").modes, ["walk"], "the shorter way would leave the building");
+  const longWalks: [string, string, string, number][] = [
     ["DCA", "C30", "delta-sky-club-dca-b", 420],
     ["AMS", "E22", "centurion-ams", 580],
     ["BOS", "E1", "chase-sapphire-bos", 660],
     ["MIA", "E10", "centurion-mia-d", 1010],
     ["SIN", "A21", "plaza-premium-sin-t1", 1145],
   ];
-  for (const [code, from, id, most] of far) {
+  for (const [code, from, id, mostMeters] of longWalks) {
     const { meters } = measureRoute(mapOf(code), airportNav[code], at(code, from), loungesAt(code).find((l) => l.id === id)!)!;
-    assert.ok(meters! < most, `${code} ${from} → ${id}: ${Math.round(meters!)} m`);
+    assert.ok(meters! < mostMeters, `${code} ${from} → ${id}: ${Math.round(meters!)} m, with a detour`);
   }
 });
 
@@ -307,15 +307,15 @@ test("where you can only use your own terminal's lounges, the others are shown b
 });
 
 test("a step's own line: how far when it's worth saying, and no step takes no time", () => {
-  assert.equal(stepTime({ meters: 76.2, minutes: 1 }, true), "250 ft · 1 min");
-  assert.equal(stepTime({ meters: 76.2, minutes: 1 }, false), "80 m · 1 min");
-  assert.equal(stepTime({ meters: 12, minutes: 0 }, true), "50 ft · under 1 min");
-  assert.equal(stepTime({ meters: 3, minutes: 0 }, true), "under 1 min", "a few steps aren't a distance");
-  assert.equal(stepTime({ minutes: 15 }, true), "15 min", "a security line has none");
+  assert.equal(distanceAndTime({ meters: 76.2, minutes: 1 }, true), "250 ft · 1 min");
+  assert.equal(distanceAndTime({ meters: 76.2, minutes: 1 }, false), "80 m · 1 min");
+  assert.equal(distanceAndTime({ meters: 12, minutes: 0 }, true), "50 ft · under 1 min");
+  assert.equal(distanceAndTime({ meters: 3, minutes: 0 }, true), "under 1 min", "a few steps aren't a distance");
+  assert.equal(distanceAndTime({ minutes: 15 }, true), "15 min", "a security line has none");
 });
 
 test("every step has its place on the map: its own stretch, or the spot between its neighbors'", () => {
-  const steps = [{ span: [0, 0.4] as [number, number] }, {}, { span: [0.4, 0.7] as [number, number] }, { span: [0.72, 1] as [number, number] }, {}];
+  const steps: { span?: [number, number] }[] = [{ span: [0, 0.4] }, {}, { span: [0.4, 0.7] }, { span: [0.72, 1] }, {}];
   assert.deepEqual(stretchOf(steps, 0), [0, 0.4]);
   assert.deepEqual(stretchOf(steps, 1), [0.4, 0.4], "a security line between two walks");
   assert.deepEqual(stretchOf(steps, 4), [1, 1], "after the last one");
