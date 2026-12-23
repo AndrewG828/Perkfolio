@@ -15,7 +15,7 @@ import {
   type AirportMapData,
   type SegmentMode,
 } from "@/shared/lib/airport-map";
-import { boxOf, closestOnSegment, type Pt } from "@/shared/lib/map-geometry";
+import { boxOf, closestOnSegment, isInRing, type Pt } from "@/shared/lib/map-geometry";
 import { terminalHoles, terminalRings } from "@/shared/lib/walkable";
 import { cn } from "@/shared/lib/format";
 import { gateText } from "@/shared/lib/gate-refs";
@@ -151,7 +151,10 @@ export default function AirportMap({ data, nav, lounges, grants, closed = () => 
   const outlines = useMemo(() => {
     const path = (r: Pt[]) => `M${r.map((p) => `${p[0]} ${p[1]}`).join("L")}Z`;
     const courtyards = terminalHoles(data);
-    return terminalRings(data).flatMap((rings, i) => rings.map((ring, k) => (k === 0 ? [ring, ...courtyards[i]] : [ring]).map(path).join("")));
+    return terminalRings(data).flatMap((rings, i) => {
+      const outlineAround = (courtyard: Pt[]) => rings.find((ring) => isInRing(courtyard[0], ring)) ?? rings[0];
+      return rings.map((ring) => [ring, ...courtyards[i].filter((c) => outlineAround(c) === ring)].map(path).join(""));
+    });
   }, [data]);
   const markers = useMemo(() => zoneMarkers(data, nav), [data, nav]);
 

@@ -17,12 +17,17 @@ const Loading = () => (
   </div>
 );
 
-const NoMap = ({ timesAreEstimates }: { timesAreEstimates?: boolean }) => (
-  <div className="grid h-full w-full place-items-center rounded-xl border border-line bg-canvas p-6 text-center" role="status">
-    <p className="max-w-xs text-sm text-ink-2">
+const NoMap = ({ tryAgain }: { tryAgain?: () => void }) => (
+  <div className="grid h-full w-full place-items-center rounded-xl border border-line bg-canvas p-6 text-center">
+    <div className="max-w-xs text-sm text-ink-2">
       <MapPinOff className="mx-auto mb-2 h-5 w-5 text-ink-3" aria-hidden />
-      The map couldn&apos;t load. The times and steps still work{timesAreEstimates && ", from our estimates"}.
-    </p>
+      <p role="status">The map couldn&apos;t load. The times and steps still work{tryAgain && ", from our estimates"}.</p>
+      {tryAgain && (
+        <button type="button" className="btn-secondary mt-3" onClick={tryAgain}>
+          Try again
+        </button>
+      )}
+    </div>
   </div>
 );
 
@@ -61,7 +66,7 @@ export function LoungeMap({
   useEffect(preload3D, []);
 
   if (map.data === undefined) return <Loading />;
-  if (map.data === null) return <NoMap timesAreEstimates />;
+  if (map.data === null) return <NoMap tryAgain={map.tryAgain} />;
   if (flat) {
     const shut = new Set(props.ways.filter((w) => w.state === "closed").map((w) => w.lounge.id));
     return (

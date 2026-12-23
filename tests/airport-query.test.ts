@@ -49,6 +49,20 @@ test("a city's name isn't taken for another airport's code", () => {
   assert.deepEqual(split("la guardia"), ["LGA|"], "not LA, with \"guardia\" left over");
 });
 
+test("a number alone is a terminal at any of a city's airports before it's a gate at another", () => {
+  check({
+    "nyc 8": ["JFK @8"],
+    "nyc 8 terminal": ["JFK @8"],
+    "delta nyc 4": ["JFK @4"],
+    "ny 4b": ["JFK @4B"],
+    "ny 4": ["JFK @4"],
+    "bay area 2": ["SFO @2"],
+    "washington 2": ["DCA @NH"],
+    "nyc 31": ["JFK 31", "EWR A31", "LGA 31"],
+    "nyc gate 8": ["JFK @1:8", "JFK @8:8", "EWR A8"],
+  });
+});
+
 test("a city with several airports gives each of them; words that name none give nothing", () => {
   assert.deepEqual(split("new york t4").sort(), ["JFK|t4", "LGA|t4"]);
   assert.deepEqual(split("new t4"), []);

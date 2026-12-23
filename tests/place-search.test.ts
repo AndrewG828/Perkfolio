@@ -442,6 +442,11 @@ test("a word like international is the place's own, or only describes a place th
   check("SEA", { "gate B5, north end": "B5" });
 });
 
+test("a seat's letter isn't a concourse", () => {
+  check("JFK", { "T4, seat 22 B": "@4" });
+  check("DEN", { "gate B32 seat 12 A": "B32", "seat 12, A gates": "@A", "seat 22 B 32": "B32" });
+});
+
 test("one word of a building's name doesn't rival a terminal that's named in full", () => {
   check("LAX", { "american t4": "@4", "american tbit": "@B", "t4 eagle": ["@4", "@5E"], "american eagle terminal 5": ["@5E", "@5"] });
 });
