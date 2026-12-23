@@ -920,7 +920,7 @@ export const airportNav: Record<string, AirportNav> = {
       // Pier C's gates (27–41) went from domestic to international flights in September 2026. Not every sign and map has
       // caught up, so those gates are in both, and the page asks.
       { id: "3D", name: "Terminal 3 domestic departures", aliases: ["Terminal 3"], gates: numbers([27, 62]), terminals: ["Terminal 3, domestic departures", "Terminal 3 Domestic"], checkpoint: "Terminal 3 domestic security" },
-      { id: "3I", name: "Terminal 3 international departures", aliases: ["Terminal 3", "International Terminal"], gates: numbers([1, 41]), terminals: ["Terminal 3, international departures", "Terminal 3 (International)"], checkpoint: "Terminal 3 international security" },
+      { id: "3I", name: "Terminal 3 international departures", aliases: ["Terminal 3", "International Terminal"], gates: numbers([1, 41]), terminals: ["Terminal 3, international departures", "Terminal 3 Domestic"], checkpoint: "Terminal 3 international security" },
     ],
     links: [],
     landside: { how: "Shuttle bus every 20 minutes, free with a connecting ticket (20 to 25 minutes between Terminal 1 and Terminals 2 and 3). Terminals 2 and 3 are next to each other", minutes: 35 },

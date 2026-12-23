@@ -198,8 +198,9 @@ function gatesInZone(data: AirportMapData, nav: AirportNav, zone: NavZone): MapG
   /** Zones whose rules cover the same gate as this one's, not just another of a label's ("D32/F32" is in both). */
   const rivals = (g: MapGate) => others.filter((z) => gatesNamed(g.ref).some((p) => inRules(zone, p) && inRules(z, p)));
   // A gate drawn in a building another zone claims is that zone's if its number fits there too (JFK Terminal 1's
-  // gate 9 isn't Terminal 8's); otherwise it's this zone's wherever OSM drew it (IAH's D7–D9, in Terminal C's outline).
-  const mine = data.gates.filter((g) => coversGate(zone, g.ref) && !rivals(g).some((z) => zoneHasTerminal(nav, z, g.t)));
+  // gate 9 isn't Terminal 8's), or in both if the building is both's (Delhi's Pier C); otherwise it's this zone's
+  // wherever OSM drew it (IAH's D7–D9, in Terminal C's outline).
+  const mine = data.gates.filter((g) => coversGate(zone, g.ref) && (zoneHasTerminal(nav, zone, g.t) || !rivals(g).some((z) => zoneHasTerminal(nav, z, g.t))));
   const inTerminal = mine.filter((g) => zoneHasTerminal(nav, zone, g.t));
   let out: MapGate[];
   if (inTerminal.length) {
@@ -420,6 +421,8 @@ const MAX_ZONES = 16;
 const MAX_CONNECTOR = 300;
 /** A gate takes the cells of another zone's building within this many meters of it (see buildIndex). */
 const FOREIGN_GATE = 20;
+/** How far from a gate two zones share (Toronto's D53/F53) the concourse is both of theirs (m): room to stand clear of its wall. */
+const SHARED_GATE = 45;
 /** A zone has a share of a building named for another when it has this many gates there, and this much of them all. */
 const SHARED_GATES = 4;
 const SHARED_PART = 0.2;
@@ -563,16 +566,18 @@ function* buildIndex(data: AirportMapData, nav: AirportNav): Generator<void, Zon
   gateCells.forEach((cells, k) => cells.forEach((cell) => seeds.push({ cell, label: k })));
   /** The zones with a gate right by each cell (a bit per zone), and those that share one there. */
   const [byGateOf, shared] = [new Uint16Array(n), new Uint16Array(n)];
-  const R = Math.ceil(FOREIGN_GATE / g.cell);
+  const near = Math.ceil(FOREIGN_GATE / g.cell);
   zoneGates.forEach((gates, k) =>
     gates.forEach(({ gt, cell }) => {
       const sharing = gatesOf.reduce((m, all, j) => (all.includes(gt) ? m | bit(j) : m), 0);
+      const isShared = sharing !== bit(k);
+      const R = isShared ? Math.ceil(SHARED_GATE / g.cell) : near;
       const [c0, r0] = [cell % g.cols, Math.floor(cell / g.cols)];
       for (let y = Math.max(0, r0 - R); y <= Math.min(g.rows - 1, r0 + R); y++)
         for (let x = Math.max(0, c0 - R); x <= Math.min(g.cols - 1, c0 + R); x++) {
-          if ((x - c0) ** 2 + (y - r0) ** 2 > R * R) continue;
-          byGateOf[y * g.cols + x] |= bit(k);
-          if (sharing !== bit(k)) shared[y * g.cols + x] |= sharing;
+          const d2 = (x - c0) ** 2 + (y - r0) ** 2;
+          if (d2 <= near * near) byGateOf[y * g.cols + x] |= bit(k);
+          if (isShared && d2 <= R * R) shared[y * g.cols + x] |= sharing;
         }
     }),
   );
@@ -660,7 +665,12 @@ function* buildIndex(data: AirportMapData, nav: AirportNav): Generator<void, Zon
   }
   anchors.forEach((a, k) => a && !zones[k].outside && seeds.push({ cell: cellAt(g, a), label: k }));
   const { label, dist: seedDist } = yield* nearestSeedsJob(g, seeds);
-  zones.forEach((z, k) => z.outside && own[k].forEach((i) => ([label[i], seedDist[i]] = [k, 0])));
+  // A public building's own cells, with the rim around them (one cell, outside its walls), or the terminal it's joined
+  // to would have a wall there: a bus from Singapore's Terminal 4 to Terminal 1 would stop at Jewel.
+  const rim = [-1, 0, 1].flatMap((dy) => [-1, 0, 1].map((dx) => dy * g.cols + dx));
+  zones.forEach((z, k) => {
+    if (z.outside) for (const i of own[k]) for (const j of rim) if (!j || (g.walk[i + j] && !inZone[i + j])) [label[i + j], seedDist[i + j]] = [k, 0];
+  });
   yield;
 
   // How many of each zone's cells are in each component (building). One named for several zones that nothing of theirs
@@ -1017,8 +1027,9 @@ function wayInto(ix: ZoneIndex, k: number, name: string): Pt | null {
  * between concourses H and J"), and the other goes beside it.
  */
 const LANDMARKS: { says: RegExp; at: (ix: ZoneIndex, k: number, a: string, b: string) => Pt | null }[] = [
-  // "between Concourses D and E", "corridor connecting Terminals 2 and 3", "Between Piers E and F"
-  { says: /\b(?:between|connecting) (?:concourses|terminals|piers) ([A-Z0-9]{1,2}) and ([A-Z0-9]{1,2})\b/i, at: betweenZones },
+  // "between Concourses D and E", "corridor connecting Terminals 2 and 3", "Between Piers E and F", "At the corner of
+  // Concourses C and D"
+  { says: /\b(?:between|connecting|corner of) (?:concourses|terminals|piers) ([A-Z0-9]{1,2}) and ([A-Z0-9]{1,2})\b/i, at: betweenZones },
   // "D/E connector", "H–J connector"
   { says: /\b([A-Z0-9]{1,2})[/–-]([A-Z0-9]{1,2}) connector\b/i, at: betweenZones },
   // "above the entrance to Concourse E", "At the start of Concourse F", "just before Concourse D", "by Pier E"
@@ -1628,6 +1639,23 @@ function withoutHooks(g: WalkGrid, line: Pt[], accept?: (cell: number) => boolea
 }
 
 /**
+ * A walk's line without the stretches that go out of their way across open floor (their ends are much closer than that):
+ * up to the corner two halls share and down its other side, where the door between them is further along (Frankfurt's
+ * Halls A and B).
+ */
+function withShortcuts(g: WalkGrid, line: Pt[], accept?: (cell: number) => boolean): Pt[] {
+  let out = line;
+  for (const stretch of [240, 120, 60])
+    for (let at = 0; at + stretch <= pathLength(out); at += 5) {
+      const [a, b] = [pointAt(out, at), pointAt(out, at + stretch)];
+      if (dist(a, b) >= 0.7 * stretch || !visible(g, a, b, OPEN, accept, g.room)) continue;
+      const rest = headOf([...out].reverse(), pathLength(out) - at - stretch).reverse();
+      out = [...headOf(out, at), ...rest].filter((p, i, all) => !i || dist(p, all[i - 1]) > 0.01);
+    }
+  return out;
+}
+
+/**
  * A walk through the doors where consecutive zones meet, each stretch kept to its two zones, then smoothed into a
  * polyline down the middle of the building. Zones that don't touch on the map are joined at their fixed crossing (a
  * dotted connector), or through the buildings, whichever linkCrossing decided for the pair. A connector only ever joins
@@ -1673,7 +1701,7 @@ function walkByDoors(ix: ZoneIndex, zs: number[], from: Pt, to: Pt): Piece[] | n
       for (const c of run) if (ix.label[c] >= 0) ok |= bit(ix.label[c]);
       const accept = runFree ? undefined : (c: number) => ix.label[c] < 0 || ((ok >> ix.label[c]) & 1) === 1;
       const line = smoothCells(g, skipDoors(ix, zs, run), runFrom, end, accept);
-      pieces.push({ pts: withoutHooks(g, line, accept), connector: false });
+      pieces.push({ pts: withShortcuts(g, withoutHooks(g, line, accept), accept), connector: false });
     }
     run = [];
     runFree = false;
@@ -1825,12 +1853,13 @@ const RUNWAY = 500;
  * A ride drawn as a gentle arc (buses and trips outside security), so it reads as a ride rather than a walk across
  * whatever is in between: of a few bows either side, the one over the least building (a bus drives around the piers
  * in its way; past its first and last 30 m, on the way out of and into its own buildings, those count too), the
- * flattest of those (a bus nearly straight only to thread between buildings, like Changi's Terminals 2 and 3), and one
- * that doesn't set off back over the walk that came from `from` (or arrive back over the one that goes on to `to`).
+ * flattest of those (nearly straight only to thread between buildings, like Changi's Terminals 2 and 3, for a ride that
+ * `threads`), and one that doesn't set off back over the walk that came from `from` (or arrive back over the one that
+ * goes on to `to`).
  * An airside bus bows toward the runways, a trip outside security away from them (to the landside roads), where that's
  * no worse; neither crosses a runway the straight line doesn't. Returns the arc and its score (lower is better).
  */
-function arc(ix: ZoneIndex, runways: Pt[][], area: "airside" | "landside", a: Pt, b: Pt, from: Pt | null = null, to: Pt | null = null): { pts: Pt[]; score: number } {
+function arc(ix: ZoneIndex, runways: Pt[][], area: "airside" | "landside", threads: boolean, a: Pt, b: Pt, from: Pt | null, to: Pt | null): { pts: Pt[]; score: number } {
   const { g } = ix;
   const len = dist(a, b);
   if (len < 1) return { pts: [a, b], score: 0 };
@@ -1882,7 +1911,8 @@ function arc(ix: ZoneIndex, runways: Pt[][], area: "airside" | "landside", a: Pt
   const unavoidable = runwayCrossings(runways, [a, b]);
   let best: Pt[] = [a, b];
   let bestScore = Infinity;
-  for (const share of area === "airside" ? [0.2, 0.3, 0.45, 0.7, 1, 0.1, 0.05, 0.02] : [0.2, 0.3, 0.45, 0.7, 1]) {
+  for (const share of [0.2, 0.3, 0.45, 0.7, 1, 0.1, 0.05, 0.02]) {
+    if (share < 0.2 && !threads) break;
     for (const side of [1, -1]) {
       const pts = curve(side, Math.min(share * len, 1500 * share));
       // Rounder arcs only to keep off buildings: each meter of detour costs as much as 0.05 m over a building; a turn
@@ -1947,6 +1977,18 @@ function boardAt(ix: ZoneIndex, pts: Pt[], zones: number[], toward: Pt): { pts: 
     cands.filter((x) => x.d >= 10).sort((a, b) => b.d - a.d)[0] ??
     (atStop > 60 ? [...cands].sort((a, b) => b.d - a.d)[0] : undefined);
   return pick ? { pts: [pick.p, ...pts.slice(pick.i)], zone: pick.zone } : stay;
+}
+
+/**
+ * A trip outside security (`pts`, from its end in zone k) from just inside the door on, when zone k is a public building
+ * (Singapore's Jewel): the way through that is a walk.
+ */
+function fromDoor(ix: ZoneIndex, pts: Pt[], k: number): Pt[] {
+  if (!ix.zones[k].zone.outside) return pts;
+  const isInside = (s: number) => ix.label[cellAt(ix.g, pointAt(pts, s))] === k;
+  let door = 0;
+  while (isInside(door + 2)) door += 2;
+  return door > 30 ? headOf([...pts].reverse(), pathLength(pts) - door + 15).reverse() : pts;
 }
 
 /**
@@ -2168,13 +2210,15 @@ function walkableRoute(ix: ZoneIndex, data: AirportMapData, nav: AirportNav, ori
       // away from the walk that comes in and arrive away from the one that goes on.
       // Of the few likely stops at either end, the pair whose arc keeps off the buildings best.
       const area = mode === "bus" ? "airside" : "landside";
+      // A bus, or a trip to a public building in the midst of the terminals (Singapore's Jewel).
+      const threads = area === "airside" || [zs[j], zs[k]].some((z) => ix.zones[z].zone.outside);
       const runways = data.runways as Pt[][];
       const [first, last] = [busStops(ix, runways, area, zs[j], pts[1]), busStops(ix, runways, area, zs[k], pts[pts.length - 2])];
       let least = Infinity;
       for (const a of first.length ? first : [{ p: pts[0], extra: 0 }])
         for (const b of last.length ? last : [{ p: pts[pts.length - 1], extra: 0 }]) {
           const stops = [a.p, ...pts.slice(1, -1), b.p];
-          const arcs = stops.slice(1).map((p, x) => arc(ix, runways, area, stops[x], p, x === 0 ? from : null, x === stops.length - 2 ? to : null));
+          const arcs = stops.slice(1).map((p, x) => arc(ix, runways, area, threads, stops[x], p, x === 0 ? from : null, x === stops.length - 2 ? to : null));
           const score = arcs.reduce((sum, x) => sum + x.score, 0) + 0.5 * (a.extra + b.extra);
           if (score < least) [least, line] = [score, arcs.flatMap((x, i) => x.pts.slice(i ? 1 : 0))];
         }
@@ -2190,10 +2234,10 @@ function walkableRoute(ix: ZoneIndex, data: AirportMapData, nav: AirportNav, ori
     if (ride.mode === "train" || ride.indoors) return;
     const [run, next] = [runs[r], runs[r + 1]];
     const before = r === 0 ? start : rides[r - 1].pts[rides[r - 1].pts.length - 1];
-    const on = boardAt(ix, ride.pts, [ride.from, ...run.slice(-2, -1)], lastWaypoint(ix, run) ?? before);
+    const on = boardAt(ix, fromDoor(ix, ride.pts, ride.from), [ride.from, ...run.slice(-2, -1)], lastWaypoint(ix, run) ?? before);
     if (run.length > 1 && on.zone === run[run.length - 2]) runs[r] = run.slice(0, -1);
     const after = r + 1 < rides.length ? rides[r + 1].pts[0] : end;
-    const off = boardAt(ix, [...on.pts].reverse(), [ride.to, ...next.slice(1, 2)], firstWaypoint(ix, next) ?? after);
+    const off = boardAt(ix, fromDoor(ix, [...on.pts].reverse(), ride.to), [ride.to, ...next.slice(1, 2)], firstWaypoint(ix, next) ?? after);
     if (next.length > 1 && off.zone === next[1]) runs[r + 1] = next.slice(1);
     ride.pts = off.pts.reverse();
   });

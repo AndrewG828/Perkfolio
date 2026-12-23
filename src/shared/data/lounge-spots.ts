@@ -68,12 +68,8 @@ export const loungeSpots: Readonly<Record<string, readonly [lat: number, lon: nu
   "pp-mel-rex-t4": [-37.67335, 144.84881],
   // MEX: its own point, on the mezzanine.
   "centurion-mex-t2": [19.42229, -99.07838],
-  // MEX: its own point, on the domestic side.
-  "pp-mex-viport-t1": [19.4329, -99.08661],
   // MIA: just past Concourse E's checkpoint, on the left.
   "pp-mia-turkish-e": [25.79467, -80.27954],
-  // MSP: the Concourse C tram station it's by.
-  "pp-msp-portal": [44.8838, -93.20853],
   // MTY: its own points, in the terminal's hall.
   "centurion-mty-b": [25.77463, -100.11146],
   // MTY: its own point; gate 12 isn't on our map.

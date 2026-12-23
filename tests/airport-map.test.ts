@@ -292,6 +292,21 @@ test("a public building keeps to its own walls, and the way from it goes to wher
   }
 });
 
+test("a gate two places share is in the same stretch of the concourse for both", () => {
+  // Delhi's Pier C (both sides of Terminal 3 count its gates), and Toronto's gates with two names.
+  for (const [code, a, b] of [["DEL", "3D:31", "3I:31"], ["YYZ", "1D:D53", "1F:F53"], ["YYZ", "1E:E79", "1F:F79"], ["BOS", "C:C6", "E:E2"]]) {
+    const map: AirportMapData = JSON.parse(readFileSync(join("public/airport-maps", `${code}.json`), "utf8"));
+    const [one, two] = [a, b].map((at) => {
+      const [zone, label] = at.split(":");
+      const geo = originGeometry(map, airportNav[code], { kind: "gate", zone, gate: parseGate(label)! })!;
+      assert.equal(geo.startAt, "gate", `${code} ${label}`);
+      assert.ok(isInZone(map, airportNav[code], geo.start!, zone), `${code} ${label}`);
+      return geo.start!;
+    });
+    assert.ok(Math.hypot(one[0] - two[0], one[1] - two[1]) < 30, `${code}: ${a} at ${one}, ${b} at ${two}`);
+  }
+});
+
 test("a building named for two concourses is split between them (IAD's Concourse A & B)", () => {
   // One 1 km building: B gates on its west half, A gates on its east half.
   const iad: AirportMapData = {
