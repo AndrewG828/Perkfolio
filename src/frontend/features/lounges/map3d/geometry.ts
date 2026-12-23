@@ -1,13 +1,14 @@
 import earcut from "earcut";
-import { bounds, type AirportMapData, type Pt, type SegmentMode } from "@/shared/lib/airport-map";
+import type { AirportMapData, SegmentMode } from "@/shared/lib/airport-map";
 import { unflat, type AirportScene } from "@/shared/lib/airport-scene";
+import { areaOf, boxOf, clockwiseArea, distance, isInRing, lengthOf, pointAlong, type Pt } from "@/shared/lib/map-geometry";
 import { terminalHoles, terminalRings } from "@/shared/lib/walkable";
 import { deg, rad } from "./camera";
 
 export type Rgb = readonly [number, number, number];
 
-const NORMAL_OFFSET = 3 * Float32Array.BYTES_PER_ELEMENT;
-const COLOR_OFFSET = NORMAL_OFFSET + 4;
+export const NORMAL_OFFSET = 3 * Float32Array.BYTES_PER_ELEMENT;
+export const COLOR_OFFSET = NORMAL_OFFSET + 4;
 export const VERTEX_BYTES = COLOR_OFFSET + 4;
 export const LINE_FLOATS = 8;
 
@@ -104,7 +105,6 @@ function normal(a: V3, b: V3, c: V3): V3 {
   return [x / l, y / l, z / l];
 }
 
-const distance = (a: Pt, b: Pt) => Math.hypot(b[0] - a[0], b[1] - a[1]);
 const leftOf = ([dx, dy]: Pt): Pt => [dy, -dx];
 const rightOf = ([dx, dy]: Pt): Pt => [-dy, dx];
 
@@ -118,19 +118,8 @@ function openRing(ring: readonly Pt[]): Pt[] {
   return out;
 }
 
-const clockwiseArea = (r: readonly Pt[]) => r.reduce((s, p, i) => s + p[0] * r[(i + 1) % r.length][1] - r[(i + 1) % r.length][0] * p[1], 0) / 2;
-const ringArea = (r: readonly Pt[]) => Math.abs(clockwiseArea(r));
 const clockwise = (r: Pt[]) => (clockwiseArea(r) > 0 ? r : [...r].reverse());
 const counterclockwise = (r: Pt[]) => (clockwiseArea(r) > 0 ? [...r].reverse() : r);
-
-export function inRing(p: Pt, r: readonly Pt[]): boolean {
-  let inside = false;
-  for (let i = 0, j = r.length - 1; i < r.length; j = i++) {
-    const [a, b] = [r[i], r[j]];
-    if (a[1] > p[1] !== b[1] > p[1] && p[0] < ((b[0] - a[0]) * (p[1] - a[1])) / (b[1] - a[1]) + a[0]) inside = !inside;
-  }
-  return inside;
-}
 
 interface Shape {
   outer: Pt[];
@@ -142,11 +131,11 @@ const SMALLEST_SHAPE_SQUARE_METERS = 4;
 export function shapesOf(rings: readonly (readonly Pt[])[]): Shape[] {
   const largestFirst = rings
     .map(openRing)
-    .filter((r) => r.length >= 3 && ringArea(r) > SMALLEST_SHAPE_SQUARE_METERS)
-    .sort((a, b) => ringArea(b) - ringArea(a));
+    .filter((r) => r.length >= 3 && areaOf(r) > SMALLEST_SHAPE_SQUARE_METERS)
+    .sort((a, b) => areaOf(b) - areaOf(a));
   const shapes: Shape[] = [];
   for (const r of largestFirst) {
-    const around = shapes.find((s) => r.every((p) => inRing(p, s.outer)) && !s.holes.some((h) => inRing(r[0], h)));
+    const around = shapes.find((s) => r.every((p) => isInRing(p, s.outer)) && !s.holes.some((h) => isInRing(r[0], h)));
     if (around) around.holes.push(counterclockwise(r));
     else shapes.push({ outer: clockwise(r), holes: [] });
   }
@@ -158,7 +147,7 @@ export function terminalShapes(data: AirportMapData): Shape[][] {
   return terminalRings(data).map((rings, i) => shapesOf([...rings, ...holes[i]]));
 }
 
-const insideShape = (p: Pt, s: Shape) => inRing(p, s.outer) && !s.holes.some((h) => inRing(p, h));
+export const isInShape = (p: Pt, s: Shape) => isInRing(p, s.outer) && !s.holes.some((h) => isInRing(p, h));
 
 function area(m: MeshBuilder, s: Shape, y: number, color: Rgb) {
   const pts = [s.outer, ...s.holes].flat();
@@ -274,11 +263,11 @@ interface TerminalMesh {
 
 export function terminalMesh(data: AirportMapData): TerminalMesh {
   const all = terminalShapes(data);
-  const boxes = all.map((shapes) => bounds(shapes.flatMap((s) => s.outer)));
+  const boxes = all.map((shapes) => boxOf(shapes.flatMap((s) => s.outer)));
   const indoors = (p: Pt) =>
     all.some((shapes, i) => {
-      const box = boxes[i];
-      return box && p[0] >= box.minX && p[0] <= box.maxX && p[1] >= box.minY && p[1] <= box.maxY && shapes.some((s) => insideShape(p, s));
+      const [minX, minY, maxX, maxY] = boxes[i];
+      return p[0] >= minX && p[0] <= maxX && p[1] >= minY && p[1] <= maxY && shapes.some((s) => isInShape(p, s));
     });
 
   const shadeOutside = new MeshBuilder();
@@ -460,25 +449,9 @@ export function routeMesh(segments: readonly { mode: SegmentMode; pts: readonly 
   return { lines: lines.build(), parts, length, path };
 }
 
-export const lengthOf = (pts: readonly Pt[]) => pts.slice(1).reduce((s, p, i) => s + distance(pts[i], p), 0);
-
 function resample(pts: readonly Pt[], steps: number): Pt[] {
   const total = lengthOf(pts);
-  const out: Pt[] = [pts[0]];
-  let i = 1;
-  let done = 0;
-  for (let k = 1; k < steps; k++) {
-    const at = (total * k) / steps;
-    while (i < pts.length - 1 && done + distance(pts[i - 1], pts[i]) < at) {
-      done += distance(pts[i - 1], pts[i]);
-      i++;
-    }
-    const len = distance(pts[i - 1], pts[i]) || 1;
-    const t = Math.min(1, (at - done) / len);
-    out.push([pts[i - 1][0] + (pts[i][0] - pts[i - 1][0]) * t, pts[i - 1][1] + (pts[i][1] - pts[i - 1][1]) * t]);
-  }
-  out.push(pts[pts.length - 1]);
-  return out;
+  return Array.from({ length: steps + 1 }, (_, i) => pointAlong(pts, (total * i) / steps));
 }
 
 function pointOn(path: RouteMesh["path"], meters: number) {

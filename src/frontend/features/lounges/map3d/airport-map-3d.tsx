@@ -5,11 +5,12 @@ import { ChevronLeft, ChevronRight, Compass, LocateFixed, Maximize2, Minimize2, 
 import type { Lounge } from "@/shared/data/types";
 import type { AirportNav } from "@/shared/data/airport-nav";
 import { loungeNetworks } from "@/shared/data/networks";
-import { gateNodes, loungePoint, originGeometry, placeAt, terminalGates, zoneMarkers, type AirportMapData, type Pt, type RouteGeometry, type SegmentMode } from "@/shared/lib/airport-map";
+import { gateNodes, loungePoint, originGeometry, placeAt, terminalGates, zoneMarkers, type AirportMapData, type RouteGeometry, type SegmentMode } from "@/shared/lib/airport-map";
 import type { AirportScene } from "@/shared/lib/airport-scene";
 import { cn } from "@/shared/lib/format";
 import { gateText } from "@/shared/lib/gate-refs";
 import { gateOf } from "@/shared/lib/lounge-directory";
+import { isInRing, type Pt } from "@/shared/lib/map-geometry";
 import { pausesOf, stretchOf, type MapStep } from "@/shared/lib/measured-route";
 import { isZoneBeforeSecurity, zoneForLounge, type Origin } from "@/shared/lib/wayfinding";
 import type { LoungeWay } from "../lounge-ways";
@@ -18,7 +19,7 @@ import { shortLoungeName, zoneLabels } from "../map-labels";
 import type { Spot } from "../use-location";
 import { clampView, fitView, freeCenter, groundAt, metersPerPixel, project, rad, wayView, type Frame, type View } from "./camera";
 import { MapEngine, type FrameInfo } from "./engine";
-import { alongRoute, inRing, type RouteMesh } from "./geometry";
+import { alongRoute, type RouteMesh } from "./geometry";
 import { attachGestures, turnAt, zoomAt } from "./gestures";
 import { PIN_R, PIN_R_SELECTED, ROOM_FOR_SELECTED_PIN, Space, TAKEN, drawLabels, placeMarks, placePopup, yourTagSize, type LabelScene, type PlacedPin } from "./overlay";
 import { useFullScreen } from "./use-full-screen";
@@ -93,7 +94,7 @@ const pathBetween = (path: RouteMesh["path"], from: number, to: number) =>
 
 function airportView(data: AirportMapData, nav: AirportNav, lounges: readonly Pt[], f: Frame, flat: boolean): View {
   const inUse: Pt[] = [...terminalGates(data, nav).map((g): Pt => [g.x, g.y]), ...lounges];
-  const outlines = data.terminals.flatMap((t) => t.rings).filter((ring) => inUse.some((p) => inRing(p, ring)));
+  const outlines = data.terminals.flatMap((t) => t.rings).filter((ring) => inUse.some((p) => isInRing(p, ring)));
   const roomForPins = { ...f.pad, top: 44 };
   return fitView([...inUse, ...outlines.flat()], 0, flat ? 0 : 50, f, 20, CLOSEST_METERS.airport, roomForPins);
 }
@@ -332,7 +333,7 @@ export default function AirportMap3D(given: AirportMap3DProps) {
       drawOverlay(info);
       tellPreviewStep(info);
     };
-    const e = MapEngine.create(canvas, { onFrame, onLost: () => {}, still: prefersReducedMotion() });
+    const e = MapEngine.create(canvas, { onFrame, still: prefersReducedMotion() });
     if (!e) {
       latest.current.onUnsupported();
       return;

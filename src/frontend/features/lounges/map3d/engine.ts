@@ -1,5 +1,6 @@
-import type { AirportMapData, Pt, RouteGeometry, SegmentMode } from "@/shared/lib/airport-map";
+import type { AirportMapData, RouteGeometry, SegmentMode } from "@/shared/lib/airport-map";
 import type { AirportScene } from "@/shared/lib/airport-scene";
+import type { Pt } from "@/shared/lib/map-geometry";
 import {
   MAX_DIST,
   clampView,
@@ -20,14 +21,16 @@ import {
   type View,
 } from "./camera";
 import {
+  COLOR_OFFSET,
   LINE_FLOATS,
+  NORMAL_OFFSET,
   PALETTE,
   VERTEX_BYTES,
   WALL_HEIGHT,
   airfieldMesh,
   alongRoute,
   beaconMesh,
-  inRing,
+  isInShape,
   personMesh,
   planeInstances,
   planeMesh,
@@ -59,7 +62,7 @@ interface Program {
   u: Record<(typeof UNIFORMS)[number], WebGLUniformLocation | null>;
 }
 
-const FLOAT_BYTES = 4;
+const FLOAT_BYTES = Float32Array.BYTES_PER_ELEMENT;
 interface Layout {
   stride: number;
   perInstance?: boolean;
@@ -69,8 +72,8 @@ const VERTEX_LAYOUT: Layout = {
   stride: VERTEX_BYTES,
   attributes: [
     { location: ATTRIBUTE.position, size: 3, type: "FLOAT", offset: 0 },
-    { location: ATTRIBUTE.normal, size: 3, type: "BYTE", offset: 3 * FLOAT_BYTES },
-    { location: ATTRIBUTE.color, size: 4, type: "UNSIGNED_BYTE", offset: 3 * FLOAT_BYTES + 4 },
+    { location: ATTRIBUTE.normal, size: 3, type: "BYTE", offset: NORMAL_OFFSET },
+    { location: ATTRIBUTE.color, size: 4, type: "UNSIGNED_BYTE", offset: COLOR_OFFSET },
   ],
 };
 const INSTANCE_LAYOUT: Layout = {
@@ -118,7 +121,6 @@ interface Walk {
 
 interface EngineOptions {
   onFrame: (info: FrameInfo) => void;
-  onLost: () => void;
   still: boolean;
 }
 
@@ -224,7 +226,6 @@ export class MapEngine {
     this.contextLost = true;
     cancelAnimationFrame(this.raf);
     this.raf = 0;
-    this.options.onLost();
   };
 
   private onContextRestored = () => {
@@ -280,7 +281,7 @@ export class MapEngine {
       if (geo.start) walked.push(geo.start);
       if (geo.end) walked.push(geo.end);
       terminalShapes(this.data).forEach((shapes, i) => {
-        if (shapes.some((s) => walked.some((p) => inRing(p, s.outer) && !s.holes.some((h) => inRing(p, h))))) this.floorsOnRoute.add(i);
+        if (shapes.some((s) => walked.some((p) => isInShape(p, s)))) this.floorsOnRoute.add(i);
       });
     }
     this.keepAnimating();

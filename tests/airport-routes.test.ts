@@ -5,9 +5,10 @@ import { join } from "node:path";
 import { airportNav, type AirportNav } from "../src/shared/data/airport-nav";
 import { gatesNamed } from "../src/shared/lib/gate-refs";
 import { gateOf, loungesAt } from "../src/shared/lib/lounge-access";
+import { closestOnSegment, distance, lengthOf, pointAlong, type Pt } from "../src/shared/lib/map-geometry";
 import { measureRoute, rankMeasured, type MeasuredRoute } from "../src/shared/lib/measured-route";
 import { linkKey, rankingTier, parseGate, routeTo, sharePublicHall, WALK_METERS_PER_MINUTE, zoneForLounge, zonesForGate, type Origin, type ParsedGate } from "../src/shared/lib/wayfinding";
-import { cellAt, cellCenter, isWalkable, rasterize, terminalHoles, terminalRings, visible, walkGrid, type Pt, type WalkGrid } from "../src/shared/lib/walkable";
+import { cellAt, cellCenter, isWalkable, rasterize, terminalHoles, terminalRings, visible, walkGrid, type WalkGrid } from "../src/shared/lib/walkable";
 import { gateNodes, gatePoint, gatesOnWay, isInZone, loungePoint, originGeometry, placeAt, prepareMapStep, routeGeometry, trainStations, zoneAt, zoneMarkers, type AirportMapData, type RouteGeometry } from "../src/shared/lib/airport-map";
 
 /**
@@ -29,32 +30,11 @@ const MAX_CONNECTOR = 300;
 const namedWalkwayLimits = (nav: AirportNav) =>
   new Map(nav.links.flatMap((l) => (l.mode === "walk" && l.via ? [[linkKey(l.a, l.b), Math.max(MAX_CONNECTOR, l.minutes * WALK_METERS_PER_MINUTE)] as const] : [])));
 
-const dist = (a: Pt, b: Pt) => Math.hypot(a[0] - b[0], a[1] - b[1]);
-const length = (pts: Pt[]) => pts.slice(1).reduce((s, p, i) => s + dist(pts[i], p), 0);
 /** Points every ~2 m along a segment. */
 const along = (a: Pt, b: Pt) => {
-  const n = Math.max(1, Math.ceil(dist(a, b) / 2));
+  const n = Math.max(1, Math.ceil(distance(a, b) / 2));
   return Array.from({ length: n + 1 }, (_, i) => [a[0] + ((b[0] - a[0]) * i) / n, a[1] + ((b[1] - a[1]) * i) / n] as Pt);
 };
-/** The point `s` meters along a polyline. */
-function pointAt(pts: Pt[], s: number): Pt {
-  let done = 0;
-  for (let i = 1; i < pts.length; i++) {
-    const len = dist(pts[i - 1], pts[i]);
-    if (done + len >= s && len > 0) {
-      const t = (s - done) / len;
-      return [pts[i - 1][0] + (pts[i][0] - pts[i - 1][0]) * t, pts[i - 1][1] + (pts[i][1] - pts[i - 1][1]) * t];
-    }
-    done += len;
-  }
-  return pts[pts.length - 1];
-}
-function segDist(p: Pt, a: Pt, b: Pt): number {
-  const [dx, dy] = [b[0] - a[0], b[1] - a[1]];
-  const len2 = dx * dx + dy * dy;
-  const t = len2 ? Math.max(0, Math.min(1, ((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / len2)) : 0;
-  return Math.hypot(p[0] - a[0] - t * dx, p[1] - a[1] - t * dy);
-}
 
 /**
  * Meters of a walk (from 12 m to 100 m along it from where it meets the ride) within 10 m of the ride's first 150 m
@@ -63,11 +43,11 @@ function segDist(p: Pt, a: Pt, b: Pt): number {
  */
 function overRide(walk: Pt[], ride: Pt[]): number {
   const stops: Pt[] = [];
-  for (let s = 0; s <= Math.min(150, length(ride)); s += 3) stops.push(pointAt(ride, s));
+  for (let s = 0; s <= Math.min(150, lengthOf(ride)); s += 3) stops.push(pointAlong(ride, s));
   let m = 0;
-  for (let s = 12; s <= Math.min(100, length(walk)); s += 2) {
-    const q = pointAt(walk, s);
-    if (stops.slice(1).some((r, i) => segDist(q, stops[i], r) < 10)) m += 2;
+  for (let s = 12; s <= Math.min(100, lengthOf(walk)); s += 2) {
+    const q = pointAlong(walk, s);
+    if (stops.slice(1).some((r, i) => closestOnSegment(q, stops[i], r).distance < 10)) m += 2;
   }
   return m;
 }
@@ -82,12 +62,12 @@ function walksOf(geo: RouteGeometry): Pt[][] {
 }
 
 function detourOf(g: WalkGrid, walk: Pt[], isAllowed: (p: Pt) => boolean): string | null {
-  const total = length(walk);
+  const total = lengthOf(walk);
   const isOpenBetween = (a: Pt, b: Pt) => visible(g, a, b, 6, (cell) => isAllowed(cellCenter(g, cell)), g.room);
   for (const stretch of [30, 60, 120, 240])
     for (let at = 0; at + stretch <= total; at += 10) {
-      const [a, b] = [pointAt(walk, at), pointAt(walk, at + stretch)];
-      if (dist(a, b) < 0.8 * stretch && isOpenBetween(a, b)) return `${stretch} m from ${a.map(Math.round)} to ${b.map(Math.round)}, ${Math.round(dist(a, b))} m away`;
+      const [a, b] = [pointAlong(walk, at), pointAlong(walk, at + stretch)];
+      if (distance(a, b) < 0.8 * stretch && isOpenBetween(a, b)) return `${stretch} m from ${a.map(Math.round)} to ${b.map(Math.round)}, ${Math.round(distance(a, b))} m away`;
     }
   return null;
 }
@@ -232,8 +212,8 @@ const LOOK_EVERY_METERS = 2;
 function passedAt(line: Pt[], from: number, to: number, spots: { x: number; y: number }[]): number {
   const farthestSeen = Math.hypot(PASSED_WITHIN_METERS, LOOK_EVERY_METERS / 2);
   for (let at = from; at <= to; at += LOOK_EVERY_METERS) {
-    const p = pointAt(line, at);
-    if (spots.some((g) => dist(p, [g.x, g.y]) < farthestSeen)) return at;
+    const p = pointAlong(line, at);
+    if (spots.some((g) => distance(p, [g.x, g.y]) < farthestSeen)) return at;
   }
   return Infinity;
 }
@@ -256,8 +236,8 @@ function checkList(data: AirportMapData, nav: AirportNav, origin: Origin, name: 
     const before = list[i - 1];
     if (before && rankingTier(before.route) === rankingTier(m.route)) assert.ok(m.minutes >= before.minutes, `${where}: ${m.minutes} min, listed after ${before.lounge.id} with ${before.minutes}`);
     const line = m.geo.segments.flatMap((s) => s.pts);
-    const total = length(line);
-    if (!total) assert.ok(m.geo.start && m.geo.end && dist(m.geo.start, m.geo.end) < 25, `${where}: no way is drawn`);
+    const total = lengthOf(line);
+    if (!total) assert.ok(m.geo.start && m.geo.end && distance(m.geo.start, m.geo.end) < 25, `${where}: no way is drawn`);
     const gates = gatesOnWay(data, nav, m.route.zones);
     for (const s of m.steps) {
       assert.ok(s.span || !total || s.kind === "security", `${where}: "${s.text}" isn't on the map`);
@@ -273,7 +253,7 @@ function checkList(data: AirportMapData, nav: AirportNav, origin: Origin, name: 
     if (last?.kind === "arrive" && last.span && m.steps.length > 1) {
       const from = last.span[0] * total;
       const zone = m.route.zones[m.route.zones.length - 1];
-      const startsThere = [0, 5, 10, 15].some((more) => isInZone(data, nav, pointAt(line, from + more), zone));
+      const startsThere = [0, 5, 10, 15].some((more) => isInZone(data, nav, pointAlong(line, from + more), zone));
       assert.ok(total - from < 15 || startsThere, `${where}: "${last.text}" starts ${Math.round(total - from)} m away, before ${zone}`);
     }
     if (!m.approx) return;
@@ -320,9 +300,9 @@ for (const code of maps) {
       const gate = gateOf(l);
       const zone = zoneForLounge(nav, l);
       const at = gate && zone ? gatePoint(data, nav, zone, gate) : null;
-      if (at) assert.ok(dist(p, at) <= 60, `${l.id} is ${Math.round(dist(p, at))} m from gate ${gate}`);
+      if (at) assert.ok(distance(p, at) <= 60, `${l.id} is ${Math.round(distance(p, at))} m from gate ${gate}`);
       const same = gate && zone ? gatesOnWay(data, nav, [zone.id]).filter((n) => isSameGate(n.label, gate)) : [];
-      const off = Math.min(...same.map((n) => dist(p, [n.x, n.y])));
+      const off = Math.min(...same.map((n) => distance(p, [n.x, n.y])));
       assert.ok(!same.length || off <= 60, `${l.id} is ${Math.round(off)} m from ${same[0]?.label}, the map's gate ${gate}`);
     }
     for (const m of zoneMarkers(data, nav)) assert.ok(wellInside(m.p, 8, 20), `${m.zone.id} middle at ${m.p} is on a wall or outside`);
@@ -382,10 +362,10 @@ for (const code of maps) {
           const [prev, next] = [geo.segments[i - 1], geo.segments[i + 1]];
           if (s.mode === "train") {
             // Trains stop only at stations (a zone's middle, or one of its stations).
-            for (const p of s.pts) assert.ok(stations.some((q) => dist(p, q) < 1), `${where}: the train stops at ${p.map(Math.round)}, not a station`);
+            for (const p of s.pts) assert.ok(stations.some((q) => distance(p, q) < 1), `${where}: the train stops at ${p.map(Math.round)}, not a station`);
           } else if (s.mode === "landside" && isThroughHall) {
             for (let k = 1; k < s.pts.length; k++) for (const p of along(s.pts[k - 1], s.pts[k])) assert.ok(isWalkable(g, p), `${where}: the walk outside security leaves the buildings at ${p.map(Math.round)}`);
-            assert.ok(length(s.pts) >= 20, `${where}: the walk outside security is ${Math.round(length(s.pts))} m long`);
+            assert.ok(lengthOf(s.pts) >= 20, `${where}: the walk outside security is ${Math.round(lengthOf(s.pts))} m long`);
           } else {
             const joinedTerminals = route.zones.flatMap((id) => nav.zones.find((z) => z.id === id)?.landsideOf ?? []);
             const { over, ends } = overBuildings(s.pts, (p) => joinedTerminals.some((id) => isInZone(data, nav, p, id)));
@@ -394,8 +374,8 @@ for (const code of maps) {
             assert.ok(crossed <= between, `${where}: the ${s.mode} crosses runways ${crossed} times, not the ${between} it has to`);
             if (next?.mode === "walk") assert.ok(overRide(next.pts, [...s.pts].reverse()) < 25, `${where}: the walk after the ${s.mode} runs back over it`);
             if (prev?.mode === "walk") assert.ok(overRide([...prev.pts].reverse(), s.pts) < 25, `${where}: the ${s.mode} sets off back over the walk`);
-            if (prev?.mode === "walk" && length(prev.pts) >= 30) {
-              const [a, b] = [pointAt([...prev.pts].reverse(), 25), pointAt(s.pts, 25)];
+            if (prev?.mode === "walk" && lengthOf(prev.pts) >= 30) {
+              const [a, b] = [pointAlong([...prev.pts].reverse(), 25), pointAlong(s.pts, 25)];
               const turn = angle([s.pts[0][0] - a[0], s.pts[0][1] - a[1]], [b[0] - s.pts[0][0], b[1] - s.pts[0][1]]);
               assert.ok(turn < 135, `${where}: the walk turns ${Math.round(turn)}° back to get on the ${s.mode}`);
             }
@@ -404,7 +384,7 @@ for (const code of maps) {
           // security starts and ends a walk away.
           if (s.mode === "bus") return;
           rides++;
-          if ((geo.start && dist(s.pts[0], geo.start) < 3 && geo.startAt !== "zone" && origin.kind === "gate") || (geo.end && dist(s.pts[s.pts.length - 1], geo.end) < 3)) ridesAtMarker++;
+          if ((geo.start && distance(s.pts[0], geo.start) < 3 && geo.startAt !== "zone" && origin.kind === "gate") || (geo.end && distance(s.pts[s.pts.length - 1], geo.end) < 3)) ridesAtMarker++;
         });
         let routeWalked = 0;
         let routeNear = 0;
@@ -413,7 +393,7 @@ for (const code of maps) {
             const [a, b] = [s.pts[0], s.pts[s.pts.length - 1]];
             const [za, zb] = [zoneAt(data, nav, a), zoneAt(data, nav, b)];
             assert.ok(za && zb, `${where}: connector end outside every zone`);
-            assert.ok(dist(a, b) <= (limits.get(linkKey(za, zb)) ?? MAX_CONNECTOR), `${where}: ${Math.round(dist(a, b))} m connector`);
+            assert.ok(distance(a, b) <= (limits.get(linkKey(za, zb)) ?? MAX_CONNECTOR), `${where}: ${Math.round(distance(a, b))} m connector`);
             for (const p of [a, b]) assert.ok(wellInside(p, 4, 20), `${where}: the walkway starts or ends in a jet bridge at ${p.map(Math.round)}`);
             if (za !== zb) assert.ok(walkLinks.has(linkKey(za, zb)), `${where}: connector between ${za} and ${zb}, which have no walkway`);
             // One walkway, one place, whatever the route.
@@ -423,13 +403,13 @@ for (const code of maps) {
             crossings.set(key, at);
           } else if (s.mode === "seam") {
             // A gap between buildings drawn apart: short, from a building to a building.
-            assert.ok(length(s.pts) <= 40, `${where}: ${Math.round(length(s.pts))} m seam near ${s.pts[0].map(Math.round)}`);
+            assert.ok(lengthOf(s.pts) <= 40, `${where}: ${Math.round(lengthOf(s.pts))} m seam near ${s.pts[0].map(Math.round)}`);
             for (const p of [s.pts[0], s.pts[s.pts.length - 1]]) assert.ok(isWalkable(g, p), `${where}: seam ends outside at ${p}`);
           } else if (s.mode === "walk") {
             let steps = 0;
             for (let i = 1; i < s.pts.length; i++) {
               // A clean polyline, not a staircase of grid cells.
-              steps = dist(s.pts[i - 1], s.pts[i]) <= g.cell * Math.SQRT2 + 0.01 ? steps + 1 : 0;
+              steps = distance(s.pts[i - 1], s.pts[i]) <= g.cell * Math.SQRT2 + 0.01 ? steps + 1 : 0;
               assert.ok(steps < 10, `${where}: walk is a staircase of grid cells near ${s.pts[i].map(Math.round)}`);
               let run = 0;
               for (const p of along(s.pts[i - 1], s.pts[i])) {

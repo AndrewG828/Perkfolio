@@ -1,4 +1,5 @@
 import type { AirportMapData } from "./airport-map";
+import { isInRing, type Pt } from "./map-geometry";
 
 /**
  * The walkable area of an airport map: terminal buildings rasterized into a grid of ~3 m cells, so routes can be
@@ -8,8 +9,6 @@ import type { AirportMapData } from "./airport-map";
  * Coordinates are the map's projected meters (x east, y south). Grid cell (c, r) covers
  * [x0 + c·cell, x0 + (c+1)·cell) × [y0 + r·cell, y0 + (r+1)·cell).
  */
-
-export type Pt = [number, number];
 
 /** Cell size in meters. */
 const CELL = 3;
@@ -409,16 +408,7 @@ export function rasterize(
   value: number,
   holes: Pt[][] = [],
 ) {
-  for (const r of rings) rasterizeShape(g, [r, ...holes.filter((h) => inRing(h[0], r))], out, value);
-}
-
-function inRing([x, y]: Pt, r: Pt[]): boolean {
-  let c = false;
-  for (let i = 0, j = r.length - 1; i < r.length; j = i++) {
-    const [[xi, yi], [xj, yj]] = [r[i], r[j]];
-    if (yi > y !== yj > y && x < ((xj - xi) * (y - yi)) / (yj - yi) + xi) c = !c;
-  }
-  return c;
+  for (const r of rings) rasterizeShape(g, [r, ...holes.filter((h) => isInRing(h[0], r))], out, value);
 }
 
 function rasterizeShape(

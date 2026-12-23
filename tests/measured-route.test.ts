@@ -3,9 +3,10 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { airportNav } from "../src/shared/data/airport-nav";
-import { gatePoint, gatesOnWay, isInZone, originGeometry, placeAt, routeGeometry, zoneMarkers, type AirportMapData, type Pt } from "../src/shared/lib/airport-map";
+import { gatePoint, gatesOnWay, isInZone, originGeometry, placeAt, routeGeometry, zoneMarkers, type AirportMapData } from "../src/shared/lib/airport-map";
 import { isClosed } from "../src/shared/lib/lounge-access";
 import { loungesAt } from "../src/shared/lib/lounge-directory";
+import { distance, type Pt } from "../src/shared/lib/map-geometry";
 import { distanceAndTime, formatWalk, measureRoute, passing, pausesOf, rankMeasured, stretchOf, turnFor, type MeasuredRoute } from "../src/shared/lib/measured-route";
 import { landsideMode, parseGate, resolveOrigin, routeTo, type Origin } from "../src/shared/lib/wayfinding";
 import { withLounges } from "./lounge-data";
@@ -28,7 +29,6 @@ const ranked = (code: string, from: string, data = mapOf(code)): MeasuredRoute[]
       .flatMap((l) => measureRoute(data, airportNav[code], origin, l) ?? []),
   );
 };
-const dist = (a: Pt, b: Pt) => Math.hypot(a[0] - b[0], a[1] - b[1]);
 
 test("closest first: by the walk the map measures, with lounges behind another checkpoint after the ones you can walk to", () => {
   const found: [string, string, string][] = [
@@ -134,7 +134,7 @@ test("the map shows where you are even with no lounge to go to, and says nothing
   const here = originGeometry(data, nav, at("JFK", "B32"));
   assert.ok(here?.start && !here.end && !here.segments.length);
   const gate = gatePoint(data, nav, nav.zones.find((z) => z.id === "4B")!, "B32")!;
-  assert.ok(dist(here.start, gate) < 45);
+  assert.ok(distance(here.start, gate) < 45);
   assert.ok(isInZone(data, nav, here.start, "4B"));
   assert.equal(originGeometry(data, nav, { kind: "landside" }), null);
 });
@@ -152,7 +152,7 @@ test("a tap or the phone's location is that spot: its zone, its gate when one is
   const origin: Origin = { kind: "gate", zone: zone.id, at: spot };
   const geo = routeGeometry(data, nav, origin, routeTo(nav, origin, lounge)!, lounge);
   assert.equal(geo.startAt, "spot");
-  assert.ok(geo.start && dist(geo.start, spot) < 60, "within a few steps of the tap");
+  assert.ok(geo.start && distance(geo.start, spot) < 60, "within a few steps of the tap");
 });
 
 test("only typed a terminal: the line starts in the middle of it, on its own floor", () => {
@@ -267,7 +267,7 @@ test("a walk through a hall two zones share goes straight across it, but never b
   const walk = (code: string, from: string, id: string) => {
     const { geo } = measureRoute(mapOf(code), airportNav[code], at(code, from), loungesAt(code).find((l) => l.id === id)!)!;
     const line = geo.segments.flatMap((s) => s.pts);
-    return { modes: geo.segments.map((s) => s.mode), detour: line.slice(1).reduce((sum, p, i) => sum + dist(line[i], p), 0) / dist(geo.start!, geo.end!) };
+    return { modes: geo.segments.map((s) => s.mode), detour: line.slice(1).reduce((sum, p, i) => sum + distance(line[i], p), 0) / distance(geo.start!, geo.end!) };
   };
   assert.ok(walk("HKG", "36", "centurion-hkg-t1").detour < 1.15);
   assert.ok(walk("AMS", "D74", "pp-ams-aspire-41").detour < 1.4, "it used to go past the lounge and back");

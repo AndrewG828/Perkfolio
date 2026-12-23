@@ -8,20 +8,19 @@ import { loungeNetworks } from "@/shared/data/networks";
 import type { LoungeAccessGrant } from "@/shared/lib/lounge-access";
 import { isZoneBeforeSecurity, zoneForLounge, type Origin, type Route } from "@/shared/lib/wayfinding";
 import {
-  bounds,
   loungePoint,
   routeGeometry,
   spotKnown,
   zoneMarkers,
   type AirportMapData,
-  type Pt,
   type SegmentMode,
 } from "@/shared/lib/airport-map";
+import { boxOf, closestOnSegment, type Pt } from "@/shared/lib/map-geometry";
 import { terminalHoles, terminalRings } from "@/shared/lib/walkable";
 import { cn } from "@/shared/lib/format";
 import { gateText } from "@/shared/lib/gate-refs";
 import { MapCredit } from "./map-credit";
-import { CAPS_TRACKING, lineBoxes, placeLabels, segmentDistance, shortLoungeName, zoneLabels, type Box, type LabelItem } from "./map-labels";
+import { CAPS_TRACKING, lineBoxes, placeLabels, shortLoungeName, zoneLabels, type Box, type LabelItem } from "./map-labels";
 
 type View = { x: number; y: number; w: number; h: number };
 
@@ -47,16 +46,16 @@ const isRide = (m: SegmentMode) => m === "train" || m === "bus" || m === "landsi
 
 /** A view around the points: short routes zoom in further, so a 40 m walk is still visible. */
 function fit(pts: Pt[], aspect: number): View | null {
-  const b = bounds(pts);
-  if (!b) return null;
-  const ext = Math.max(b.maxX - b.minX, b.maxY - b.minY);
+  if (!pts.length) return null;
+  const [minX, minY, maxX, maxY] = boxOf(pts);
+  const ext = Math.max(maxX - minX, maxY - minY);
   const pad = Math.min(160, Math.max(60, ext * 0.3));
-  let w = Math.max(b.maxX - b.minX, 160) + pad * 2;
-  let h = Math.max(b.maxY - b.minY, 160) + pad * 2;
+  let w = Math.max(maxX - minX, 160) + pad * 2;
+  let h = Math.max(maxY - minY, 160) + pad * 2;
   if (w / h < aspect) w = h * aspect;
   else h = w / aspect;
-  const cx = (b.minX + b.maxX) / 2;
-  const cy = (b.minY + b.maxY) / 2;
+  const cx = (minX + maxX) / 2;
+  const cy = (minY + maxY) / 2;
   return { x: cx - w / 2, y: cy - h / 2, w, h };
 }
 
@@ -432,7 +431,7 @@ export default function AirportMap({ data, nav, lounges, grants, closed = () => 
   const routeScreen = walks.map((s) => s.pts.map(toScreen));
   const underRoute = (p: Pt, r: number) => {
     const [x, y] = toScreen(p);
-    return routeScreen.some((pts) => pts.slice(1).some((b, i) => segmentDistance([x, y], pts[i], b) < r + lineW / 2 + 1));
+    return routeScreen.some((pts) => pts.slice(1).some((b, i) => closestOnSegment([x, y], pts[i], b).distance < r + lineW / 2 + 1));
   };
 
   const drawPin = ({ lounge: l, p }: { lounge: Lounge; p: Pt }) => {

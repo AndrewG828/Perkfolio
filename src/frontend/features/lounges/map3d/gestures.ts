@@ -1,4 +1,5 @@
-import { clampView, deg, groundAt, metersPerPixel, rad, shortestTurn, type Degrees, type Frame, type Pixels, type Pt, type View } from "./camera";
+import type { Pt } from "@/shared/lib/map-geometry";
+import { clampView, deg, groundAt, metersPerPixel, rad, shortestTurn, type Degrees, type Frame, type Pixels, type View } from "./camera";
 
 type Pixel = [x: Pixels, y: Pixels];
 

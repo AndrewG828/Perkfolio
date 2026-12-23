@@ -7,12 +7,12 @@ import { fixMap, MAP_FIXES } from "../scripts/map-fixes";
 import { toElement } from "../scripts/overture";
 import { terminalBuildings } from "../scripts/terminal-buildings";
 import { groundAt, MAX_DIST } from "../src/frontend/features/lounges/map3d/camera";
-import { inRing } from "../src/frontend/features/lounges/map3d/geometry";
 import { airportGeo } from "../src/shared/data/airport-geo";
 import { airportNav } from "../src/shared/data/airport-nav";
 import type { AirportMapData } from "../src/shared/lib/airport-map";
 import { unflat, type AirportScene } from "../src/shared/lib/airport-scene";
 import { gateRef } from "../src/shared/lib/gate-refs";
+import { areaOf, isInRing, type Pt } from "../src/shared/lib/map-geometry";
 import { build, labelGates, projector, type OsmElement } from "../src/shared/lib/osm-airport";
 
 const dir = join(__dirname, "..", "public");
@@ -83,7 +83,7 @@ test("a map from raw data: names in our letters, courtyards kept, gates in their
 test("which buildings are the terminals: ones with gates, ones named like a terminal, and the halls joined to them", () => {
   const code = "NRT";
   type Place = [east: number, south: number, width: number, height: number];
-  const buildings: [what: string, tags: Record<string, string>, place: Place, gates: Spot[], isTerminal: boolean][] = [
+  const buildings: [what: string, tags: Record<string, string>, place: Place, gates: Pt[], isTerminal: boolean][] = [
     ["a building with two gates", { building: "yes" }, [0, 0, 200, 40], [[-60, 25], [60, 25]], true],
     ["an unnamed hall joined to it", { building: "yes" }, [130, 0, 60, 60], [], true],
     ["the baggage claim behind that hall", { building: "yes", name: "Baggage Claim" }, [190, 0, 60, 60], [], true],
@@ -138,13 +138,11 @@ test("Overture's rows become OpenStreetMap elements, and a building keeps the id
   assert.deepEqual(toElement("airport", b32, 4), { type: "node", id: 4, lat: 50, lon: 8, tags: { aeroway: "gate", ref: "B32" } });
 });
 
-type Spot = [number, number];
 type Line = ReturnType<typeof box>;
-const ringArea = (r: readonly Spot[]) => Math.abs(r.reduce((s, p, i) => s + p[0] * r[(i + 1) % r.length][1] - r[(i + 1) % r.length][0] * p[1], 0)) / 2;
 
-function inWaterOf(scene: AirportScene): (p: Spot) => boolean {
+function inWaterOf(scene: AirportScene): (p: Pt) => boolean {
   const areas = scene.water.map((rings) => rings.map((r) => unflat(r)));
-  return (p) => areas.some(([outline, ...islands]) => inRing(p, outline) && !islands.some((i) => inRing(p, i)));
+  return (p) => areas.some(([outline, ...islands]) => isInRing(p, outline) && !islands.some((i) => isInRing(p, i)));
 }
 
 function sceneOfRaw(raw: OsmElement): AirportScene {
@@ -188,7 +186,7 @@ test("islands stay land: at the scene's edge, in a lagoon on another island, and
   const scene = sceneOfRaw(sea([at(0, 0, 3 * WATER_REACH_METERS, 3 * WATER_REACH_METERS), lagoon], Object.values(islands)));
   assert.deepEqual(scene.water.map((rings) => rings.length - 1), [2, 1], "two islands in the sea, one in the lagoon, and no rock");
   const wet = inWaterOf(scene);
-  const spots: [string, Spot, boolean][] = [
+  const spots: [string, Pt, boolean][] = [
     ["the terminal", [0, 0], false],
     ["the sea beside its island", [400, 0], true],
     ["the scene's corner", [10 - WATER_REACH_METERS, WATER_REACH_METERS - 10], true],
@@ -232,7 +230,7 @@ test("a creek narrower than the drawing's precision is water all along, not a ch
 });
 
 test("gates across a narrow hall from each other both get planes, but none that would stand across a road", () => {
-  const hall: Spot[] = [[-300, -10], [300, -10], [300, 10], [-300, 10]];
+  const hall: Pt[] = [[-300, -10], [300, -10], [300, 10], [-300, 10]];
   const gates = Array.from({ length: 16 }, (_, i) => ({ ref: `B${i + 1}`, x: Math.floor(i / 2) * 70 - 245, y: i % 2 ? 10 : -10, t: null }));
   const planesOnEachSide = (...raw: OsmElement[]) => {
     const map: AirportMapData = { code: "NRT", origin: [0, 0], terminals: [{ name: "Concourse B", rings: [hall] }], runways: [], gates, attribution: "test" };
@@ -250,12 +248,12 @@ test("gates across a narrow hall from each other both get planes, but none that 
 test("nothing stands in the water at any airport: no gate, parked plane, runway or terminal", () => {
   const noseMiddleAndTail = ([x, y, heading, length]: AirportScene["planes"][number]) => {
     const h = (heading * Math.PI) / 180;
-    return [0, 0.5, 1].map((k): Spot => [x - Math.sin(h) * length * k, y + Math.cos(h) * length * k]);
+    return [0, 0.5, 1].map((k): Pt => [x - Math.sin(h) * length * k, y + Math.cos(h) * length * k]);
   };
   for (const code of codes("airport-maps")) {
     const [map, scene] = [mapOf(code), sceneOf(code)];
     const wet = inWaterOf(scene);
-    const standing: Record<string, Spot[]> = {
+    const standing: Record<string, Pt[]> = {
       gates: map.gates.map((g) => [g.x, g.y]),
       "points on parked planes": scene.planes.flatMap(noseMiddleAndTail),
       "runway points": map.runways.flat(),
@@ -267,7 +265,7 @@ test("nothing stands in the water at any airport: no gate, parked plane, runway 
 
 test("the real water is still there, and goes on past the edge of the picture", () => {
   for (const [code, least, most] of [["LGA", 7500, 8200], ["SFO", 13_700, 14_900], ["HKG", 21_000, 22_900]] as const) {
-    const areas = sceneOf(code).water.map((rings) => rings.map((r) => ringArea(unflat(r)) / 10_000));
+    const areas = sceneOf(code).water.map((rings) => rings.map((r) => areaOf(unflat(r)) / 10_000));
     const hectares = Math.max(...areas.map(([outline, ...islands]) => outline - islands.reduce((sum, a) => sum + a, 0)));
     assert.ok(hectares > least && hectares < most, `${code}: ${Math.round(hectares)} ha of water around its islands, not ${least}–${most}`);
   }

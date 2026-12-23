@@ -1,6 +1,7 @@
 import { airportGeo } from "@/shared/data/airport-geo";
 import type { AirportMapData } from "./airport-map";
 import { gateRef } from "./gate-refs";
+import { areaOf, boxesWithin, boxOf, closestOnSegment, isInRing, type Box } from "./map-geometry";
 
 /**
  * Turns OpenStreetMap (Overpass) data for an airport into the compact map in AirportMapData: terminal outlines,
@@ -62,35 +63,6 @@ export function simplifyRing(pts: [number, number][], tol: number): [number, num
   return [...simplify(pts.slice(0, far + 1), tol).slice(0, -1), ...simplify(pts.slice(far), tol)];
 }
 
-export function inside([x, y]: [number, number], ring: [number, number][]) {
-  let c = false;
-  for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
-    const [xi, yi] = ring[i];
-    const [xj, yj] = ring[j];
-    if (yi > y !== yj > y && x < ((xj - xi) * (y - yi)) / (yj - yi) + xi) c = !c;
-  }
-  return c;
-}
-
-export const areaOf = (r: [number, number][]) => Math.abs(r.reduce((s, [x, y], i) => s + x * r[(i + 1) % r.length][1] - r[(i + 1) % r.length][0] * y, 0)) / 2;
-
-export type Box = [minX: number, minY: number, maxX: number, maxY: number];
-
-export function boxOf(pts: [number, number][]): Box {
-  const [xs, ys] = [pts.map((p) => p[0]), pts.map((p) => p[1])];
-  return [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)];
-}
-
-export const boxesWithin = (a: Box, b: Box, distance: number) =>
-  a[0] - distance <= b[2] && a[2] + distance >= b[0] && a[1] - distance <= b[3] && a[3] + distance >= b[1];
-
-export function closestOnSegment(p: [number, number], a: [number, number], b: [number, number]): { point: [number, number]; distance: number } {
-  const [dx, dy] = [b[0] - a[0], b[1] - a[1]];
-  const t = Math.max(0, Math.min(1, ((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / (dx * dx + dy * dy || 1)));
-  const point: [number, number] = [a[0] + t * dx, a[1] + t * dy];
-  return { point, distance: Math.hypot(p[0] - point[0], p[1] - point[1]) };
-}
-
 const GATE_LABELS: Record<string, (osmRef: string, terminal: string | null) => string | null> = {
   LHR: (osmRef, terminal) => {
     const [stand, terminalDigit, gateDigits] = /^([24])(\d\d)[LR]?$/.exec(osmRef) ?? [];
@@ -135,7 +107,7 @@ const MAX_GATE_TO_TERMINAL_METERS = 120;
 
 function terminalOf(gate: [number, number], terminals: AirportMapData["terminals"]): string | null {
   const named = terminals.filter((t) => t.name);
-  const hit = named.find((t) => t.rings.some((r) => inside(gate, r)));
+  const hit = named.find((t) => t.rings.some((r) => isInRing(gate, r)));
   if (hit) return hit.name;
   let nearest: { distance: number; name: string | null } = { distance: MAX_GATE_TO_TERMINAL_METERS, name: null };
   for (const t of named)

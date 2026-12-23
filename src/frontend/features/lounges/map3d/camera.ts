@@ -1,8 +1,9 @@
+import type { Pt } from "@/shared/lib/map-geometry";
+
 export type Meters = number;
 export type Pixels = number;
 export type Degrees = number;
 
-export type Pt = [east: Meters, south: Meters];
 export type Mat4 = Float32Array;
 
 export interface View {

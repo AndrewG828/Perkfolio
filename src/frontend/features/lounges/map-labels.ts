@@ -63,14 +63,6 @@ export function textWidth(text: string, size: number, weight: number, caps = fal
 const overlaps = (a: Box, b: Box, pad = 2) =>
   a.left < b.left + b.w + pad && b.left < a.left + a.w + pad && a.top < b.top + b.h + pad && b.top < a.top + a.h + pad;
 
-/** Distance from p to the segment a–b (screen pixels). */
-export function segmentDistance(p: [number, number], a: [number, number], b: [number, number]): number {
-  const [dx, dy] = [b[0] - a[0], b[1] - a[1]];
-  const len2 = dx * dx + dy * dy;
-  const t = len2 ? Math.max(0, Math.min(1, ((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / len2)) : 0;
-  return Math.hypot(p[0] - a[0] - t * dx, p[1] - a[1] - t * dy);
-}
-
 /** Small boxes along a screen-space polyline, so labels keep off the route. */
 export function lineBoxes(pts: [number, number][], step = 9, half = 4): Box[] {
   const out: Box[] = [];

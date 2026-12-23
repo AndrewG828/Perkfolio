@@ -1,6 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import type { AirportMapData } from "../src/shared/lib/airport-map";
+import type { Pt } from "../src/shared/lib/map-geometry";
 import {
   cellAt,
   cellPath,
@@ -14,7 +15,6 @@ import {
   stitchRings,
   visible,
   walkGrid,
-  type Pt,
 } from "../src/shared/lib/walkable";
 
 // A made-up L-shaped terminal: a 200 m arm along the top and one down the left, both 40 m wide.
