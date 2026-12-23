@@ -7,11 +7,11 @@ import { fixMap, MAP_FIXES } from "../scripts/map-fixes";
 import { toElement } from "../scripts/overture";
 import { terminalBuildings } from "../scripts/terminal-buildings";
 import { groundAt, MAX_DIST } from "../src/frontend/features/lounges/map3d/camera";
-import { inRing, unflat } from "../src/frontend/features/lounges/map3d/geometry";
+import { inRing } from "../src/frontend/features/lounges/map3d/geometry";
 import { airportGeo } from "../src/shared/data/airport-geo";
 import { airportNav } from "../src/shared/data/airport-nav";
 import type { AirportMapData } from "../src/shared/lib/airport-map";
-import type { AirportScene } from "../src/shared/lib/airport-scene";
+import { unflat, type AirportScene } from "../src/shared/lib/airport-scene";
 import { gateRef } from "../src/shared/lib/gate-refs";
 import { build, labelGates, projector, type OsmElement } from "../src/shared/lib/osm-airport";
 
@@ -229,6 +229,22 @@ test("a creek narrower than the drawing's precision is water all along, not a ch
     const dry = xs.slice(1, -1).filter((x) => !wet(projector("NRT")(besideMiddle(x, 0))));
     assert.deepEqual(dry, [], `${what}: simplified any further, its banks would cross`);
   }
+});
+
+test("gates across a narrow hall from each other both get planes, but none that would stand across a road", () => {
+  const hall: Spot[] = [[-300, -10], [300, -10], [300, 10], [-300, 10]];
+  const gates = Array.from({ length: 16 }, (_, i) => ({ ref: `B${i + 1}`, x: Math.floor(i / 2) * 70 - 245, y: i % 2 ? 10 : -10, t: null }));
+  const planesOnEachSide = (...raw: OsmElement[]) => {
+    const map: AirportMapData = { code: "NRT", origin: [0, 0], terminals: [{ name: "Concourse B", rings: [hall] }], runways: [], gates, attribution: "test" };
+    const southOfHall = buildScene("NRT", raw, map).planes.map(([, y]) => y > 0);
+    return { north: southOfHall.filter((s) => !s).length, south: southOfHall.filter(Boolean).length };
+  };
+  const roadInTheSouth = way(1, { highway: "primary" }, at(0, 50, 600, 0).slice(0, 2));
+  const apronInTheSouth = way(2, { aeroway: "apron" }, at(0, 60, 700, 100));
+  const { north, south } = planesOnEachSide();
+  assert.ok(north >= 5 && south >= 5, `${north} and ${south} planes at 8 gates each`);
+  assert.deepEqual(planesOnEachSide(roadInTheSouth), { north, south: 0 });
+  assert.deepEqual(planesOnEachSide(roadInTheSouth, apronInTheSouth), { north, south }, "a road over the apron is an airside one");
 });
 
 test("nothing stands in the water at any airport: no gate, parked plane, runway or terminal", () => {

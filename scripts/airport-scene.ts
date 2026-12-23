@@ -1,5 +1,5 @@
 import type { AirportMapData } from "../src/shared/lib/airport-map";
-import type { AirportScene, FlatXY } from "../src/shared/lib/airport-scene";
+import { unflat, type AirportScene, type FlatXY } from "../src/shared/lib/airport-scene";
 import { areaOf, boxesWithin, boxOf, closestOnSegment, inside, projector, simplify, simplifyRing, type Box, type OsmElement } from "../src/shared/lib/osm-airport";
 import { terminalHoles, terminalRings } from "../src/shared/lib/walkable";
 
@@ -133,10 +133,14 @@ function smallestAround(island: Pt[], shores: Pt[][]): Pt[] | undefined {
     .sort((a, b) => areaOf(a) - areaOf(b))[0];
 }
 
+function segmentsCross(e: Segment, f: Segment): boolean {
+  const side = ([a, b]: Segment, p: Pt) => Math.sign((b[0] - a[0]) * (p[1] - a[1]) - (b[1] - a[1]) * (p[0] - a[0]));
+  return side(e, f[0]) * side(e, f[1]) < 0 && side(f, e[0]) * side(f, e[1]) < 0;
+}
+
 function edgesCross(rings: Pt[][]): boolean {
   const edges = rings.flatMap((r) => r.map((a, i): Segment => [a, r[(i + 1) % r.length]]));
-  const side = ([a, b]: Segment, p: Pt) => Math.sign((b[0] - a[0]) * (p[1] - a[1]) - (b[1] - a[1]) * (p[0] - a[0]));
-  return edges.some((e, i) => edges.slice(i + 1).some((f) => side(e, f[0]) * side(e, f[1]) < 0 && side(f, e[0]) * side(f, e[1]) < 0));
+  return edges.some((e, i) => edges.slice(i + 1).some((f) => segmentsCross(e, f)));
 }
 
 const rightOf = ([east, south]: Pt): Pt => [-south, east];
@@ -259,7 +263,12 @@ export function buildScene(code: string, elements: OsmElement[], map: AirportMap
   const bridges = jetBridges
     .map((l) => (distanceToWall(l[0]) <= distanceToWall(l[l.length - 1]) ? l : [...l].reverse()))
     .filter(([terminalEnd]) => distanceToWall(terminalEnd) < MAX_BRIDGE_TO_WALL_METERS);
+  const drawnBridges: Pt[][] = [];
+  const aprons = scene.aprons.map((f) => unflat(f));
+  const roadPieces = scene.roads.map((f) => unflat(f, 1)).flatMap((line) => line.slice(1).map((p, i): Segment => [line[i], p]));
   const planes: Plane[] = [];
+  const isOnApron = ({ nose, facing, length }: Plane) => aprons.some((r) => inside(step(nose, facing, -length / 2), r));
+  const isAcrossRoad = (plane: Plane, bridge: Segment) => [bridge, ...fuselageAndWings(plane)].some((part) => roadPieces.some((road) => segmentsCross(part, road)));
   const standsClear = (plane: Plane) => {
     const parts = fuselageAndWings(plane);
     const pointsOnOthers = planes.flatMap(fuselageAndWings).flatMap((part) => pointsAlong(part, 10));
@@ -288,12 +297,12 @@ export function buildScene(code: string, elements: OsmElement[], map: AirportMap
     const takesWideBodies = seededRandom(`${ref}${code}`) < SHARE_OF_GATES_FOR_WIDE_BODIES;
     const plane = BIGGEST_PLANE_FIRST.filter((size) => size.span <= widestSpan && (size !== WIDE_BODY || takesWideBodies))
       .map((size) => parkedAt(door, facing, size))
-      .find(standsClear);
+      .find((p) => standsClear(p) && (isOnApron(p) || !isAcrossRoad(p, [wall.point, door])));
     if (!plane) continue;
     planes.push(plane);
-    if (!bridge) bridges.push([wall.point, door]);
+    if (!bridge) drawnBridges.push([wall.point, door]);
   }
-  scene.bridges = bridges.map(flat);
+  scene.bridges = [...bridges, ...drawnBridges].map(flat);
   scene.planes = planes.map((p) => [Math.round(p.nose[0]), Math.round(p.nose[1]), compassHeading(p.facing), p.length]);
   return scene;
 }
