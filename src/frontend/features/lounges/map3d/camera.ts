@@ -45,10 +45,19 @@ interface Basis {
   cosTilt: number;
 }
 
-function basis(v: View): Basis {
-  const h = rad(v.heading);
-  const t = rad(v.tilt);
-  return { right: [Math.cos(h), Math.sin(h)], ahead: directionOf(v.heading), sinTilt: Math.sin(t), cosTilt: Math.cos(t) };
+let lastBasis: { heading: Degrees; tilt: Degrees; basis: Basis } | null = null;
+
+function basis({ heading, tilt }: View): Basis {
+  if (lastBasis?.heading === heading && lastBasis.tilt === tilt) return lastBasis.basis;
+  const made = basisFor(heading, tilt);
+  lastBasis = { heading, tilt, basis: made };
+  return made;
+}
+
+function basisFor(heading: Degrees, tilt: Degrees): Basis {
+  const h = rad(heading);
+  const t = rad(tilt);
+  return { right: [Math.cos(h), Math.sin(h)], ahead: directionOf(heading), sinTilt: Math.sin(t), cosTilt: Math.cos(t) };
 }
 
 export function aimedAbove(v: View, up: Meters): View {
@@ -204,6 +213,31 @@ export function mixView(a: View, b: View, t: number): View {
     tilt: lerp(a.tilt, b.tilt, t),
   };
 }
+
+export function approach(from: View, to: View, share: number): View {
+  const mixed = mixView(from, to, share);
+  const isZooming = Math.abs(Math.log(to.dist / from.dist)) > 1e-3;
+  if (!isZooming) return mixed;
+  const zoomed = (mixed.dist - from.dist) / (to.dist - from.dist);
+  return { ...mixed, x: lerp(from.x, to.x, zoomed), y: lerp(from.y, to.y, zoomed) };
+}
+
+export interface Speed {
+  x: Meters;
+  y: Meters;
+  zoom: number;
+  heading: Degrees;
+}
+
+export const speedBetween = (from: View, to: View, seconds: number): Speed => ({
+  x: (to.x - from.x) / seconds,
+  y: (to.y - from.y) / seconds,
+  zoom: Math.log(to.dist / from.dist) / seconds,
+  heading: shortestTurn(from.heading, to.heading) / seconds,
+});
+
+export const movedAt = (v: View, speed: Speed, seconds: number): View =>
+  clampView({ ...v, x: v.x + speed.x * seconds, y: v.y + speed.y * seconds, dist: v.dist * Math.exp(speed.zoom * seconds), heading: v.heading + speed.heading * seconds });
 
 function eye(v: View): [east: Meters, up: Meters, south: Meters] {
   const b = basis(v);

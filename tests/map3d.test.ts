@@ -2,7 +2,7 @@ import { test, type TestContext } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { aimedAbove, clampView, fitView, freeCenter, groundAt, metersPerPixel, mixView, project, raised, routeHeading, shortestTurn, viewProjection, wayView, type Frame, type View } from "../src/frontend/features/lounges/map3d/camera";
+import { aimedAbove, approach, clampView, fitView, freeCenter, groundAt, metersPerPixel, mixView, project, raised, routeHeading, shortestTurn, viewProjection, wayView, type Frame, type Speed, type View } from "../src/frontend/features/lounges/map3d/camera";
 import { MapEngine, type FrameInfo } from "../src/frontend/features/lounges/map3d/engine";
 import { airfieldMesh, alongRoute, beaconMesh, LINE_FLOATS, PALETTE, personMesh, planeMesh, routeMesh, shapesOf, terminalMesh, terminalShapes, trainMesh, VERTEX_BYTES, type MeshData } from "../src/frontend/features/lounges/map3d/geometry";
 import { attachGestures, dragTo, turnAt, zoomAt, type GestureHost } from "../src/frontend/features/lounges/map3d/gestures";
@@ -600,26 +600,31 @@ function touchpad({ fullScreen = false, flat = false } = {}) {
   const map = { closest: () => null };
   const aPin = { closest: (q: string) => (q.includes("data-map-pin") || q.includes("button") ? {} : null) };
   const calls: string[] = [];
+  const letGoAt: Speed[] = [];
   let v: View = { ...above };
   const host: GestureHost = {
     view: () => v,
     frame: () => wide,
+    aim: () => v,
     onView: (n) => ((v = clampView(n)), calls.push("view")),
+    onAim: (n) => ((v = clampView(n)), calls.push("aim")),
+    onHold: () => {},
+    onLetGo: (speed) => letGoAt.push(speed),
     onTap: () => calls.push("tap"),
     onHint: (k) => calls.push(`hint:${k}`),
     fullScreen: () => fullScreen,
     flat: () => flat,
   };
   attachGestures(el as unknown as HTMLElement, host);
-  type PointerFields = Partial<Pick<PointerEvent & WheelEvent, "pointerType" | "pointerId" | "button" | "buttons" | "ctrlKey" | "metaKey" | "deltaY"> & { scale: number }>;
-  const mouse = { pointerId: 1, pointerType: "mouse", button: 0, buttons: 1, target: map, cancelable: true, deltaMode: 0, DOM_DELTA_LINE: 1 };
+  type PointerFields = Partial<Pick<PointerEvent & WheelEvent, "pointerType" | "pointerId" | "button" | "buttons" | "ctrlKey" | "metaKey" | "deltaY" | "timeStamp"> & { scale: number }>;
+  const mouse = { pointerId: 1, pointerType: "mouse", button: 0, buttons: 1, target: map, cancelable: true, timeStamp: 0, deltaMode: 0, DOM_DELTA_LINE: 1 };
   const send = (type: string, x: number, y: number, o: PointerFields & { target?: unknown; touches?: unknown[] } = {}) => {
     let stopped = false;
     const e = { ...mouse, type, clientX: x, clientY: y, preventDefault: () => (stopped = true), stopPropagation: () => {}, ...o };
     for (const fn of on.get(type) ?? []) fn(e);
     return stopped;
   };
-  return { send, calls, pin: aPin, held, now: () => v };
+  return { send, letGoAt, calls, pin: aPin, held, now: () => v };
 }
 
 test("a drag can start on a lounge's pin without choosing it, and a click there is only the pin's", () => {
@@ -766,9 +771,9 @@ function engineWithoutPictures(t: TestContext, pixelRatio = 1) {
   engine.resize(wide, pixelRatio);
   engine.setAirport(airport([{ name: "Terminal 1", rings: [box(-20, -300, 20, 20)] }]), null);
   engine.setRoute({ segments: [{ mode: "walk", pts: [[0, 0], [0, -252]] }], start: [0, 0], end: [0, -252], startAt: "gate" }, [0, -252]);
-  const run = (count: number, frameMs: number) => {
+  const run = (count: number, frameMs: number | (() => number)) => {
     for (let i = 0; i < count && frame; i++) {
-      now += frameMs;
+      now += typeof frameMs === "number" ? frameMs : frameMs();
       const draw = frame;
       frame = null;
       draw(now);
@@ -825,16 +830,136 @@ test("a preview ends once, whatever takes the camera, also before it has flown t
   assert.ok(!engine.walking && frames.every((f) => f.walkAt === null), "none ever starts");
 });
 
-test("a slow graphics chip draws fewer pixels rather than fewer frames", (t) => {
-  const { engine, canvas, run } = engineWithoutPictures(t, 3);
-  const widthAfter = (count: number, frameMs: number) => {
-    engine.setFocus(null);
-    run(count, frameMs);
-    return canvas.width / wide.width;
+test("a slow graphics chip draws fewer pixels while the map moves, and a sharp picture once it stands still", (t) => {
+  const { engine, canvas, run } = engineWithoutPictures(t, 2);
+  const sharpness = () => canvas.width / wide.width;
+  const move = (frames: number, ms: number | (() => number)) => {
+    for (let i = 0; i < frames; i++) {
+      engine.setView({ ...view, x: i });
+      run(1, ms);
+    }
   };
-  assert.equal(widthAfter(60, 16), 3);
-  assert.equal(widthAfter(20, 500), 3, "a rest between frames isn't slow drawing");
-  assert.deepEqual([widthAfter(24, 60), widthAfter(24, 60), widthAfter(60, 60)], [2.25, 1.5, 1.5]);
+  const byPixels = (msWhenSharp: number) => () => (msWhenSharp * sharpness() ** 2) / 4;
+  run(300, 16);
+  move(60, 16);
+  assert.equal(sharpness(), 2, "fast enough");
+  run(1, 500);
+  assert.equal(sharpness(), 2, "a rest between frames isn't slow drawing");
+  move(60, byPixels(36));
+  assert.equal(sharpness(), 1.5, "as sharp as it can be and still smooth");
+  run(40, 16);
+  assert.equal(sharpness(), 2, "standing still");
+  move(2, 16);
+  assert.equal(sharpness(), 1.5, "moving again");
+});
+
+test("where fewer pixels don't help, the map stays sharp", (t) => {
+  const { engine, canvas, run } = engineWithoutPictures(t, 2);
+  run(200, 16);
+  for (let i = 0; i < 80; i++) {
+    engine.setView({ ...view, x: i });
+    run(1, 33);
+  }
+  assert.equal(canvas.width / wide.width, 2, "a phone that saves power draws 30 frames a second at any size");
+});
+
+test("a phone that gets slower while the sharpness is being judged still ends up with fewer pixels", (t) => {
+  const { engine, canvas, run } = engineWithoutPictures(t, 2);
+  const sharpness = () => canvas.width / wide.width;
+  run(200, 16);
+  for (let i = 0; i < 200; i++) {
+    engine.setView({ ...view, x: i });
+    run(1, () => ((i < 26 ? 30 : 120) * sharpness() ** 2) / 4 + 15);
+  }
+  assert.equal(sharpness(), 1);
+});
+
+const steps = (frames: readonly FrameInfo[], part: (v: View) => number) => frames.slice(1).map((f, i) => part(f.view) - part(frames[i].view));
+
+test("zooming with the wheel is spread over frames and keeps the spot under the pointer", (t) => {
+  const { engine, frames, run } = engineWithoutPictures(t);
+  run(300, 16);
+  engine.setView(view);
+  run(1, 16);
+  frames.length = 0;
+  const spot = groundAt(view, wide, 500, 400)!;
+  const to = zoomAt(view, wide, 0.7, 500, 400);
+  engine.easeTo(to);
+  assert.deepEqual(engine.aim, clampView(to));
+  run(80, 16);
+  assert.deepEqual(engine.view, clampView(to), "gets there");
+  for (const step of steps(frames, (v) => Math.log(v.dist))) assert.ok(step <= 0 && step > Math.log(0.7) * 0.25, `a step of ${step}`);
+  for (const f of frames) {
+    const p = project(f.view, wide, ...spot);
+    near(p.x, 500, 0.5, "across");
+    near(p.y, 400, 0.5, "down");
+  }
+});
+
+test("a key held down moves the map all the while", (t) => {
+  const { engine, frames, run } = engineWithoutPictures(t);
+  run(300, 16);
+  engine.setView(view);
+  run(1, 16);
+  frames.length = 0;
+  for (let i = 0; i < 30; i++) {
+    engine.easeTo({ ...engine.aim, x: engine.aim.x + 20 });
+    run(2, 16);
+  }
+  const moved = steps(frames, (v) => v.x).slice(12);
+  assert.ok(Math.min(...moved) > 7 && Math.max(...moved) < 13, `${Math.min(...moved)} to ${Math.max(...moved)} m a frame`);
+});
+
+test("let go while moving, the map glides to a stop, unless you touch it again or want less motion", (t) => {
+  const { engine, frames, run } = engineWithoutPictures(t);
+  run(300, 16);
+  engine.setView(view);
+  run(1, 16);
+  frames.length = 0;
+  engine.glide({ x: 300, y: 0, zoom: 0, heading: 0 });
+  run(200, 16);
+  const moved = steps(frames, (v) => v.x);
+  moved.slice(1).forEach((m, i) => assert.ok(m >= 0 && m <= moved[i] + 1e-9, "slower and slower"));
+  near(engine.view.x - view.x, 300 * 0.3, 3, "metres on");
+  engine.glide({ x: 300, y: 0, zoom: 0, heading: 0 });
+  run(3, 16);
+  const { x } = engine.view;
+  engine.hold();
+  run(20, 16);
+  assert.equal(engine.view.x, x);
+  engine.glide({ x: 1e7, y: 0, zoom: 900, heading: 0 });
+  run(200, 16);
+  assert.ok(engine.view.dist < view.dist * 3, "however fast the flick");
+});
+
+test("however far, easing gets a whole share closer, zooming around one spot", () => {
+  const to = zoomAt(view, wide, 0.5, 100, 500);
+  const there = approach(view, to, 1);
+  for (const k of ["x", "y", "dist", "heading", "tilt"] as const) near(there[k], to[k], 1e-6, k);
+  const spot = groundAt(view, wide, 100, 500)!;
+  const p = project(approach(view, to, 0.4), wide, ...spot);
+  near(p.x, 100, 0.01, "across");
+  near(p.y, 500, 0.01, "down");
+});
+
+test("a flick tells how fast the map went, a finger that stopped first doesn't", () => {
+  let now = 1000;
+  const flick = (waitMs: number) => {
+    const { send, letGoAt } = touchpad({ fullScreen: true });
+    const touch = () => ({ pointerType: "touch", timeStamp: now });
+    send("pointerdown", 300, 300, touch());
+    for (let i = 1; i <= 8; i++) {
+      now += 16;
+      send("pointermove", 300 - 12 * i, 300, touch());
+    }
+    now += waitMs;
+    send("pointerup", 204, 300, touch());
+    return letGoAt;
+  };
+  const [speed] = flick(8);
+  assert.ok(speed, "let go");
+  near(Math.hypot(speed.x, speed.y) / metersPerPixel(above, wide), 750, 150, "pixels a second");
+  assert.equal(flick(200).length, 0, "stopped");
 });
 
 test("names on the map are short, and no two areas of an airport share one", () => {

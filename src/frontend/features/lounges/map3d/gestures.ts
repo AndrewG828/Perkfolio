@@ -1,25 +1,29 @@
 import type { Pt } from "@/shared/lib/map-geometry";
-import { clampView, deg, groundAt, metersPerPixel, rad, shortestTurn, type Degrees, type Frame, type Pixels, type View } from "./camera";
+import { clampView, deg, groundAt, metersPerPixel, rad, shortestTurn, speedBetween, type Degrees, type Frame, type Pixels, type Speed, type View } from "./camera";
 
 type Pixel = [x: Pixels, y: Pixels];
 
 export interface GestureHost {
   view: () => View;
   frame: () => Frame;
+  aim: () => View;
   onView: (v: View) => void;
+  onAim: (v: View) => void;
+  onHold: () => void;
+  onLetGo: (speed: Speed) => void;
   onTap: (at: Pixel) => void;
   onHint: (kind: "wheel" | "touch") => void;
   fullScreen: () => boolean;
   flat: () => boolean;
 }
 
-const MAX_DRAG_STEP_PX = 60;
+const LEAST_DRAG_LIMIT_PX = 60;
 
-export function dragTo(v: View, f: Frame, grabbed: Pt, px: Pixels, py: Pixels): View {
+export function dragTo(v: View, f: Frame, grabbed: Pt, px: Pixels, py: Pixels, fingerMoved: Pixels = 0): View {
   const now = groundAt(v, f, px, py);
   if (!now) return v;
   const [dx, dy] = [grabbed[0] - now[0], grabbed[1] - now[1]];
-  const maxStep = MAX_DRAG_STEP_PX * metersPerPixel(v, f);
+  const maxStep = Math.max(LEAST_DRAG_LIMIT_PX, 2 * fingerMoved) * metersPerPixel(v, f);
   const k = Math.min(1, maxStep / (Math.hypot(dx, dy) || 1));
   return { ...v, x: v.x + dx * k, y: v.y + dy * k };
 }
@@ -73,6 +77,9 @@ const RIGHT_BUTTON = 2;
 const WHEEL_LINE_PX = 16;
 const MAX_WHEEL_STEP_PX = 60;
 const CLICK_AFTER_DRAG_MS = 80;
+const SPEED_OVER_MS = 90;
+const STOPPED_AFTER_MS = 60;
+const LEAST_MS_FOR_SPEED = 12;
 const tapSlop = (pointerType: string): Pixels => (pointerType === "mouse" ? 3 : 8);
 
 export function attachGestures(el: HTMLElement, host: GestureHost): () => void {
@@ -86,6 +93,20 @@ export function attachGestures(el: HTMLElement, host: GestureHost): () => void {
   let clickedMap = false;
   let hadTwoFingers = false;
   let pinch: Pinch | null = null;
+  let isDragging = false;
+  let trail: { at: DOMHighResTimeStamp; view: View }[] = [];
+
+  const show = (v: View, at: DOMHighResTimeStamp) => {
+    host.onView(v);
+    trail = [...trail.filter((t, i) => at - t.at <= SPEED_OVER_MS || i === trail.length - 1), { at, view: host.view() }];
+  };
+  const letGo = (at: DOMHighResTimeStamp) => {
+    const [first, last] = [trail.at(0), trail.at(-1)];
+    trail = [];
+    if (!first || !last) return;
+    const ms = last.at - first.at;
+    if (ms >= LEAST_MS_FOR_SPEED && at - last.at <= STOPPED_AFTER_MS) host.onLetGo(speedBetween(first.view, last.view, ms / 1000));
+  };
 
   const local = (e: { clientX: number; clientY: number }): Pixel => {
     const r = el.getBoundingClientRect();
@@ -99,12 +120,15 @@ export function attachGestures(el: HTMLElement, host: GestureHost): () => void {
 
   const down = (e: PointerEvent) => {
     if (onControl(e)) return;
+    host.onHold();
+    trail = [];
     const [x, y] = local(e);
     pointers.set(e.pointerId, { x, y, type: e.pointerType });
     if (e.pointerType === "mouse") clickedMap = true;
     hadTwoFingers = pointers.size > 1;
     if (!hadTwoFingers) {
       moved = 0;
+      isDragging = false;
       downAt = [x, y];
       beganOnPin = pinAt(e) !== null;
       turning = (e.button === RIGHT_BUTTON || e.ctrlKey || e.metaKey || e.shiftKey) && !host.flat();
@@ -130,10 +154,11 @@ export function attachGestures(el: HTMLElement, host: GestureHost): () => void {
     const [dx, dy] = [x - p.x, y - p.y];
     p.x = x;
     p.y = y;
-    if (pointers.size === 2) return movePinch();
+    if (pointers.size === 2) return movePinch(e.timeStamp);
     if (pointers.size !== 1) return;
     moved = Math.max(moved, Math.hypot(x - downAt[0], y - downAt[1]));
-    if (moved < tapSlop(p.type)) return;
+    const slop = tapSlop(p.type);
+    if (moved < slop) return;
     if (p.type !== "mouse" && !host.fullScreen()) {
       if (!hadTwoFingers) host.onHint("touch");
       return;
@@ -142,13 +167,18 @@ export function attachGestures(el: HTMLElement, host: GestureHost): () => void {
       hold(e.pointerId);
       if (p.type === "mouse") el.style.cursor = "grabbing";
     }
+    if (!isDragging && !hadTwoFingers) {
+      const share = slop / Math.max(slop, moved);
+      grab = groundAt(host.view(), host.frame(), downAt[0] + (x - downAt[0]) * share, downAt[1] + (y - downAt[1]) * share);
+    }
+    isDragging = true;
     if (turning) {
       const v = host.view();
-      host.onView({ ...v, heading: v.heading - dx * 0.35, tilt: v.tilt - dy * 0.3 });
-    } else if (grab) host.onView(dragTo(host.view(), host.frame(), grab, x, y));
+      show({ ...v, heading: v.heading - dx * 0.35, tilt: v.tilt - dy * 0.3 }, e.timeStamp);
+    } else if (grab) show(dragTo(host.view(), host.frame(), grab, x, y, Math.hypot(dx, dy)), e.timeStamp);
   };
 
-  const movePinch = () => {
+  const movePinch = (at: DOMHighResTimeStamp) => {
     const [a, b] = [...pointers.values()];
     const now: TwoFingers = { apart: Math.hypot(a.x - b.x, a.y - b.y), angle: deg(Math.atan2(b.y - a.y, b.x - a.x)), x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
     if (!pinch) {
@@ -166,12 +196,12 @@ export function attachGestures(el: HTMLElement, host: GestureHost): () => void {
     if (pinch.mode === "tilt") v = { ...v, tilt: v.tilt - slidBy * 0.32 };
     else {
       const from = groundAt(v, f, pinch.x, pinch.y);
-      if (from) v = dragTo(v, f, from, now.x, now.y);
+      if (from) v = dragTo(v, f, from, now.x, now.y, Math.hypot(now.x - pinch.x, now.y - pinch.y));
       v = zoomAt(v, f, pinch.apart / Math.max(1, now.apart), now.x, now.y);
       if (Math.abs(pinch.turned) > PINCH_TURN_SLOP_DEGREES && !host.flat()) v = turnAt(v, f, -turnedBy, now.x, now.y);
     }
     pinch = { ...pinch, ...now };
-    host.onView(v);
+    show(v, at);
   };
 
   const up = (e: PointerEvent) => {
@@ -181,6 +211,7 @@ export function attachGestures(el: HTMLElement, host: GestureHost): () => void {
     if (moved >= tapSlop(e.pointerType)) dragEndedAt = performance.now();
     else if (pointers.size === 0 && e.type === "pointerup" && !turning && !beganOnPin) host.onTap(local(e));
     pinch = null;
+    if (pointers.size === 0) letGo(e.timeStamp);
     if (pointers.size === 1) {
       const [remaining] = pointers.values();
       grab = groundAt(host.view(), host.frame(), remaining.x, remaining.y);
@@ -198,7 +229,7 @@ export function attachGestures(el: HTMLElement, host: GestureHost): () => void {
     const scrolled: Pixels = e.deltaMode === e.DOM_DELTA_LINE ? e.deltaY * WHEEL_LINE_PX : e.deltaY;
     const step = Math.max(-MAX_WHEEL_STEP_PX, Math.min(MAX_WHEEL_STEP_PX, scrolled));
     const trackpadPinch = e.ctrlKey;
-    host.onView(zoomAt(host.view(), host.frame(), Math.exp(step * (trackpadPinch ? 0.012 : 0.0035)), x, y));
+    host.onAim(zoomAt(host.aim(), host.frame(), Math.exp(step * (trackpadPinch ? 0.012 : 0.0035)), x, y));
   };
   let pinchedTo = 1;
   const safariPinchStart = (e: Event) => {

@@ -253,7 +253,9 @@ The repository's upsert only writes if the stored version equals `base`; the new
   stands in sight below the step card at the end of the way, and a step that ends close to it shows the rest of the way
   too (`wayView`). The wheel scrolls the page until the map is clicked (or with Ctrl/⌘), and a trackpad pinch zooms the
   map (Safari has its own events for it: `gesturechange`); on a touchscreen two fingers move the map and one scrolls the
-  page, except in full screen. Until the map is here, the list shows placeholders, for four seconds at most
+  page, except in full screen. The map moves smoothly: wheel, keys and zoom buttons ease (`easeTo`), and it glides on
+  when let go (`glide`), neither with reduced motion; slow devices get fewer pixels only while it moves, and idle
+  animation waits while the page scrolls. Until the map is here, the list shows placeholders, for four seconds at most
   (`PATIENCE_MS`), then our own estimates.
 - **Map files:** each airport has two: its map (outlines, gates, runways: what routes are found on) and its scene
   (aprons, jet bridges, nearby buildings, parked planes for scale, and water out to 10 km, each area with its islands
