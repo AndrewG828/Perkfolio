@@ -21,10 +21,14 @@ export interface LoungeWay {
   n: number | null;
   minutes: number | null;
   meters: number | null;
-  /** The way goes through security. */
-  security: boolean;
+  /** The map doesn't know where in its terminal it is: the line ends about there. */
+  approx: boolean;
+  /** What the way waits in line for: security, or immigration where security is at the gate (Singapore). */
+  clears: Route["clears"];
   /** Why there's no way to it from where they are, if there isn't (Heathrow, where you can only use your own terminal's lounges). */
   offLimits: Route["offLimits"];
+  /** It's across passport control from them, for other flights than theirs (Amsterdam). */
+  otherSide: Route["otherSide"];
   steps: MapStep[];
   /** Cards that open it, by their short names. */
   cards: string[];
@@ -70,9 +74,22 @@ function Badge({ way, chosen }: { way: LoungeWay; chosen: boolean }) {
   );
 }
 
+/** "within the Schengen area": the flights of a lounge across passport control. */
+export const flightsOf = (side: NonNullable<Route["otherSide"]>) => `${side.flights === "schengen" ? "within" : "leaving"} the Schengen area`;
+
 function Access({ way }: { way: LoungeWay }) {
   // Your card may well open it, but that's no use from here.
   if (way.offLimits) return <span className="mt-1 block text-xs font-medium text-warn">{way.offLimits === "lounges" ? "Only for flights from other gates" : "Can't be reached from where you are"}</span>;
+  return (
+    <>
+      {way.otherSide && <span className="mt-1 block text-xs font-medium text-warn">{way.otherSide.only ? `Only for flights ${flightsOf(way.otherSide)}` : "Past passport control"}</span>}
+      <Entry way={way} />
+    </>
+  );
+}
+
+/** Whether your cards get you in. */
+function Entry({ way }: { way: LoungeWay }) {
   if (way.state === "closed")
     return (
       <span className="mt-1 flex items-center gap-1 text-xs font-semibold text-warn">
@@ -100,7 +117,7 @@ function Time({ way, pending, miles }: { way: LoungeWay; pending: boolean; miles
     <span className="shrink-0 text-right">
       <span className="block text-base leading-tight font-bold text-navy tabular-nums">{way.minutes} min</span>
       {way.meters !== null && way.meters > 0 && <span className="block text-xs text-ink-2 tabular-nums">{formatWalk(way.meters, miles)}</span>}
-      {way.security && <span className="block text-xs font-medium text-warn">incl. security</span>}
+      {way.clears && <span className="block text-xs font-medium text-warn">incl. {way.clears}</span>}
     </span>
   );
 }
@@ -299,13 +316,13 @@ export function WayStrip({ groups, selected, onPick, pending, waiting, miles }: 
   const strip = useRef<HTMLOListElement>(null);
   const id = selected?.lounge.id;
   const ways = groups.flatMap((g) => g.ways);
-  // Its place in the row, which changes once the times are in.
+  // Its place in the row, which changes once the times are in (and there's no row before that).
   const at = ways.findIndex((w) => w.lounge.id === id);
   useEffect(() => {
     const el = strip.current;
     const card = id ? el?.querySelector<HTMLElement>(`[data-lounge="${CSS.escape(id)}"]`) : null;
     if (el && card) el.scrollTo({ left: card.offsetLeft - 16, behavior: "smooth" });
-  }, [id, at]);
+  }, [id, at, waiting]);
   if (!ways.length) return null;
   if (waiting)
     return (

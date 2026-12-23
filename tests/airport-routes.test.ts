@@ -3,10 +3,12 @@ import assert from "node:assert/strict";
 import { readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { airportNav, type AirportNav } from "../src/shared/data/airport-nav";
+import { gatesNamed } from "../src/shared/lib/gate-refs";
 import { gateOf, loungesAt } from "../src/shared/lib/lounge-access";
-import { linkKey, parseGate, routeTo, WALK_PACE, zoneForLounge, zonesForGate, type Origin, type ParsedGate } from "../src/shared/lib/wayfinding";
-import { cellAt, isWalkable, rasterize, terminalHoles, terminalRings, walkGrid, type Pt, type WalkGrid } from "../src/shared/lib/walkable";
-import { gatePoint, isInZone, loungePoint, prepareMapStep, routeGeometry, trainStations, zoneAt, zoneMarkers, type AirportMapData } from "../src/shared/lib/airport-map";
+import { measureRoute, rankMeasured, type MeasuredRoute } from "../src/shared/lib/measured-route";
+import { linkKey, outOfTheWay, parseGate, routeTo, WALK_PACE, zoneForLounge, zonesForGate, type Origin, type ParsedGate } from "../src/shared/lib/wayfinding";
+import { cellAt, cellCenter, isWalkable, rasterize, terminalHoles, terminalRings, walkGrid, type Pt, type WalkGrid } from "../src/shared/lib/walkable";
+import { gateNodes, gatePoint, gatesOnWay, isInZone, loungePoint, originGeometry, placeAt, prepareMapStep, routeGeometry, trainStations, zoneAt, zoneMarkers, type AirportMapData } from "../src/shared/lib/airport-map";
 
 /**
  * Every pre-built airport map with wayfinding data, from security, from each zone, from every gate OSM has (each
@@ -19,6 +21,11 @@ import { gatePoint, isInZone, loungePoint, prepareMapStep, routeGeometry, trainS
  * doesn't draw, like ORD's B–C tunnel) only joins zones that have a walkway between them, always in the same place;
  * and pins and zone middles sit well inside the buildings (as roomy as the building within 50 m allows), pins by
  * their gates.
+ *
+ * Then what the page makes of them (checkGates, checkBuildings, checkList): a gate on the map is found however its number
+ * is written, and is in the zone its number says; a number the map skips goes by the gates next to it; every building
+ * called what a zone is called is in one; and from before security, every zone and some of its gates, the list of
+ * lounges is in the order of the minutes it shows, every way is measured, and its steps add up.
  */
 
 const dir = join(__dirname, "..", "public", "airport-maps");
@@ -117,6 +124,148 @@ function angle(u: Pt, v: Pt): number {
   return lu && lv ? (Math.acos(Math.max(-1, Math.min(1, (u[0] * v[0] + u[1] * v[1]) / (lu * lv)))) * 180) / Math.PI : 0;
 }
 
+/** How many times a line crosses the airport's runways. */
+function runwaysCrossed(data: AirportMapData, pts: Pt[]): number {
+  /** Which side of the line through p and q a point is on. */
+  const side = (p: Pt, q: Pt, r: Pt) => Math.sign((q[0] - p[0]) * (r[1] - p[1]) - (q[1] - p[1]) * (r[0] - p[0]));
+  const cross = (a: Pt, b: Pt, c: Pt, d: Pt) => side(a, b, c) !== side(a, b, d) && side(c, d, a) !== side(c, d, b);
+  let crossed = 0;
+  for (const runway of data.runways) for (let j = 1; j < runway.length; j++) for (let i = 1; i < pts.length; i++) if (cross(pts[i - 1], pts[i], runway[j - 1], runway[j])) crossed++;
+  return crossed;
+}
+
+/** Gates in a building of their own that no terminal's zone has: LAX's remote Eagle terminal. */
+const REMOTE: Record<string, RegExp> = { LAX: /^52[A-I]$/ };
+
+/** The same gate, however each is written: its number, and its letter where both have one. */
+function isSameGate(a: string, b: string): boolean {
+  const [p, q] = [parseGate(a), parseGate(b)];
+  return Boolean(p && q && p.number === q.number && (p.prefix === q.prefix || !p.prefix || !q.prefix));
+}
+
+/** The numbers a zone's gates skip on the map, within five of one it has (Charlotte's A16, between A13 and A21). */
+function skippedGates(data: AirportMapData, nav: AirportNav, zone: string): ParsedGate[] {
+  const byLetter = new Map<string, number[]>();
+  for (const g of gatesOnWay(data, nav, [zone])) {
+    const p = parseGate(g.label);
+    if (p) byLetter.set(p.prefix, [...(byLetter.get(p.prefix) ?? []), p.number]);
+  }
+  const skipped: ParsedGate[] = [];
+  for (const [prefix, numbers] of byLetter) {
+    for (let n = Math.min(...numbers) + 1; n < Math.max(...numbers); n++) {
+      const gate = parseGate(`${prefix}${n}`)!;
+      const near = numbers.some((m) => Math.abs(m - n) <= 5);
+      if (near && !numbers.includes(n) && zonesForGate(nav, gate).some((z) => z.id === zone)) skipped.push(gate);
+    }
+  }
+  return skipped;
+}
+
+/** Every gate on the map is found by the number people type, and is in the zone that number says. */
+function checkGates(data: AirportMapData, nav: AirportNav) {
+  for (const z of nav.zones) {
+    for (const gate of skippedGates(data, nav, z.id)) {
+      const { startAt } = originGeometry(data, nav, { kind: "gate", zone: z.id, gate })!;
+      assert.notEqual(startAt, "zone", `the map skips gate ${gate.label}, but has gates right by it: You go by those, not in the middle of ${z.name}`);
+    }
+    for (const g of gatesOnWay(data, nav, [z.id])) {
+      const p = parseGate(g.label);
+      // Typed with each letter the zone's gates go by, where the map leaves it out (San Jose's "15" is A15).
+      const letters = p && !p.prefix ? (z.gates ?? []).filter((r) => r.prefix && p.number >= (r.from ?? 0) && p.number <= (r.to ?? Infinity)) : [];
+      for (const { prefix } of letters) {
+        const found = gateNodes(data, nav, z.id, `${prefix}${p!.number}`);
+        assert.ok(found.some((n) => n.x === g.x && n.y === g.y), `gate ${prefix}${p!.number} isn't found, though ${z.name} has a gate ${g.label} on the map`);
+      }
+    }
+  }
+  let apart = 0;
+  for (const g of data.gates) {
+    const named = gatesNamed(g.ref).map((p) => ({ p, zones: zonesForGate(nav, p) }));
+    if (!named.length || named.some((x) => x.zones.length !== 1) || REMOTE[data.code]?.test(g.ref)) continue;
+    const here = placeAt(data, nav, [g.x, g.y]);
+    if (!here) {
+      apart++;
+      continue;
+    }
+    // Two zones can share a gate's floor (the two levels of Amsterdam's Pier D, Toronto's A and B gates).
+    const own = named.some(({ p, zones: [z] }) => {
+      const start = originGeometry(data, nav, { kind: "gate", zone: z.id, gate: p })?.start;
+      return here.zone === z.id || (start && isInZone(data, nav, start, here.zone));
+    });
+    assert.ok(own, `at gate ${g.ref} (${g.t}) you're in zone ${here.zone}, not ${named.map((x) => x.zones[0].id).join(" or ")}`);
+  }
+  // A few are at the end of a long jet bridge, too far out for a spot there to count as in the terminal (O'Hare's B22).
+  assert.ok(apart <= 3, `${apart} gates on the map aren't in any terminal`);
+}
+
+/** Anywhere in a building called what a zone is called, you're in a zone: a tap there says which terminal you're in. */
+function checkBuildings(data: AirportMapData, nav: AirportNav, g: WalkGrid) {
+  const names = new Set(nav.zones.flatMap((z) => [z.name, ...(z.terminals ?? [])]));
+  data.terminals.forEach(({ name }, i) => {
+    if (!name || !names.has(name)) return;
+    const floor = new Uint8Array(g.cols * g.rows);
+    rasterize(g, terminalRings(data)[i], floor, 1, terminalHoles(data)[i]);
+    const cells = Array.from(floor.keys()).filter((c) => floor[c] && g.walk[c]);
+    const lost = cells.filter((c) => !zoneAt(data, nav, cellCenter(g, c))).length;
+    assert.ok(lost <= 0.05 * cells.length, `${Math.round((100 * lost) / cells.length)}% of ${name} is in no zone`);
+  });
+}
+
+/** Where lists are checked from: before security (at each checkpoint too), every zone, and five gates spread along it. */
+function placesToStart(data: AirportMapData, nav: AirportNav): { origin: Origin; name: string }[] {
+  const places: { origin: Origin; name: string }[] = [{ origin: { kind: "landside" }, name: "security" }];
+  for (const z of nav.zones) {
+    if (z.checkpoint) places.push({ origin: { kind: "landside", zone: z.id }, name: `before security at ${z.name}` });
+    places.push({ origin: { kind: "gate", zone: z.id }, name: `@${z.id}` });
+    const gates = gatesOnWay(data, nav, [z.id]).flatMap((g) => parseGate(g.label) ?? []).sort((a, b) => a.prefix.localeCompare(b.prefix) || a.number - b.number);
+    const some = new Set([0, 0.25, 0.5, 0.75, 1].flatMap((share) => gates[Math.round(share * (gates.length - 1))] ?? []));
+    for (const gate of some) places.push({ origin: { kind: "gate", zone: z.id, gate }, name: `gate ${gate.label}` });
+  }
+  return places;
+}
+
+/** Where along a line, looking from `from` to `to` meters, it first comes within 30 m of one of these spots: a gate it passes. */
+function passedAt(line: Pt[], from: number, to: number, spots: { x: number; y: number }[]): number {
+  for (let at = from; at <= to; at += 2) {
+    const p = pointAt(line, at);
+    if (spots.some((g) => dist(p, [g.x, g.y]) < 30)) return at;
+  }
+  return Infinity;
+}
+
+/** The lounges as listed from a place: every way measured, in the order of the minutes shown, steps that add up. */
+function checkList(data: AirportMapData, nav: AirportNav, origin: Origin, name: string) {
+  const list = rankMeasured(loungesAt(data.code).flatMap((l) => measureRoute(data, nav, origin, l) ?? []));
+  const times = new Map<string, MeasuredRoute>();
+  list.forEach((m, i) => {
+    const where = `${name} → ${m.lounge.id}`;
+    assert.ok(m.minutes >= 1 && m.steps.every((s) => Number.isInteger(s.minutes) && s.minutes >= 0), `${where}: whole minutes`);
+    assert.equal(m.steps.reduce((sum, s) => sum + s.minutes, 0), m.minutes, `${where}: the steps add up to the total`);
+    const before = list[i - 1];
+    if (before && outOfTheWay(before.route) === outOfTheWay(m.route)) assert.ok(m.minutes >= before.minutes, `${where}: ${m.minutes} min, listed after ${before.lounge.id} with ${before.minutes}`);
+    // Every step but the line at security has its stretch of the map, unless you're at the lounge's door already.
+    const line = m.geo.segments.flatMap((s) => s.pts);
+    const total = length(line);
+    if (!total) assert.ok(m.geo.start && m.geo.end && dist(m.geo.start, m.geo.end) < 25, `${where}: no way is drawn`);
+    const gates = gatesOnWay(data, nav, m.route.zones);
+    for (const s of m.steps) {
+      assert.ok(s.span || !total || s.kind === "security", `${where}: "${s.text}" isn't on the map`);
+      assert.ok(s.kind !== "walk" || s.meters! >= 15, `${where}: "${s.text}" is a step of its own for ${Math.round(s.meters ?? 0)} m`);
+      // "Past gates A to B": A is the one you come to first.
+      const [, first, last] = /^Past gates (\S+) to (\S+)$/.exec(s.note ?? "") ?? [];
+      if (!first) continue;
+      const [a, b] = [first, last].map((label) => passedAt(line, s.span![0] * total, s.span![1] * total, gates.filter((g) => g.label === label)));
+      assert.ok(a <= b + 25, `${where}: "${s.note}", but ${last} comes ${Math.round(a - b)} m before ${first}`);
+    }
+    // Lounges with nothing to say where in the terminal they are: all as far, but for ones that name their half of it.
+    if (!m.approx) return;
+    const area = `${m.lounge.terminal}, ${/\b(?:east|west|north|south) side\b/i.exec(m.lounge.location ?? "")?.[0] ?? "anywhere"}`;
+    const same = times.get(area) ?? m;
+    assert.equal(m.exact, same.exact, `${where}: not as far as ${same.lounge.id}, whose spot in ${area} isn't known either`);
+    times.set(area, same);
+  });
+}
+
 const maps = readdirSync(dir)
   .map((f) => f.replace(/\.json$/, ""))
   .filter((code) => airportNav[code]);
@@ -154,12 +303,17 @@ for (const code of maps) {
       const zone = zoneForLounge(nav, l);
       const at = gate && zone ? gatePoint(data, nav, zone, gate) : null;
       if (at) assert.ok(dist(p, at) <= 60, `${l.id} is ${Math.round(dist(p, at))} m from gate ${gate}`);
+      // Including when the map writes the gate's number without its letter, or the lounge does.
+      const same = gate && zone ? gatesOnWay(data, nav, [zone.id]).filter((n) => isSameGate(n.label, gate)) : [];
+      const off = Math.min(...same.map((n) => dist(p, [n.x, n.y])));
+      assert.ok(!same.length || off <= 60, `${l.id} is ${Math.round(off)} m from ${same[0]?.label}, the map's gate ${gate}`);
     }
     for (const m of zoneMarkers(data, nav)) assert.ok(wellInside(m.p, 8, 20), `${m.zone.id} middle at ${m.p} is on a wall or outside`);
 
     const origins: { origin: Origin; name: string; to: typeof lounges }[] = [{ origin: { kind: "landside" }, name: "security", to: lounges }];
     let turn = 0;
     for (const z of nav.zones) {
+      if (z.checkpoint) origins.push({ origin: { kind: "landside", zone: z.id }, name: `before security at ${z.name}`, to: lounges });
       origins.push({ origin: { kind: "gate", zone: z.id }, name: `@${z.id}`, to: lounges });
       const gates = new Map<string, ParsedGate>();
       const add = (label: string) => {
@@ -222,6 +376,9 @@ for (const code of maps) {
             // back to it.
             const { over, ends } = overBuildings(s.pts);
             assert.ok(over <= 40 && ends <= 80, `${where}: the ${s.mode} runs ${over} m over buildings (${ends} m getting out and in)`);
+            // Nor over a runway, unless one is right between them.
+            const [crossed, between] = [runwaysCrossed(data, s.pts), runwaysCrossed(data, [s.pts[0], s.pts[s.pts.length - 1]])];
+            assert.ok(crossed <= between, `${where}: the ${s.mode} crosses runways ${crossed} times, not the ${between} it has to`);
             if (next?.mode === "walk") assert.ok(overRide(next.pts, [...s.pts].reverse()) < 25, `${where}: the walk after the ${s.mode} runs back over it`);
             if (prev?.mode === "walk") assert.ok(overRide([...prev.pts].reverse(), s.pts) < 25, `${where}: the ${s.mode} sets off back over the walk`);
             if (prev?.mode === "walk" && length(prev.pts) >= 30) {
@@ -288,5 +445,9 @@ for (const code of maps) {
     assert.ok(ridesAtMarker <= Math.max(2, rides * 0.01), `${ridesAtMarker} of ${rides} rides start at the You marker or end on the pin`);
     // Once the map is prepared, a route is quick (no grid-wide search while the page renders).
     assert.ok(slowest < 150, `slowest route took ${Math.round(slowest)} ms`);
+
+    checkGates(data, nav);
+    checkBuildings(data, nav, g);
+    for (const { origin, name } of placesToStart(data, nav)) checkList(data, nav, origin, name);
   });
 }

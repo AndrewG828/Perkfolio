@@ -1,14 +1,15 @@
 import type { Lounge } from "@/shared/data/types";
 import type { AirportNav, LinkMode } from "@/shared/data/airport-nav";
 import { gateOf } from "./lounge-directory";
-import { refCovers } from "./gate-refs";
-import { gatesOnWay, routeGeometry, isInZone, type AirportMapData, type Pt, type RouteGeometry } from "./airport-map";
-import { inSentence, parseGate, routeTo, WALK_PACE, type Origin, type Route, type RouteStep, type StepKind } from "./wayfinding";
+import { gatesNamed } from "./gate-refs";
+import { gateNodes, gatesOnWay, halfOf, isInZone, routeGeometry, routeToArea, spotKnown, type AirportMapData, type Pt, type RouteGeometry, type SegmentMode } from "./airport-map";
+import { inSentence, lowerFirst, outOfTheWay, parseGate, routeTo, WALK_PACE, type Origin, type Route, type RouteStep, type StepKind } from "./wayfinding";
 
 /**
  * Routes measured on the airport map: how far each walk really is, so "closest" means closest, and steps that say which
  * way to turn out of your gate and which gates you pass. Walks use the drawn route; trains, buses, trips outside
- * security and the security line keep the estimates in airport-nav.ts.
+ * security and the security line keep the estimates in airport-nav.ts. The last walk to a lounge whose spot isn't known
+ * is an estimate too (see timeToArea).
  */
 
 export interface MapStep {
@@ -17,6 +18,7 @@ export interface MapStep {
   /** Something to look for on the way ("Past gates B24 to B30"). */
   note?: string;
   caution?: string;
+  /** Whole minutes, 0 for a step that takes under half a one: pages say "under 1 min". */
   minutes: number;
   /** Meters walked, for a walk the map can measure. */
   meters?: number;
@@ -32,12 +34,21 @@ export interface MeasuredRoute {
   route: Route;
   geo: RouteGeometry;
   steps: MapStep[];
-  /** The steps' minutes added up. */
+  /** The steps' minutes added up: `exact` in whole minutes, at least 1. */
   minutes: number;
-  /** Meters on foot, or null when the map couldn't draw the way (the times are then the usual estimates). */
+  /**
+   * Meters on foot, or null when not all of them are known: the map couldn't draw the way (the times are then the usual
+   * estimates), part of it is a walk outside that isn't on the map (Sacramento's garage), or it's `approx`.
+   */
   meters: number | null;
   /** Unrounded minutes, to rank by. */
   exact: number;
+  /**
+   * The lounge's exact spot isn't known (its data names no gate and nothing else on the map), so its pin and the end of
+   * the line are a guess within its terminal: `meters` is null, the last step has no `meters`, the minutes are an estimate
+   * for that part of the terminal (the same for every such lounge there), and pages say so.
+   */
+  approx: boolean;
 }
 
 const dist = (a: Pt, b: Pt) => Math.hypot(a[0] - b[0], a[1] - b[1]);
@@ -88,7 +99,11 @@ function gatesAlong(gates: ReturnType<typeof gatesOnWay>, pts: readonly Pt[], sk
   return out;
 }
 
-/** "Past gates B24 to B30", counting up or down the way you walk: gates on both sides aren't passed in strict order. */
+/**
+ * "Past gates B24 to B30": the lowest and the highest number, counting up or down the way you walk, since gates on both
+ * sides aren't passed in strict order. Only if you do pass the first of the two first; else the first and last you pass
+ * ("Past gates 1 to 36" at Hong Kong, where 525 comes right after 1).
+ */
 export function passing(gates: readonly string[]): string | undefined {
   if (!gates.length) return undefined;
   if (gates.length === 1) return `Past gate ${gates[0]}`;
@@ -99,127 +114,230 @@ export function passing(gates: readonly string[]): string | undefined {
     const byNumber = parsed.map((x, at) => ({ g: x.g, n: x.p!.number, at })).sort((a, b) => a.n - b.n || a.at - b.at);
     const mid = (gates.length - 1) / 2;
     const up = byNumber.reduce((s, x) => s + (x.at - mid) * x.n, 0) >= 0;
-    [first, last] = [byNumber[0].g, byNumber[byNumber.length - 1].g];
-    if (!up) [first, last] = [last, first];
+    const [from, to] = up ? [byNumber[0], byNumber[byNumber.length - 1]] : [byNumber[byNumber.length - 1], byNumber[0]];
+    if (from.at < to.at) [first, last] = [from.g, to.g];
   }
   return `Past gates ${first} to ${last}`;
 }
 
-const round = (minutes: number) => Math.max(1, Math.round(minutes));
+/** A step whose time isn't in whole minutes yet. */
+interface TimedStep extends Omit<MapStep, "minutes"> {
+  time: number;
+}
+
+/** A walk shorter than this (m) isn't worth a step of its own: it's part of the next one. */
+const MIN_STEP = 15;
+
+const timeOf = (steps: readonly TimedStep[]) => steps.reduce((sum, s) => sum + s.time, 0);
+/** Two cautions as one, said once when they're the same. */
+const bothCautions = (a: string | undefined, b: string | undefined) => (a && b && a !== b ? `${a} ${b}` : (a ?? b));
 
 /** A route with its walks measured on the map. */
 export function measureRoute(data: AirportMapData, nav: AirportNav, origin: Origin, lounge: Lounge): MeasuredRoute | null {
   const route = routeTo(nav, origin, lounge);
   if (!route) return null;
   const geo = routeGeometry(data, nav, origin, route, lounge);
+  const approx = !spotKnown(data, nav, lounge);
   // Just where it is: there's no way to it from here.
-  if (route.offLimits) return { lounge, route, geo, steps: [], minutes: route.minutes, meters: null, exact: Infinity };
-  const estimate = (): MeasuredRoute => ({ lounge, route, geo, steps: route.steps.map(({ kind, text, minutes, caution, by }) => ({ kind, text, minutes, caution, by })), minutes: route.minutes, meters: null, exact: route.minutes });
-  if (!geo.segments.length) {
-    // You're at its door, or the map can't draw the way.
-    if (geo.start && geo.end && route.zones.length === 1 && dist(geo.start, geo.end) < 25) {
-      const steps = route.steps.map(({ kind, text, minutes, caution }): MapStep => (kind === "arrive" ? { kind, text, minutes: 1, meters: 0 } : { kind, text, minutes, caution }));
-      return { lounge, route, geo, steps, minutes: steps.reduce((s, x) => s + x.minutes, 0), meters: 0, exact: steps.reduce((s, x) => s + x.minutes, -0.9) };
-    }
-    return estimate();
+  if (route.offLimits) return { lounge, route, geo, steps: [], minutes: route.minutes, meters: null, exact: Infinity, approx };
+  let steps = timeSteps(data, nav, route, geo, gatesToSkip(data, nav, origin, route, lounge));
+  const exact = steps && (approx ? timeToArea(data, nav, origin, route, lounge) : timeOf(steps));
+  if (!steps || exact === null) {
+    // The map can't draw the way.
+    const usual = route.steps.map(({ kind, text, minutes, caution, by }) => ({ kind, text, minutes, caution, by }));
+    return { lounge, route, geo, steps: usual, minutes: route.minutes, meters: null, exact: route.minutes, approx };
   }
+  if (approx) steps = guessLast(steps, exact);
+  steps = foldShort(steps);
+  if (geo.startAt === "gate" && origin.kind === "gate" && origin.gate) steps[0] = sayTurn(data, nav, geo, origin.zone, origin.gate.label, steps[0]);
+  const minutes = Math.max(1, Math.round(exact));
+  const unmeasured = steps.some((s) => s.by === "walk" && s.meters === undefined);
+  const meters = approx || unmeasured ? null : steps.reduce((sum, s) => sum + (s.meters ?? 0), 0);
+  return { lounge, route, geo, steps: inWholeMinutes(steps, minutes), minutes, meters, exact, approx };
+}
 
+/** The labels of your gate and the lounge's, as the map writes them: no need to say you pass those. */
+function gatesToSkip(data: AirportMapData, nav: AirportNav, origin: Origin, route: Route, lounge: Lounge): Set<string> {
+  const yours = origin.kind === "gate" && origin.gate ? gateNodes(data, nav, origin.zone, origin.gate.label) : [];
+  const its = gateNodes(data, nav, route.zones[route.zones.length - 1], gateOf(lounge) ?? "");
+  return new Set([...yours, ...its].flatMap((g) => gatesNamed(g.ref).map((named) => named.label)));
+}
+
+/** Train rides in a row, which the map draws as one line through the station between them, as one step. */
+function joinRides(steps: readonly RouteStep[]): RouteStep[] {
+  const out: RouteStep[] = [];
+  for (const s of steps) {
+    const last = out[out.length - 1];
+    if (last && last.kind === "train" && s.kind === "train")
+      out[out.length - 1] = { ...s, text: `${last.text}, then ${lowerFirst(s.text)}`, minutes: last.minutes + s.minutes, caution: bothCautions(last.caution, s.caution) };
+    else out.push(s);
+  }
+  return out;
+}
+
+const isWalk = (mode: SegmentMode) => mode === "walk" || mode === "connector" || mode === "seam";
+
+/**
+ * The route's steps, each with its stretch of the drawn line and each walk as long as it's drawn: the line's walks and
+ * rides are handed out to the steps in order. Null when the map can't draw the way, or the two don't match up (the
+ * usual estimates are better than times that don't add up).
+ */
+function timeSteps(data: AirportMapData, nav: AirportNav, route: Route, geo: RouteGeometry, skip: ReadonlySet<string>): TimedStep[] | null {
   const segs = geo.segments;
-  const lengths = segs.map((s) => lengthOf(s.pts));
-  const total = lengths.reduce((a, b) => a + b, 0);
+  const atItsDoor = geo.start && geo.end && route.zones.length === 1 && dist(geo.start, geo.end) < 25;
+  if (!segs.length && !atItsDoor) return null;
+  const total = segs.reduce((sum, s) => sum + lengthOf(s.pts), 0);
   const gates = gatesOnWay(data, nav, route.zones);
-  const isWalk = (i: number) => segs[i].mode === "walk" || segs[i].mode === "connector" || segs[i].mode === "seam";
-  const steps: MapStep[] = [];
-  let exact = 0;
-  let meters = 0;
+  const spanOf = (from: number, to: number): MapStep["span"] => (total > 0 ? [from / total, to / total] : undefined);
+  const steps: TimedStep[] = [];
   let next = 0;
   let done = 0;
-  const lookFor = new Set<string>([origin.kind === "gate" && origin.gate ? origin.gate.label : "", parseGate(gateOf(lounge) ?? "")?.label ?? ""]);
 
-  /** The walk up to the next ride (or the end), shared out over the steps that walk it. */
-  const walk = (list: RouteStep[], before: "train" | "bus" | "exit" | null) => {
-    const pts: Pt[] = [];
-    const from = done;
-    while (next < segs.length && isWalk(next)) {
+  /** The drawn stretches of a kind from here on, as one line. */
+  const take = (fits: (mode: SegmentMode) => boolean): { pts: Pt[]; from: number; length: number } => {
+    const [pts, from]: [Pt[], number] = [[], done];
+    for (; next < segs.length && fits(segs[next].mode); next++) {
       pts.push(...(pts.length ? segs[next].pts.slice(1) : segs[next].pts));
-      done += lengths[next++];
+      done += lengthOf(segs[next].pts);
     }
-    const length = done - from;
-    // "Head to the connector" and "Walk to Concourse A" are one walk.
-    let parts = list.length > 1 ? list.filter((s) => !s.leaving) : list;
-    if (!parts.length) {
-      if (length < 15) return;
-      parts = [{ kind: "walk", text: before === "train" ? "Walk to the train" : before === "bus" ? "Walk to the bus" : "Walk to the exit", minutes: 0 }];
-    } else if (parts.length === 1 && parts[0].leaving) parts = [{ ...parts[0], text: before === "bus" ? "Walk to the bus" : "Walk to the train" }];
+    return { pts, from, length: done - from };
+  };
+
+  /** The walk up to the next ride (or the end), shared out over the steps that make it. */
+  const walk = (list: readonly Pick<RouteStep, "kind" | "text" | "caution" | "to">[]) => {
+    const { pts, from, length } = take(isWalk);
     let at = 0;
-    parts.forEach((s, i) => {
+    list.forEach((s, i) => {
       let end = length;
-      if (i < parts.length - 1) {
+      if (i < list.length - 1) {
         // Up to where the way comes into the step's zone.
         end = at;
         while (s.to && end < length && !isInZone(data, nav, pointAlong(pts, end), s.to)) end += 4;
-        end = end >= length ? at + (length - at) / (parts.length - i) : end;
+        if (end >= length) end = at + (length - at) / (list.length - i);
       }
-      const m = end - at;
-      const stretch = pts.length > 1 && m > 1 ? cut(pts, at, end) : [];
-      const step: MapStep = { kind: s.kind, text: s.text, minutes: round(m / WALK_PACE), meters: m, caution: s.caution };
-      if (total > 0) step.span = [(from + at) / total, (from + end) / total];
-      if (stretch.length) step.note = passing(gatesAlong(gates, stretch, lookFor));
-      // Out of your gate: which way.
-      if (from === 0 && i === 0 && geo.startAt === "gate" && geo.start && origin.kind === "gate" && origin.gate && m >= 35) {
-        const label = origin.gate.label;
-        const door = data.gates
-          .filter((g) => refCovers(g.ref, label) && dist([g.x, g.y], geo.start!) < 45)
-          .sort((a, b) => dist([a.x, a.y], geo.start!) - dist([b.x, b.y], geo.start!))[0];
-        if (door && dist([door.x, door.y], geo.start) > 3) {
-          const ahead = pointAlong(pts, Math.min(30, length));
-          const turn = turnFor([geo.start[0] - door.x, geo.start[1] - door.y], [ahead[0] - geo.start[0], ahead[1] - geo.start[1]]);
-          if (turn && /^Walk\b/.test(step.text)) {
-            step.turn = turn;
-            step.text = `${turn === "straight" ? `Go straight out of gate ${label}` : `Turn ${turn} out of gate ${label}`} and ${inSentence(step.text.charAt(0).toLowerCase() + step.text.slice(1))}`;
-          }
-        }
-      }
-      steps.push(step);
-      exact += m / WALK_PACE;
-      meters += m;
+      const meters = end - at;
+      const note = pts.length > 1 && meters > 1 ? passing(gatesAlong(gates, cut(pts, at, end), skip)) : undefined;
+      steps.push({ kind: s.kind, text: s.text, note, caution: s.caution, meters, time: meters / WALK_PACE, span: spanOf(from + at, from + end) });
       at = end;
     });
   };
-  /** A ride (or a trip outside security) and where it is on the map. */
-  const ride = (s: RouteStep) => {
-    const from = done;
-    let length = 0;
-    while (next < segs.length && segs[next].mode === s.kind) {
-      length += lengths[next];
-      done += lengths[next++];
-    }
+
+  /** A ride, or a trip outside security, which starts with the walk to it when that has no step of its own. */
+  const ride = (s: RouteStep, lead = 0) => {
+    let drawn = 0;
+    const { from, length } = take((mode) => mode === s.kind && drawn++ === 0);
+    // Through the terminal's public halls (Miami), it's a walk like any other.
     const onFoot = s.kind === "landside" && nav.landside.indoors && length > 0;
-    const minutes = onFoot ? length / WALK_PACE : s.minutes;
-    if (onFoot) meters += length;
-    exact += minutes;
-    steps.push({ kind: s.kind, text: s.text, minutes: round(minutes), caution: s.caution, by: s.by, meters: onFoot ? length : undefined, span: total > 0 && done > from ? [from / total, done / total] : undefined });
+    const time = onFoot ? (lead + length) / WALK_PACE : lead / WALK_PACE + s.minutes;
+    steps.push({ kind: s.kind, text: s.text, caution: s.caution, by: s.by, meters: onFoot ? lead + length : undefined, time, span: length > 0 ? spanOf(from - lead, from + length) : undefined });
   };
 
   let pending: RouteStep[] = [];
-  for (const s of route.steps) {
+  /** The walk to a train or bus: "Head to the train" and "Walk to Concourse A" are one walk, to the train when there's only the first. */
+  const walkTo = (stop: string) => {
+    const own = pending.filter((s) => !s.leaving);
+    walk(own.length ? own : [{ kind: "walk", text: `Walk to the ${stop}` }]);
+    pending = [];
+  };
+  for (const s of joinRides(route.steps)) {
     if (s.kind === "walk" || s.kind === "arrive") pending.push(s);
     else if (s.kind === "exit") {
-      walk([...pending, s], "exit");
+      walk([...pending, s]);
       pending = [];
-    } else if (s.kind === "security") {
-      steps.push({ kind: s.kind, text: s.text, minutes: s.minutes, caution: s.caution });
-      exact += s.minutes;
-    } else {
-      if (s.kind !== "landside" || pending.length) walk(pending, s.kind === "bus" ? "bus" : "train");
-      pending = [];
+    } else if (s.kind === "security") steps.push({ kind: s.kind, text: s.text, caution: s.caution, time: s.minutes });
+    // Outside security, the way to the train or bus is only still to walk for someone who started there (after leaving the
+    // secure area you're at it already), and a trip on foot sets off from where they are.
+    else if (s.kind === "landside" && s.by === "walk") ride(s, take(isWalk).length);
+    else {
+      walkTo(s.by ?? s.kind);
       ride(s);
     }
   }
-  walk(pending, null);
-  // Something the steps didn't account for: keep the estimates rather than times that don't add up.
-  if (next < segs.length) return estimate();
-  return { lounge, route, geo, steps, minutes: steps.reduce((s, x) => s + x.minutes, 0), meters, exact };
+  walk(pending.filter((s) => !s.leaving));
+  return next < segs.length ? null : steps;
+}
+
+const areaTimes = new WeakMap<AirportMapData, WeakMap<Origin, Map<string, number | null>>>();
+
+/**
+ * Minutes to a lounge whose spot isn't known: the way to the middle of its terminal, and as much further as if it were off
+ * to one side of there. Not the way to its made-up pin, so all such lounges in a terminal are equally far (but for one
+ * that says which half it's in). Null when the map can't draw the way.
+ */
+function timeToArea(data: AirportMapData, nav: AirportNav, origin: Origin, route: Route, lounge: Lounge): number | null {
+  let byOrigin = areaTimes.get(data);
+  if (!byOrigin) areaTimes.set(data, (byOrigin = new WeakMap()));
+  let times = byOrigin.get(origin);
+  if (!times) byOrigin.set(origin, (times = new Map()));
+  // One terminal's name can stand for several zones (the hall and the concourses of Reagan's Terminal 2).
+  const key = [route.zones[route.zones.length - 1], lounge.terminal, halfOf(lounge)].join(" ");
+  let time = times.get(key);
+  if (time === undefined) {
+    const area = routeToArea(data, nav, origin, route, lounge);
+    const steps = area && timeSteps(data, nav, route, area.geo, new Set());
+    time = area && steps ? timeOf(steps.slice(0, -1)) + Math.hypot(steps[steps.length - 1].meters ?? 0, area.spread) / WALK_PACE : null;
+    times.set(key, time);
+  }
+  return time;
+}
+
+/**
+ * The steps to a lounge whose spot isn't known, `exact` minutes away: the last walk takes what's left after the others,
+ * and says nothing about how far it is or what it passes, which would be made up.
+ */
+function guessLast(steps: readonly TimedStep[], exact: number): TimedStep[] {
+  const [before, last] = [steps.slice(0, -1), steps[steps.length - 1]];
+  return [...before, { ...last, time: Math.max(0, exact - timeOf(before)), meters: undefined, note: undefined }];
+}
+
+/** Walks of a few meters (the last ones to a train, or through the door to the next zone) as part of the step after them. */
+function foldShort(steps: readonly TimedStep[]): TimedStep[] {
+  const out: TimedStep[] = [];
+  let short: TimedStep | null = null;
+  for (const s of steps) {
+    const step: TimedStep = !short
+      ? s
+      : {
+          ...s,
+          caution: bothCautions(short.caution, s.caution),
+          meters: s.meters === undefined ? undefined : s.meters + short.meters!,
+          time: s.time + short.time,
+          span: short.span && s.span ? [short.span[0], s.span[1]] : s.span,
+        };
+    short = step.kind === "walk" && step.meters !== undefined && step.meters < MIN_STEP ? step : null;
+    if (!short) out.push(step);
+  }
+  return out;
+}
+
+/** The first walk with which way to turn out of your gate, when the map has the gate and the walk is long enough to tell. */
+function sayTurn(data: AirportMapData, nav: AirportNav, geo: RouteGeometry, zone: string, gate: string, step: TimedStep): TimedStep {
+  const start = geo.start;
+  if (!start || !step.meters || step.meters < 35 || !/^Walk\b/.test(step.text)) return step;
+  const door = gateNodes(data, nav, zone, gate)
+    .map((g): Pt => [g.x, g.y])
+    .filter((p) => dist(p, start) < 45)
+    .sort((a, b) => dist(a, start) - dist(b, start))[0];
+  if (!door || dist(door, start) <= 3) return step;
+  const line = geo.segments.flatMap((s) => s.pts);
+  const ahead = pointAlong(line, Math.min(30, step.meters));
+  const turn = turnFor([start[0] - door[0], start[1] - door[1]], [ahead[0] - start[0], ahead[1] - start[1]]);
+  if (!turn) return step;
+  const out = turn === "straight" ? `Go straight out of gate ${gate}` : `Turn ${turn} out of gate ${gate}`;
+  return { ...step, turn, text: `${out} and ${inSentence(lowerFirst(step.text))}` };
+}
+
+/** The steps in whole minutes that add up to `total`: the time gone by after each, rounded, less what's been said already. */
+function inWholeMinutes(steps: readonly TimedStep[], total: number): MapStep[] {
+  let gone = 0;
+  let said = 0;
+  return steps.map(({ time, ...step }, i) => {
+    gone += time;
+    const upTo = i === steps.length - 1 ? total : Math.min(total, Math.round(gone));
+    const minutes = upTo - said;
+    said = upTo;
+    return { ...step, minutes };
+  });
 }
 
 /** The part of a line from `a` to `b` meters along it. */
@@ -236,12 +354,11 @@ function cut(pts: readonly Pt[], a: number, b: number): Pt[] {
 
 /**
  * Lounges from nearest to furthest by measured time (see rankByDistance: ones behind another security line come after
- * the ones you can walk to, and where you can only use your own terminal, the others are left out).
+ * the ones you can walk to, ones for other flights than yours last, and where you can only use your own terminal, the
+ * others are left out). Ones that are equally far keep their order.
  */
 export function rankMeasured(measured: readonly MeasuredRoute[]): MeasuredRoute[] {
-  return measured
-    .filter((m) => !m.route.offLimits)
-    .sort((a, b) => Number(a.route.reclearsSecurity) - Number(b.route.reclearsSecurity) || a.exact - b.exact || a.route.minutes - b.route.minutes);
+  return measured.filter((m) => !m.route.offLimits).sort((a, b) => outOfTheWay(a.route) - outOfTheWay(b.route) || a.exact - b.exact);
 }
 
 /** A distance as people there say it: feet and miles in the United States, meters elsewhere. */

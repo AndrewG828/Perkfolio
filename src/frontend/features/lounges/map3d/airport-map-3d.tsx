@@ -5,13 +5,13 @@ import { ChevronLeft, ChevronRight, Compass, LocateFixed, Maximize2, Minimize2, 
 import type { Lounge } from "@/shared/data/types";
 import type { AirportNav } from "@/shared/data/airport-nav";
 import { loungeNetworks } from "@/shared/data/networks";
-import { loungePoint, originGeometry, placeAt, terminalGates, zoneMarkers, type AirportMapData, type Pt, type RouteGeometry } from "@/shared/lib/airport-map";
+import { gateNodes, loungePoint, originGeometry, placeAt, terminalGates, zoneMarkers, type AirportMapData, type Pt, type RouteGeometry } from "@/shared/lib/airport-map";
 import type { AirportScene } from "@/shared/lib/airport-scene";
 import { cn } from "@/shared/lib/format";
-import { gateText, refCovers } from "@/shared/lib/gate-refs";
+import { gateText } from "@/shared/lib/gate-refs";
 import { gateOf } from "@/shared/lib/lounge-directory";
 import { stretchOf } from "@/shared/lib/measured-route";
-import { parseGate, type Origin } from "@/shared/lib/wayfinding";
+import { zoneForLounge, type Origin } from "@/shared/lib/wayfinding";
 import type { LoungeWay } from "../lounge-ways";
 import { MapCredit } from "../map-credit";
 import { shortLoungeName, zoneLabels } from "../map-labels";
@@ -62,8 +62,9 @@ const PIN_HEIGHT = 2 * PIN_R_SELECTED + 48;
 const zoneName = (nav: AirportNav, id: string) => zoneLabels(nav.zones).get(id) ?? id;
 
 /** What to call where you are on the map. */
-function youLabel(nav: AirportNav, origin: Origin | null, geo: RouteGeometry | null, here: boolean): string {
-  if (!origin || origin.kind === "landside") return "After security";
+function youLabel(nav: AirportNav, origin: Origin | null, geo: RouteGeometry | null, here: boolean, clears: LoungeWay["clears"]): string {
+  // Nothing to wait in line for from there: the lounge is before security too.
+  if (!origin || origin.kind === "landside") return clears ? `After ${clears}` : "Before security";
   if (here) return "You are here";
   const gate = origin.kind === "gate" && geo?.startAt !== "zone" ? origin.gate : undefined;
   if (gate) return `You · Gate ${gate.label}`;
@@ -132,16 +133,24 @@ export default function AirportMap3D(given: AirportMap3DProps) {
   }, [data, nav]);
   const end = target ? (spots.get(target.id) ?? geo?.end ?? null) : null;
   const pinList = useMemo(() => ways.filter((w) => spots.has(w.lounge.id)), [ways, spots]);
+  /** The gates that stand out: yours, and the one the lounge is by. */
+  const marked = useMemo(() => {
+    const yours = origin?.kind === "gate" && origin.gate ? gateNodes(data, nav, origin.zone, origin.gate.label) : [];
+    const by = target && gateOf(target);
+    const its = by ? gateNodes(data, nav, zoneForLounge(nav, target)?.id ?? "", by) : [];
+    const near = (p: Pt | null | undefined) => (g: { x: number; y: number }) => Boolean(p && Math.hypot(g.x - p[0], g.y - p[1]) < 60);
+    return new Set([...yours.filter(near(geo?.start)), ...its.filter(near(end))]);
+  }, [data, nav, origin, target, geo, end]);
 
   // The latest of everything the frame callback reads (it runs outside React's renders).
-  const live = useRef({ props, steps, flat, full, playing, menu, spots, markers, pinList, end });
+  const live = useRef({ props, steps, flat, full, playing, menu, spots, markers, pinList, marked, end });
   useLayoutEffect(() => {
-    live.current = { props, steps, flat, full, playing, menu, spots, markers, pinList, end };
+    live.current = { props, steps, flat, full, playing, menu, spots, markers, pinList, marked, end };
   });
 
   /** Places pins and writes labels for the frame just drawn. */
   const layout = useCallback((info: FrameInfo) => {
-    const { props: q, steps: qSteps, menu: m, spots: at, markers: zonesHere, pinList: list } = live.current;
+    const { props: q, steps: qSteps, menu: m, spots: at, markers: zonesHere, pinList: list, marked: ends } = live.current;
     const e = engine.current;
     const canvas = textCanvas.current;
     const ctx = canvas?.getContext("2d");
@@ -157,7 +166,7 @@ export default function AirportMap3D(given: AirportMap3DProps) {
     }
     const you = q.geo?.start && info.walkAt === null ? q.geo.start : null;
     const walker = info.walkAt !== null ? alongRoute(e.path, info.walkAt) : null;
-    const label = youLabel(q.nav, q.origin, q.geo, q.here);
+    const label = youLabel(q.nav, q.origin, q.geo, q.here, q.selected?.clears ?? null);
     const mpp = metersPerPixel(view, f);
     const chosen = q.selected?.lounge.id ?? null;
     const order = [...list].sort((a, b) => Number(b.lounge.id === chosen) - Number(a.lounge.id === chosen) || Number(a.state === "no" || a.state === "closed") - Number(b.state === "no" || b.state === "closed"));
@@ -197,9 +206,6 @@ export default function AirportMap3D(given: AirportMap3DProps) {
     }
 
     const onWay = new Set(q.zones);
-    const gate = q.origin?.kind === "gate" ? q.origin.gate?.label : undefined;
-    const near = q.selected ? parseGate(gateOf(q.selected.lounge) ?? "")?.label : undefined;
-    const spot = chosen ? at.get(chosen) : undefined;
     const rides: LabelScene["rides"] = [];
     const used = new Map<string, number>();
     for (const part of e.routeParts) {
@@ -219,10 +225,7 @@ export default function AirportMap3D(given: AirportMap3DProps) {
         you: placed.you ? { ...placed.you, text: label } : null,
         rides,
         zones: zonesHere.map((z) => ({ text: z.text, main: onWay.has(z.id), spots: z.spots })),
-        gates: q.data.gates.map((g) => {
-          const mine = gate && refCovers(g.ref, gate) && you && Math.hypot(g.x - you[0], g.y - you[1]) < 60;
-          return { ref: gateText(g.ref), x: g.x, y: g.y, main: Boolean(mine || (near && refCovers(g.ref, near) && spot && Math.hypot(g.x - spot[0], g.y - spot[1]) < 60)) };
-        }),
+        gates: q.data.gates.map((g) => ({ ref: gateText(g.ref), x: g.x, y: g.y, main: ends.has(g) })),
         pins: placed.pins,
         selected: chosen,
       },
@@ -384,7 +387,7 @@ export default function AirportMap3D(given: AirportMap3DProps) {
     if (pending || shown.current === key) return;
     const first = shown.current === "";
     shown.current = key;
-    e.setRoute(q.props.geo, q.end);
+    e.setRoute(q.props.geo, q.end, { roughly: Boolean(q.props.selected?.approx) });
     setMenu(null);
     if (q.props.geo || q.end || !first) fly(frameRoute(), first ? 1500 : 950);
   }, [key, pending, ready, frameRoute, fly]);
