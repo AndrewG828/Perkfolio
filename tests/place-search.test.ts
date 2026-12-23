@@ -201,11 +201,13 @@ test("Atlanta's Plane Train has all its stations past security, and the train to
 });
 
 test("not through security yet, in the ways people say it", () => {
-  const notYet = ["T4 not through security yet", "haven't cleared security at terminal 4", "about to go through security T4", "haven't been through security, terminal 4", "before going through security at T4", "not past security terminal 4", "can't get through security T4", "didn't make it past security, terminal 4", "haven’t cleared security, T4", "going through the checkpoint at T4"];
-  const before = ["terminal 4 check-in", "T4 curb", "terminal 4 arrivals", "baggage claim terminal 4", "just got dropped off at T4 departures, need to check in", "T4 outside security", "T4 parking garage", "terminal 4 bag drop", "terminal 4 TSA line", "passport control T4", "dropping my bags off T4", "in front of terminal 4", "T4, past the shops by security"];
-  const past = ["inside security at T4", "T4 past security", "through security at terminal 4", "just cleared TSA at T4", "T4 after passport control", "T4 after going through security", "other side of security, T4", "T4 airside", "T4 airside, by security", "in front of the food court, T4"];
+  const notYet = ["T4 not through security yet", "haven't cleared security at terminal 4", "about to go through security T4", "haven't been through security, terminal 4", "before going through security at T4", "not past security terminal 4", "can't get through security T4", "didn't make it past security, terminal 4", "haven’t cleared security, T4", "going through the checkpoint at T4", "not done with security T4", "haven't done security T4", "almost through security T4", "no security yet, T4"];
+  const before = ["terminal 4 check-in", "T4 curb", "terminal 4 arrivals", "baggage claim terminal 4", "just got dropped off at T4 departures, need to check in", "T4 outside security", "T4 parking garage", "terminal 4 bag drop", "terminal 4 TSA line", "passport control T4", "dropping my bags off T4", "in front of terminal 4", "T4, past the shops by security", "getting dropped off at T4", "parked at T4", "in a cab to T4", "getting picked up at T4", "picking up my bags at T4", "waiting for our suitcases T4"];
+  const past = ["inside security at T4", "T4 past security", "through security at terminal 4", "just cleared TSA at T4", "T4 after passport control", "T4 after going through security", "other side of security, T4", "T4 airside", "T4 airside, by security", "in front of the food court, T4", "just got out of security at T4", "finished with security, T4", "already did security at T4", "T4 security done", "just left security T4", "completed security at T4"];
   check("JFK", Object.fromEntries([...[...notYet, ...before].map((t) => [t, "landside:4"]), ...past.map((t) => [t, "@4"])]));
-  check("DEN", { "not through security": "landside:J", "haven't cleared security": "landside:J", "just before gate B32, past the food court": "B32" });
+  check("DEN", { "not through security": "landside:J", "haven't cleared security": "landside:J", "just before gate B32, past the food court": "B32", "Jeppesen Terminal": "landside:J" });
+  check("MEX", { "ya pasé seguridad terminal 2": "@2", "no he pasado seguridad terminal 2": "landside:2" });
+  check("CDG", { "j'ai passé la sécurité terminal 2F": "@2F", "pas encore passé la sécurité terminal 2F": "landside:2F" });
 });
 
 test("past customs you're outside again, except past the U.S. customs before a flight there", () => {
@@ -321,6 +323,8 @@ test("the number of a flight, a wait, a checkpoint or the people with them isn't
   check("LHR", { "BA 178 T5": "@5", "speedbird 178 terminal 5": "@5" });
   check("MCO", { "gates 1-59": ["1", "59"], "gate 5 or 100": ["5", "100"] });
   check("JFK", { "2 people at terminal 4": "@4", "me and 2 kids at T4": "@4", "3 bags, T4": "@4", "1h layover at T4": "@4", "T4 in 1.5 hours": "@4", "17.45 T4": "@4", "2h30 at T4": "@4", "3h at T4": "@4", "T4 at 5 pm": "@4", "3 of us at T4": "@4", "T4 with 2 colleagues": "@4" });
+  check("JFK", { "t8 flight at 7": "@8", "t8 flight leaves at 9": "@8", "t4 until 6": "@4", "family of 4 at t8": "@8", "party of 2 t8": "@8", "plus 1 at t4": "@4" });
+  check("YYZ", { "two of us in terminal 1": ["@1D", "@1E", "@1F"], "find us a lounge in terminal 1": ["@1D", "@1E", "@1F"], "terminal 1 us flights": "@1F" });
   check("JFK", { "5 gates from B22": "B22", "door 3, T4": "@4", "T4 row B": "@4" });
   check("LAX", { "international terminal 3h": "@B", "terminal 4 3h": "@4" });
   check("DEN", { "at B, 3h layover": "@B", "gate b, 3h": "@B", "B 3": "B3" });
@@ -361,7 +365,7 @@ test("the initial in Maynard H. Jackson International Terminal isn't a concourse
 });
 
 test("a satellite is the place called one, never the building it belongs to or a terminal with its number", () => {
-  check("NRT", { "satellite 2": "@2S", "T2 satellite": "@2S", "terminal 2": "@2" });
+  check("NRT", { "satellite 2": "@2S", "T2 satellite": "@2S", "terminal 2": "@2", "satellite 5": "@1", "terminal 1 satellite 4": "@1", "terminal 4": [], "5": [] });
   check("BOS", { "satellite A": "@AS", "Terminal A": "@A" });
   check("MIA", { "E satellite": "@ES", "Concourse E": "@E" });
   check("LHR", { "satellite 5B": "@5B", "terminal 5 satellite": ["@5B", "@5C", "@5"], "terminal 2 satellite": ["@2B", "@2"] });
@@ -478,7 +482,16 @@ test("an airline's name leads to its lounges, also next to another airline's", (
   checkLounge("MIA", /Delta/, /^Concourse H/, ["delta airlines lounge", "delta air lines"]);
   checkLounge("JFK", /Turkish/, /^Terminal 1/, ["turkish airlines lounge", "turkish"]);
   check("JFK", { "delta airlines lounge": ["@4A:A8", "@4B:B31"], "british airways lounge": [], "american airlines terminal 8": "@8" });
-  check("LAX", { "american eagle": "@5E", "american airlines club": ["@4:41", "@B:151", "@5E:52"] });
+  check("LAX", { "american eagle": "@5E", "american airlines": ["@4:41", "@B:151", "@5E:52"], "american airlines club": ["@4:41", "@B:151", "@5E:52"], "american t4": "@4", "american eagle terminal 5": ["@5E"] });
+});
+
+test("the airport's own name in front of a place says nothing about which place", () => {
+  check("HND", { "Haneda Terminal 3": "@3", "Haneda Terminal 3 gate 112": "112", "Haneda Airport Garden": "landside:3G" });
+  check("SIN", { "Changi T3 gate A10": "A10", "Changi Terminal 4": "@4", "Jewel Changi": "landside:J" });
+  check("ATL", { "Hartsfield-Jackson gate B18": "B18", "Hartsfield-Jackson Atlanta International Airport gate B18": "B18", "Maynard Jackson terminal": "@F" });
+  check("YYZ", { "Toronto Pearson International Airport Terminal 1": ["@1D", "@1E", "@1F"] });
+  check("EZE", { "Ministro Pistarini International Airport Terminal C": "@C" });
+  check("SFO", { atlanta: [], "virgin atlantc": "@A" });
 });
 
 test("a lounge's name leads to the one called just that; when two are, the page asks", () => {
