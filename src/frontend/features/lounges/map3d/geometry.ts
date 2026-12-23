@@ -557,7 +557,11 @@ export function airfieldMesh(data: AirportMapData, scene: AirportScene | null): 
     for (const s of shapesOf([unflat(f)])) area(m, s, 0, color);
   };
   for (const f of scene?.aprons ?? []) flat(f, PALETTE.apron);
-  for (const f of scene?.water ?? []) flat(f, PALETTE.water);
+  // The file says which islands are in which water. (shapesOf would miss one that's cut off where its sea is.)
+  for (const rings of scene?.water ?? []) {
+    const [outer, ...holes] = rings.map((f) => openRing(unflat(f)));
+    area(m, { outer, holes }, 0, PALETTE.water);
+  }
   for (const f of scene?.taxiways ?? []) ribbon(m, unflat(f), 23, PALETTE.taxiway);
   for (const r of data.runways) runway(m, r as Pt[]);
   for (const f of scene?.taxiways ?? []) ribbon(m, unflat(f), 1.1, PALETTE.taxiLine);

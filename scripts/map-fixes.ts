@@ -18,6 +18,8 @@ export const MAP_FIXES: Record<
     drop?: string[];
     /** Buildings that a terminal's outline takes in but you don't walk through to a gate: OpenStreetMap ids. */
     without?: string[];
+    /** Gate labels where there's no such gate: the label, and where it stands in the map's meters. */
+    strays?: [ref: string, x: number, y: number][];
   }
 > = {
   JFK: {
@@ -27,12 +29,21 @@ export const MAP_FIXES: Record<
     // Terminal 5's outline has the TWA Hotel and the Yellow Parking Garage in it.
     without: ["w284907419", "w284907731"],
   },
+  // A second "E16" out on the ramp, 250 m from the gate, and an "H17" at an airport whose gates are A–E and Z.
+  IAD: {
+    strays: [
+      ["E16", 1151, 1427],
+      ["H17", 708, 155],
+    ],
+  },
   // Opened in September 2025 as part of the West Gates.
   LAX: { add: { w1343236011: "Midfield Satellite Concourse South" } },
   // The hall behind security between piers E and F has no name yet.
   ARN: { add: { w1415784760: "Terminal 5 Marketplace" } },
   // Terminal 2, next to Terminal 3, is mapped without its name.
   DEL: { add: { w35261858: "Terminal 2" } },
+  // Where Terminal 2's passengers check in since May 2026: no gates of its own yet.
+  HKG: { add: { w1204348925: "Terminal 2" } },
   // A bus station.
   MEX: { drop: ["Terminal ADO"] },
   // Not in the directions: it's a one-way bus ride after security (torontopearson.com, "Infield Concourse"), and which
@@ -107,6 +118,7 @@ export function fixMap(map: AirportMapData, elements: OsmElement[]): AirportMapD
     else terminals.push({ name, rings });
   }
   for (const [name, ring] of Object.entries(fix.draw ?? {})) if (!terminals.some((t) => t.name === name)) terminals.push({ name, rings: [ring] });
-  const gates = map.gates.filter((g) => !fix.drop?.includes(g.t ?? ""));
+  const isStray = (g: AirportMapData["gates"][number]) => (fix.strays ?? []).some(([ref, x, y]) => g.ref === ref && Math.hypot(g.x - x, g.y - y) < 5);
+  const gates = map.gates.filter((g) => !fix.drop?.includes(g.t ?? "") && !isStray(g));
   return { ...map, terminals, gates: labelGates(map.code, gates, terminals) };
 }

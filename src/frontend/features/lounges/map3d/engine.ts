@@ -576,7 +576,7 @@ export class MapEngine {
 
   /** Half the route's width in meters: about 17 px wide, but never wider than a walkway or thinner than you can see. */
   private routeHalf(mpp: number) {
-    return Math.max(3.4 * mpp, Math.min(8.5 * mpp, 5.6));
+    return Math.max(4.6 * mpp, Math.min(8.5 * mpp, 5.6));
   }
 
   private drawRoute(half: number, pass: "glow" | "floor" | "hidden" | "rides") {
@@ -664,7 +664,8 @@ export class MapEngine {
     const riding = at && (at.mode === "train" || at.mode === "bus");
     const you: Pt | null = at ? [at.x, at.z] : this.start;
     if (you && !riding) place(you[0], 0, you[1], at ? at.heading : (this.startHeading ?? 0), sized(you[0], you[1], 40, 3.2), "person");
-    if (this.target && this.reveal > (this.route?.length ?? 0) * 0.85) {
+    // A column of light says "right here", which only holds where that's known.
+    if (this.target && !this.roughly && this.reveal > (this.route?.length ?? 0) * 0.85) {
       gl.disable(gl.CULL_FACE);
       gl.depthMask(false);
       const s = sized(this.target[0], this.target[1], 24, 6);

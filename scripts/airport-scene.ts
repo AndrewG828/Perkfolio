@@ -4,17 +4,30 @@ import { projector, simplify, simplifyRing, type OsmElement } from "../src/share
 import { terminalHoles, terminalRings } from "../src/shared/lib/walkable";
 
 /**
- * Turns OpenStreetMap data into the scenery of the 3D airport map (AirportScene): everything is clipped to the
- * surroundings of the terminals and simplified, so a file stays small enough for a phone on airport Wi-Fi.
+ * Turns the raw map data (scripts/overture.ts) into the scenery of the 3D airport map (AirportScene): everything is
+ * clipped to the surroundings of the terminals and simplified, so a file stays small enough for a phone on airport
+ * Wi-Fi. It's OpenStreetMap's data, except for some buildings and a few roads that Overture Maps adds from other
+ * sources; the About page credits them.
  */
 
 type Pt = [number, number];
 type Rect = [number, number, number, number];
 
-/** How far around the terminals the airfield (aprons, taxiways, water) and the buildings and roads reach, in meters. */
+/** How far around the terminals the airfield (aprons, taxiways) and the buildings and roads reach, in meters. */
 const AIRFIELD = 900;
 const NEIGHBORS = 380;
 const MAX_BLOCKS = 240;
+/**
+ * How far from the airport's coordinates seas, rivers and lakes are drawn, in meters: about as far as the map shows when
+ * it's zoomed out all the way. Cut off any closer, a bay ends in a straight line with land behind it. (overture.ts asks
+ * for the water within 3.2 km and gets each bay or river whole. Only what stays further out than that is missing.)
+ */
+export const WATER_REACH = 10_000;
+/** The smallest water that's drawn, and the smallest island in it, in square meters. */
+const MIN_WATER = 2500;
+const MIN_ISLAND = 400;
+/** The narrowest canal or stream that's drawn, in meters: most of them are only ditches along a runway or a road. */
+const MIN_CANAL = 20;
 
 export const inRing = ([x, y]: Pt, r: Pt[]) => {
   let c = false;
@@ -26,8 +39,12 @@ export const inRing = ([x, y]: Pt, r: Pt[]) => {
   return c;
 };
 const area = (r: Pt[]) => Math.abs(r.reduce((s, [x, y], i) => s + x * r[(i + 1) % r.length][1] - r[(i + 1) % r.length][0] * y, 0)) / 2;
+/** The average distance between the two sides of something long, like a creek between its banks. */
+const widthOf = (r: Pt[]) => (2 * area(r)) / r.reduce((s, [x, y], i) => s + Math.hypot(r[(i + 1) % r.length][0] - x, r[(i + 1) % r.length][1] - y), 0);
 const flat = (pts: Pt[]): Flat => pts.flatMap(([x, y]) => [Math.round(x), Math.round(y)]);
 const open = (r: Pt[]) => (r.length > 1 && r[0][0] === r[r.length - 1][0] && r[0][1] === r[r.length - 1][1] ? r.slice(0, -1) : r);
+/** True for a line that comes back to where it starts, so it has an inside. */
+const closes = (l: NonNullable<OsmElement["geometry"]>) => l.length > 3 && l[0].lat === l[l.length - 1].lat && l[0].lon === l[l.length - 1].lon;
 
 /** Closest point of a segment, with the distance. */
 function toSegment(p: Pt, a: Pt, b: Pt): { d: number; q: Pt } {
@@ -85,6 +102,10 @@ function hash(s: string): number {
   return ((h ^ (h >>> 15)) >>> 0) / 4294967296;
 }
 
+/** Water left out: pools, fountains, and fairways (shipping lanes in water that's drawn anyway). */
+const NOT_DRAWN = /swimming|fountain|fairway/;
+/** Water that's only drawn where it's wide (MIN_CANAL). */
+const CANAL = /canal|stream|drain|ditch/;
 const ROAD_WIDTH: Record<string, number> = { motorway: 15, trunk: 14, primary: 12, secondary: 11, tertiary: 10, unclassified: 8, service: 6 };
 const RAIL = new Set(["light_rail", "monorail", "subway", "tram", "standard_gauge", "narrow_gauge", "rail"]);
 
@@ -128,6 +149,21 @@ export function shareInside(r: Pt[], test: (p: Pt) => boolean): number {
   return n ? hit / n : 0;
 }
 
+/** The outline an island is in: the smallest one around it, since a lake on an island can have an islet of its own. */
+function homeOf(island: Pt[], outlines: Pt[][]): Pt[] | undefined {
+  if (outlines.length < 2) return outlines[0];
+  return outlines
+    .filter((o) => area(o) >= area(island) && shareInside(island, (p) => inRing(p, o)) > 0.5)
+    .sort((a, b) => area(a) - area(b))[0];
+}
+
+/** True when edges of these rings cross, as the banks of a creek do when they're simplified too far. */
+function cross(rings: Pt[][]): boolean {
+  const edges = rings.flatMap((r) => r.map((a, i): [Pt, Pt] => [a, r[(i + 1) % r.length]]));
+  const side = ([a, b]: [Pt, Pt], p: Pt) => Math.sign((b[0] - a[0]) * (p[1] - a[1]) - (b[1] - a[1]) * (p[0] - a[0]));
+  return edges.some((e, i) => edges.slice(i + 1).some((f) => side(e, f[0]) * side(e, f[1]) < 0 && side(f, e[0]) * side(f, e[1]) < 0));
+}
+
 /** Fuselage and wings as two lines. */
 const outline = (p: Plane): [Pt, Pt][] => {
   const at = (along: number, side: number): Pt => [p.nose[0] - p.f[0] * along + p.f[1] * side, p.nose[1] - p.f[1] * along - p.f[0] * side];
@@ -151,6 +187,7 @@ export function buildScene(code: string, elements: OsmElement[], map: AirportMap
   ];
   const airfield = around(AIRFIELD);
   const neighbors = around(NEIGHBORS);
+  const waters: Rect = [-WATER_REACH, -WATER_REACH, WATER_REACH, WATER_REACH];
   const boxOf = (r: Pt[]): Rect => [Math.min(...r.map((p) => p[0])), Math.min(...r.map((p) => p[1])), Math.max(...r.map((p) => p[0])), Math.max(...r.map((p) => p[1]))];
   const boxes = terminals.map(boxOf);
   /** False for a ring that's surely further than this from every terminal (by their bounding boxes, which is quick). */
@@ -174,25 +211,47 @@ export function buildScene(code: string, elements: OsmElement[], map: AirportMap
   const toTerminal = (p: Pt) => walls.reduce((d, w) => Math.min(d, toSegment(p, w.a, w.b).d), Infinity);
 
   const lines = (e: OsmElement): Pt[] => (e.geometry ?? []).map(proj);
-  const rings = (e: OsmElement): Pt[][] => (e.geometry ? [e.geometry.map(proj)] : (e.members ?? []).filter((m) => m.role !== "inner" && m.geometry).map((m) => m.geometry!.map(proj)));
-  const ringsIn = (e: OsmElement, box: Rect, tol: number, min: number): Pt[][] =>
-    rings(e)
-      .map((r) => clipRing(r, box))
-      .filter((r) => r.length >= 3)
-      .map((r) => open(simplifyRing([...r, r[0]], tol)))
-      .filter((r) => r.length >= 3 && area(r) >= min);
+  /** An area's outlines, or the islands in them, cut to a box. An open line (a river's center line) isn't an area. */
+  const ringsIn = (e: OsmElement, role: "outer" | "inner", box: Rect): Pt[][] =>
+    (e.geometry ? [{ role: "outer", geometry: e.geometry }] : (e.members ?? []))
+      .filter((m) => (m.role === "inner") === (role === "inner") && m.geometry && closes(m.geometry))
+      .map((m) => clipRing(m.geometry!.map(proj), box))
+      .filter((r) => r.length >= 3);
+  const simpler = (r: Pt[], tol: number): Pt[] => open(simplifyRing([...r, r[0]], tol));
+  /** Rings as they're drawn: simplified, and without the ones too small to matter. */
+  const drawn = (rings: Pt[][], tol: number, min: number): Pt[][] => rings.map((r) => simpler(r, tol)).filter((r) => r.length >= 3 && area(r) >= min);
+  /** A shore and the islands in its water, simplified: 6 m is close enough for a bay, but not for the banks of a creek. */
+  const simplerWater = (shore: Pt[], islands: Pt[][]): Pt[][] => {
+    for (let tol = Math.min(6, widthOf(shore) / 3); ; tol /= 2) {
+      const rings = [simpler(shore, tol), ...drawn(islands, tol, MIN_ISLAND)];
+      if (tol < 1 || !cross(rings)) return rings;
+    }
+  };
+  /** The water of an element: each outline, followed by the islands in it. */
+  const waterIn = (e: OsmElement): Pt[][][] => {
+    const shores = ringsIn(e, "outer", waters);
+    const islands = ringsIn(e, "inner", waters).map((ring) => ({ ring, home: homeOf(ring, shores) }));
+    const narrowest = CANAL.test(e.tags?.water ?? "") ? MIN_CANAL : 0;
+    return (
+      shores
+        .filter((shore) => widthOf(shore) >= narrowest)
+        .map((shore) => simplerWater(shore, islands.filter((i) => i.home === shore).map((i) => i.ring)))
+        // On a big island the box can be all land, though the sea goes around it.
+        .filter(([water, ...land]) => area(water) - land.reduce((sum, r) => sum + area(r), 0) >= MIN_WATER)
+    );
+  };
 
   const scene: AirportScene = { code, aprons: [], taxiways: [], roads: [], rail: [], water: [], bridges: [], blocks: [], planes: [], attribution: "© OpenStreetMap contributors (ODbL), Overture Maps Foundation" };
   const blocks: { h: number; r: Pt[]; size: number }[] = [];
   const jetBridges: Pt[][] = [];
   for (const e of elements) {
     const t = e.tags ?? {};
-    if (t.aeroway === "apron") scene.aprons.push(...ringsIn(e, airfield, 2.5, 400).map(flat));
+    if (t.aeroway === "apron") scene.aprons.push(...drawn(ringsIn(e, "outer", airfield), 2.5, 400).map(flat));
     else if ((t.aeroway === "taxiway" || t.aeroway === "taxilane") && e.geometry)
       scene.taxiways.push(...clipLine(lines(e), airfield).map((l) => flat(simplify(l, 1.5))));
     else if (t.aeroway === "jet_bridge" && e.geometry) jetBridges.push(simplify(lines(e), 1));
     else if (t.natural === "water") {
-      if (!/swimming|fountain|drain|ditch|canal|stream/.test(t.water ?? "")) scene.water.push(...ringsIn(e, airfield, 6, 2500).map(flat));
+      if (!NOT_DRAWN.test(t.water ?? "")) scene.water.push(...waterIn(e).map((rings) => rings.map(flat)));
     } else if (t.railway && RAIL.has(t.railway) && t.tunnel !== "yes" && e.geometry) scene.rail.push(...clipLine(lines(e), neighbors).map((l) => flat(simplify(l, 1.5))));
     else if (t.highway && t.tunnel !== "yes" && t.indoor !== "yes" && e.geometry) {
       const width = ROAD_WIDTH[t.highway];
@@ -201,7 +260,7 @@ export function buildScene(code: string, elements: OsmElement[], map: AirportMap
       const w = t.service === "link" ? 7 : width;
       scene.roads.push(...clipLine(lines(e), neighbors).map((l) => [w, ...flat(simplify(l, 1.5))]));
     } else if (t.building && t.aeroway !== "terminal") {
-      for (const r of ringsIn(e, around(NEIGHBORS + 200), 1.5, 140)) {
+      for (const r of drawn(ringsIn(e, "outer", around(NEIGHBORS + 200)), 1.5, 140)) {
         if (t.building === "roof" && area(r) < 500) continue;
         // Part of a terminal, or its roof (the terminal is drawn from its own outline), or too far to matter.
         if (!maybeNear(r, NEIGHBORS) || (maybeNear(r, 0) && shareInside(r, inTerminal) > 0.06)) continue;

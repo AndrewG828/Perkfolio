@@ -1,13 +1,17 @@
 /**
  * Downloads what the airport maps are drawn from: terminals, gates, aprons, taxiways, jet bridges, nearby buildings,
- * roads, trains and water. The source is Overture Maps, which republishes OpenStreetMap every month as GeoParquet in a
- * public Amazon S3 bucket (no key needed); only the blocks of each file that overlap an airport are read. The result is
- * written as Overpass-style JSON, so `npm run maps:build -- <raw-dir>` reads it like a download from Overpass.
+ * roads, trains and water. The source is Overture Maps, which republishes OpenStreetMap every month (with some buildings
+ * and roads from other open data) as GeoParquet in a public Amazon S3 bucket, no key needed; only the blocks of each
+ * file that overlap an airport are read. The result is written as Overpass-style JSON, so
+ * `npm run maps:build -- <raw-dir>` reads it like a download from Overpass.
  *
  *   npm run maps:fetch -- <raw-dir>              # every airport in the lounge finder
  *   npm run maps:fetch -- <raw-dir> BOS EWR      # only these
  *
- * Map data © OpenStreetMap contributors (ODbL), via the Overture Maps Foundation.
+ * Map data © OpenStreetMap contributors (ODbL), Overture Maps Foundation. The other buildings near our airports are from
+ * Microsoft ML Buildings and Google Open Buildings (ODbL), Esri Community Maps and doi:10.5281/zenodo.8174931 (both
+ * CC BY 4.0), some heights from USGS lidar (public domain), and the other roads from TomTom (ODbL). The About page
+ * credits each of them, so a source that's new in the list this prints has to be added there.
  */
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -62,7 +66,7 @@ const LAYERS: Layer[] = [
   {
     name: "ways",
     path: "theme=transportation/type=segment",
-    columns: ["geometry", "names", "subtype", "class", "subclass", "rail_flags", "road_flags"],
+    columns: ["geometry", "names", "subtype", "class", "subclass", "rail_flags", "road_flags", "sources"],
     km: 2.6,
   },
   { name: "water", path: "theme=base/type=water", columns: ["geometry", "names", "subtype", "class"], km: 3.2 },
@@ -202,8 +206,10 @@ async function main() {
   const release = await latestRelease();
   console.log(`Overture ${release}, ${codes.length} airports`);
   const out = new Map<string, OsmElement[]>(codes.map((c) => [c, []]));
+  const sources = new Set<string>();
   for (const layer of LAYERS)
     await readLayer(release, layer, codes, (code, r) => {
+      for (const s of r.sources ?? []) if (s.dataset) sources.add(s.dataset);
       const els = out.get(code)!;
       const e = toElement(layer.name, r, els.length + 1);
       if (e) els.push(e);
@@ -212,6 +218,7 @@ async function main() {
     writeFileSync(join(dir, `${code}.json`), JSON.stringify({ source: `Overture ${release}`, elements }));
     console.log(`${code}: ${elements.length} features`);
   }
+  console.log(`Sources of the buildings and roads, for the About page to credit: ${[...sources].sort().join(", ")}`);
 }
 
 if (process.argv[1]?.endsWith("overture.ts"))

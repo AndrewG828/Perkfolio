@@ -9,6 +9,8 @@ import { placeMarks, placePopup, Space, TAKEN, type Marks, type PinSpec } from "
 import { shortZoneName, zoneLabels } from "../src/frontend/features/lounges/map-labels";
 import { airportNav } from "../src/shared/data/airport-nav";
 import type { AirportMapData } from "../src/shared/lib/airport-map";
+import { airfieldMesh, unflat } from "../src/frontend/features/lounges/map3d/geometry";
+import type { AirportScene } from "../src/shared/lib/airport-scene";
 
 const wide: Frame = { width: 820, height: 600, pad: { top: 92, right: 58, bottom: 58, left: 22 } };
 const phone: Frame = { width: 358, height: 420, pad: { top: 92, right: 50, bottom: 58, left: 12 } };
@@ -158,6 +160,43 @@ test("every airport's terminals make a sound mesh", () => {
   }
 });
 const ringArea = (r: readonly [number, number][]) => Math.abs(r.reduce((s, p, i) => s + p[0] * r[(i + 1) % r.length][1] - r[(i + 1) % r.length][0] * p[1], 0)) / 2;
+
+// --- The water ----------------------------------------------------------------------------------------------------
+
+/** The mesh of a scene's water and nothing else. */
+const waterMesh = (water: AirportScene["water"]) =>
+  airfieldMesh(airport([]), { code: "TST", aprons: [], taxiways: [], roads: [], rail: [], water, bridges: [], blocks: [], planes: [], attribution: "test" });
+/** What water should cover: each outline without the islands in it, in square meters. */
+const openWater = (water: AirportScene["water"]) =>
+  water.reduce((sum, rings) => {
+    const [outline, ...islands] = rings.map((r) => ringArea(unflat(r)));
+    return sum + outline - islands.reduce((s, a) => s + a, 0);
+  }, 0);
+
+test("water leaves its islands uncovered, also one that ends where the water does", () => {
+  const sea = [box(0, 0, 1000, 800), box(300, 200, 500, 400), box(700, 300, 1000, 500)].map((r) => r.flat());
+  const m = waterMesh([sea]);
+  const { area, facingUp } = flatArea(m);
+  near(area, 1000 * 800 - 200 * 200 - 300 * 200, 1, "the sea without its two islands");
+  assert.ok(facingUp, "it faces up");
+  const f = new Float32Array(m.vertices);
+  const corner = (i: number): [number, number] => [f[i * (VERTEX_BYTES / 4)], f[i * (VERTEX_BYTES / 4) + 2]];
+  const covers = (p: [number, number]) => Array.from({ length: m.indices.length / 3 }, (_, t) => [0, 1, 2].map((k) => corner(m.indices[t * 3 + k]))).some((triangle) => inRing(p, triangle));
+  assert.ok(covers([601, 99]), "the sea");
+  assert.ok(!covers([401, 299]), "the island inside it");
+  assert.ok(!covers([851, 399]), "the one at its edge");
+});
+
+test("every airport's water covers its outlines and none of its islands", () => {
+  for (const code of Object.keys(airportNav)) {
+    const { water }: AirportScene = JSON.parse(readFileSync(join(__dirname, "..", "public", "airport-scenes", `${code}.json`), "utf8"));
+    // One at a time: a pond that's triangulated wrong would be lost in a bay's area.
+    for (const rings of water) {
+      const [got, want] = [flatArea(waterMesh([rings])).area, openWater([rings])];
+      assert.ok(Math.abs(got - want) < 0.01 * want, `${code}: ${Math.round(got)} m² of water painted where there are ${Math.round(want)}`);
+    }
+  }
+});
 
 // --- The route ----------------------------------------------------------------------------------------------------
 

@@ -1,5 +1,5 @@
 /**
- * Builds the airport maps from OpenStreetMap data, projected to meters:
+ * Builds the airport maps from the raw map data, projected to meters:
  *   public/airport-maps/<CODE>.json    what routes are found on: terminal outlines, gates (with each one's terminal), runways
  *   public/airport-scenes/<CODE>.json  what's around them in 3D: aprons, taxiways, jet bridges, planes, roads, buildings
  *
@@ -8,9 +8,10 @@
  *
  * An airport that already has a map keeps it, since its routes are tested against that outline (and only its scene is
  * rebuilt); --replace rebuilds the map too. Either way the map gets its fixes (map-fixes.ts). The raw data can also be
- * Overpass JSON saved as <raw-dir>/<CODE>.json.
+ * Overpass JSON saved as <raw-dir>/<CODE>.json, but an area whose outline it splits over several lines isn't drawn then.
  *
- * Map data © OpenStreetMap contributors, ODbL. The app credits it under each map.
+ * Map data © OpenStreetMap contributors (ODbL), Overture Maps Foundation. The app credits it on each map, and the About
+ * page names the other sources in it.
  */
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -62,7 +63,8 @@ function main() {
     const json = JSON.stringify(scene);
     writeFileSync(join(scenes, `${code}.json`), json);
     const count = (["aprons", "taxiways", "roads", "rail", "water", "bridges", "blocks", "planes"] as const).map((k) => `${scene[k].length} ${k}`).join(", ");
-    console.log(`${code} scene: ${count} (${Math.round(json.length / 1024)} KB)`);
+    const islands = scene.water.reduce((n, rings) => n + rings.length - 1, 0);
+    console.log(`${code} scene: ${count}, ${islands} islands (${Math.round(json.length / 1024)} KB)`);
   }
 }
 
