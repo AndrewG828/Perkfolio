@@ -591,6 +591,10 @@ const AROUND_A_DOOR_METERS = 12;
 const GATE_OFF_THE_WALL_METERS = 15;
 const LEAST_SHARE_AT_A_WALL = 0.2;
 const RUNS_ON_FOR_METERS = 24;
+const INSIDE_THE_WALL_METERS = 6;
+const CLEAR_OF_A_CORNER_METERS = 6;
+const DIRECTIONS_TRIED = 48;
+const SAME_WAY_COSINE = 0.7;
 
 function towardTheBuilding(g: WalkGrid, door: Pt): Pt | null {
   const reach = Math.round(AROUND_A_DOOR_METERS / g.cell);
@@ -611,11 +615,15 @@ const wallBy = (g: WalkGrid, gate: Pt): number => nearestCell(g, gate, GATE_OFF_
 
 export const isByTheBuilding = (g: WalkGrid, gate: Pt): boolean => wallBy(g, gate) >= 0;
 
-export function doorOnConcourse(g: WalkGrid, gate: Pt): { facing: Pt; inside: Pt } | null {
+function doorBy(g: WalkGrid, gate: Pt): Pt | null {
   const wall = wallBy(g, gate);
   if (wall < 0) return null;
-  const door = distance(gate, cellCenter(g, wall)) > g.cell ? cellCenter(g, wall) : gate;
-  const facing = towardTheBuilding(g, door);
+  return distance(gate, cellCenter(g, wall)) > g.cell ? cellCenter(g, wall) : gate;
+}
+
+export function doorOnConcourse(g: WalkGrid, gate: Pt): { facing: Pt; inside: Pt } | null {
+  const door = doorBy(g, gate);
+  const facing = door && towardTheBuilding(g, door);
   if (!facing) return null;
   const at = (ahead: number, aside: number): Pt => [door[0] + facing[0] * ahead - facing[1] * aside, door[1] + facing[1] * ahead + facing[0] * aside];
   let middle = 0;
@@ -628,6 +636,38 @@ export function doorOnConcourse(g: WalkGrid, gate: Pt): { facing: Pt; inside: Pt
     return true;
   };
   return middle > 0 && runsOn(1) && runsOn(-1) ? { facing, inside: at(middle, 0) } : null;
+}
+
+function hasItsWallAlong(g: WalkGrid, door: Pt, facing: Pt, side: 1 | -1, metersBehind: number): boolean {
+  const roomBeside = (ahead: number, aside: number) =>
+    roomAt(g, [door[0] + facing[0] * ahead - facing[1] * aside, door[1] + facing[1] * ahead + facing[0] * aside]);
+  for (let aside = g.cell; aside <= RUNS_ON_FOR_METERS; aside += g.cell)
+    if (roomBeside(INSIDE_THE_WALL_METERS, side * aside) === 0 || roomBeside(-metersBehind, side * aside) > 0) return false;
+  const isAtTheCorner = roomBeside(INSIDE_THE_WALL_METERS, -side * CLEAR_OF_A_CORNER_METERS) === 0;
+  return !isAtTheCorner;
+}
+
+function awayFromItsWall(g: WalkGrid, door: Pt): Pt | null {
+  for (const cellsBehind of [1, 1.5, 2]) {
+    let [east, south] = [0, 0];
+    for (let i = 0; i < DIRECTIONS_TRIED; i++) {
+      const angle = (i / DIRECTIONS_TRIED) * 2 * Math.PI;
+      const facing: Pt = [Math.cos(angle), Math.sin(angle)];
+      const runsAlong = [1, -1].some((side) => hasItsWallAlong(g, door, facing, side as 1 | -1, cellsBehind * g.cell));
+      if (runsAlong) [east, south] = [east + facing[0], south + facing[1]];
+    }
+    const length = Math.hypot(east, south);
+    if (length > 0) return [east / length, south / length];
+  }
+  return null;
+}
+
+export function facingsOutOf(g: WalkGrid, gate: Pt): { intoTheRoom: Pt | null; offItsWall: Pt | null } {
+  const door = doorBy(g, gate);
+  const intoTheRoom = door && towardTheBuilding(g, door);
+  const offItsWall = intoTheRoom && awayFromItsWall(g, door);
+  const agree = offItsWall && offItsWall[0] * intoTheRoom[0] + offItsWall[1] * intoTheRoom[1] >= SAME_WAY_COSINE;
+  return { intoTheRoom, offItsWall: agree ? offItsWall : null };
 }
 
 const MAX_POCKET_SQUARE_METERS = 600;

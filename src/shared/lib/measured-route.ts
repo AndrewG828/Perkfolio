@@ -4,7 +4,7 @@ import { gateOf } from "./lounge-directory";
 import { gatesNamed } from "./gate-refs";
 import { gateNodes, gatesOnWay, halfOf, isInZone, routeGeometry, routeToArea, spotKnown, type AirportMapData, type RouteGeometry, type SegmentMode } from "./airport-map";
 import { closestOnSegment, distance, lengthOf, partOfLine, pointAlong, type Pt } from "./map-geometry";
-import { doorOnConcourse, walkGrid, type WalkGrid } from "./walkable";
+import { doorOnConcourse, facingsOutOf, walkGrid, type WalkGrid } from "./walkable";
 import { inSentence, lowerFirst, minutesForCautions, parseGate, rankingTier, routeTo, WALK_METERS_PER_MINUTE, wayKey, type Origin, type Route, type RouteStep, type StepKind } from "./wayfinding";
 
 type RouteStretch = [fromShare: number, toShare: number];
@@ -333,7 +333,12 @@ function turnOutOfGate(grid: WalkGrid | null, gate: Pt, way: readonly Pt[], mete
   if (door) return turnFor(door.facing, directionLeaving(door.inside, way, meters));
   const start = way[0];
   if (distance(gate, start) <= FACING_UNCLEAR_METERS) return null;
-  return turnFor(from(gate, start), from(start, pointAlong(way, Math.min(LOOK_AHEAD_METERS, meters))));
+  const leaving = from(start, pointAlong(way, Math.min(LOOK_AHEAD_METERS, meters)));
+  const turn = turnFor(from(gate, start), leaving);
+  if (turn !== "straight" || !grid) return turn;
+  const { intoTheRoom, offItsWall } = facingsOutOf(grid, gate);
+  if (!intoTheRoom || turnFor(intoTheRoom, leaving) === "straight") return "straight";
+  return offItsWall && turnFor(offItsWall, leaving);
 }
 
 function sayTurn(data: AirportMapData, nav: AirportNav, geo: RouteGeometry, zone: string, gate: string, step: TimedStep): TimedStep {
