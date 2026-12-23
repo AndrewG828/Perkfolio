@@ -231,7 +231,7 @@ const gatePlace = (nav: AirportNav, z: NavZone, g: ParsedGate, score: number): P
 
 export function gateRange(z: NavZone): string {
   const rules = z.gates ?? [];
-  if (!rules.length) return z.checkpoint ? "" : "Main hall";
+  if (!rules.length) return "";
   const parts = rules.map((r) => {
     if (r.from === undefined || r.to === undefined) return r.prefix;
     return r.from === r.to ? `${r.prefix}${r.from}` : `${r.prefix}${r.from}–${r.prefix}${r.to}`;
