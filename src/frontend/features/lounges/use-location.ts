@@ -1,6 +1,7 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { flushSync } from "react-dom";
 import { airportGeo } from "@/shared/data/airport-geo";
 import type { AirportNav } from "@/shared/data/airport-nav";
 import { placeAt, type AreaAtSpot, type PlaceOnMap } from "@/shared/lib/airport-map";
@@ -8,7 +9,7 @@ import { haversineKm } from "@/shared/lib/geo";
 import { howFar, couldBeAtAirport, type Fix } from "@/shared/lib/nearest-airport";
 import { projector } from "@/shared/lib/osm-airport";
 import { useHydrated } from "@/frontend/state/wallet-store";
-import { askPhone, takeHandedOver } from "./phone-location";
+import { askPhone, LONGEST_KEPT_MS, onLeavingApp, takeHandedOver } from "./phone-location";
 import type { Locating } from "./place-picker";
 import type { AirportMapState } from "./use-airport-map";
 
@@ -25,7 +26,13 @@ const MOST_REACH_METERS = 150;
 export const placeToShare = ({ source, zone, gate, beforeSecurity }: Spot) =>
   source === "phone" ? "" : beforeSecurity ? `landside:${zone}` : `@${zone}${gate ? `:${gate.label}` : ""}`;
 
-export function useLocation(code: string, data: AirportMapState["data"], nav: AirportNav | null, miles: boolean, onFound: (s: Spot) => void): Locating & { cancel: () => void } {
+interface Uses {
+  isUsed: boolean;
+  onFound: (s: Spot) => void;
+  onForget: () => void;
+}
+
+export function useLocation(code: string, data: AirportMapState["data"], nav: AirportNav | null, miles: boolean, { isUsed, onFound, onForget }: Uses): Locating & { cancel: () => void } {
   const hydrated = useHydrated();
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
@@ -33,9 +40,7 @@ export function useLocation(code: string, data: AirportMapState["data"], nav: Ai
   const available = hydrated && Boolean(data && nav) && "geolocation" in navigator;
   const latestRequest = useRef(0);
   const latestOnFound = useRef(onFound);
-  useEffect(() => {
-    latestOnFound.current = onFound;
-  });
+  const latestForget = useRef(() => {});
 
   const cancel = () => {
     latestRequest.current++;
@@ -44,6 +49,31 @@ export function useLocation(code: string, data: AirportMapState["data"], nav: Ai
     setProblem(null);
     setCouldBeAt([]);
   };
+  useLayoutEffect(() => {
+    latestOnFound.current = onFound;
+    latestForget.current = () => {
+      cancel();
+      onForget();
+    };
+  });
+  useLayoutEffect(() => {
+    const forgetWhenPageIsHidden = () => latestForget.current();
+    return forgetWhenPageIsHidden;
+  }, []);
+  const holdsLocation = busy || isUsed || couldBeAt.length > 0;
+  useEffect(() => {
+    if (!holdsLocation) return;
+    const forget = () => {
+      latestForget.current();
+      setProblem("Your location was cleared. Tap the location button to use it again.");
+    };
+    const stopListening = onLeavingApp(() => flushSync(forget));
+    const timer = window.setTimeout(forget, LONGEST_KEPT_MS);
+    return () => {
+      stopListening();
+      window.clearTimeout(timer);
+    };
+  }, [holdsLocation]);
   const fail = (why: string) => {
     setBusy(false);
     setProblem(`${why} Type your terminal or gate instead.`);

@@ -192,6 +192,10 @@ The repository's upsert only writes if the stored version equals `base`; the new
   airport you're at and hands the spot over in memory (`phone-location.ts`, good for a minute, gone once read), so its page
   picks the closest lounge without a second tap. `shared/lib/nearest-airport.ts` decides: away from every airport, or when
   the spot is too rough to choose, it offers up to three airports with their distances instead.
+- **Location privacy:** one `getCurrentPosition` per tap, never `watchPosition`. `onLeavingApp()` clears everything taken
+  from the phone when the app is hidden or closed, as do opening another page and 15 minutes passing. A place that came
+  from the phone never goes in the URL (`isFromPhone`), the route cache, storage or a request, and airports suggested from
+  it aren't prefetched. The CSP in `next.config.ts` lists every host a page may contact.
 - **Directions:** `shared/data/airport-nav.ts` describes every airport in the directory as zones (gates, checkpoints,
   airside train/walk/bus links with minutes and optional `caution`, `connectingOnly` for a bus you can't take from
   outside security, `stopsAtGate` for the gates a bus stops at when a good source names them, and `landside`, the way

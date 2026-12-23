@@ -2,12 +2,13 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { flushSync } from "react-dom";
 import { LoaderCircle, LocateFixed } from "lucide-react";
 import type { Airport } from "@/shared/data/types";
 import { cn } from "@/shared/lib/format";
 import { airportFor, howFar, usesMiles, type AirportAway } from "@/shared/lib/nearest-airport";
-import { askPhone, handOver } from "./phone-location";
+import { askPhone, handOver, LONGEST_KEPT_MS, onLeavingApp } from "./phone-location";
 
 export function FindMyAirport({ airports, carry, onNavy }: { airports: readonly Airport[]; carry: string; onNavy: boolean }) {
   const router = useRouter();
@@ -26,6 +27,23 @@ export function FindMyAirport({ airports, carry, onNavy }: { airports: readonly 
     };
     return forgetWhenPageIsHidden;
   }, []);
+
+  const holdsLocation = busy || near.length > 0;
+  useEffect(() => {
+    if (!holdsLocation) return;
+    const forget = () => {
+      latestRequest.current++;
+      setBusy(false);
+      setNear([]);
+      setProblem("Your location was cleared. Tap the button to use it again.");
+    };
+    const stopListening = onLeavingApp(() => flushSync(forget));
+    const timer = window.setTimeout(forget, LONGEST_KEPT_MS);
+    return () => {
+      stopListening();
+      window.clearTimeout(timer);
+    };
+  }, [holdsLocation]);
 
   const start = () => {
     if (busy) return;
@@ -78,6 +96,7 @@ export function FindMyAirport({ airports, carry, onNavy }: { airports: readonly 
                 <li key={airport.code}>
                   <Link
                     href={`/lounges/${airport.code}${carry}`}
+                    prefetch={false}
                     className="inline-flex min-h-11 items-center gap-2 rounded-md border border-line bg-white px-3 text-sm text-ink-2 hover:bg-sky"
                   >
                     <strong className="text-navy">{airport.code}</strong> {howFar(km, usesMiles(airport))}

@@ -154,7 +154,8 @@ export function useMeasuredRoutes(data: AirportMapState["data"], nav: AirportNav
   const [done, setDone] = useState<{ originKey: string; routes: Map<string, MeasuredRoute> } | null>(null);
   useEffect(() => {
     if (!data || !nav || !origin) return;
-    let known = routesByMap.get(data);
+    const isExactSpot = origin.kind !== "zone" && Boolean(origin.at);
+    let known = isExactSpot ? new Map<string, MeasuredRoute | null>() : routesByMap.get(data);
     if (!known) routesByMap.set(data, (known = new Map()));
     if (known.size > MOST_KEPT_ROUTES) known.clear();
     const todo = [...lounges];
