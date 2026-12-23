@@ -1,6 +1,6 @@
 import type { Lounge, LoungeNetwork } from "@/shared/data/types";
 import type { AirportNav, NavZone } from "@/shared/data/airport-nav";
-import { gateOf } from "./lounge-directory";
+import { airportByCode, gateOf } from "./lounge-directory";
 import {
   clean,
   isFiller,
@@ -107,19 +107,24 @@ function terminalHallPairs(z: NavZone): string[] {
   return terminals.flatMap((terminal) => halls.map((hall) => terminal + hall));
 }
 
+const cities = new Set([...airportByCode.values()].flatMap((a) => nameWords(a.city)));
+
 function vocabularyAt(nav: AirportNav, lounges: readonly Lounge[]): AirportVocabulary {
   const names = nav.zones.flatMap(namesOf);
   const ownNames = nav.zones.flatMap((z) => [z.name, ...(z.aliases ?? [])].map(nameWords));
   const oneLetterIds = nav.zones.map((z) => z.id.toLowerCase()).filter((id) => /^[a-z]$/.test(id));
+  const airport = airportByCode.get(lounges[0]?.airportCode);
+  const airportsOwnName = airport ? nameWords(`${airport.city} ${airport.name}`).filter((w) => !DESCRIBING.has(w)) : [];
   return {
     designators: new Set([...names.flatMap((n) => n.names.map((x) => x.designator)), ...oneLetterIds]),
     terminalHallPairs: new Set(nav.zones.flatMap(terminalHallPairs)),
     gatePrefixes: new Set(nav.zones.flatMap((z) => (z.gates ?? []).map((r) => r.prefix.toLowerCase()))),
     hasGateNumber: (number) => nav.zones.some((z) => gatesIn(nav, z, number, true).length > 0),
-    placeWords: new Set(names.flatMap((n) => n.words)),
+    placeWords: new Set(names.flatMap((n) => n.words).filter((w) => !airportsOwnName.includes(w))),
     wordsAfterA: new Set(ownNames.flatMap((words) => words.filter((_, i) => words[i - 1] === "a"))),
     loungeWords: new Set(lounges.flatMap(loungeWords)),
     airportCode: lounges[0]?.airportCode.toLowerCase(),
+    cities,
   };
 }
 
@@ -149,6 +154,8 @@ const isSameType = (zoneName: ZoneName, ours: Name, typed: Name) =>
   ours.type === null || typed.type === null || ours.type === typed.type || (typed.type === "satellite" && zoneName.words.includes("satellite"));
 
 function fitOf(zoneName: ZoneName, ours: Name, typed: Name): number {
+  const isNumberOfSatellite = ours.type === "satellite" && /^\d$/.test(ours.designator);
+  if (isNumberOfSatellite && typed.type !== "satellite") return 0;
   if (zoneName.mayNameAnotherPlace) return FIT.nameMaybeOfAnotherPlace;
   if (isSameType(zoneName, ours, typed)) return typed.type ? FIT.nameWithItsType : FIT.nameWithoutType;
   const isSatelliteNotTerminal = typed.type === "satellite" && ours.type === "terminal" && /^\d$/.test(typed.designator);

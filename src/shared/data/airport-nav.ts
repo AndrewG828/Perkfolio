@@ -991,7 +991,7 @@ export const airportNav: Record<string, AirportNav> = {
   },
   NRT: {
     zones: [
-      { id: "1", name: "Terminal 1", gates: numbers([11, 59]), terminals: ["Terminal 1"], checkpoint: "Terminal 1 security" },
+      { id: "1", name: "Terminal 1", aliases: ["Satellite 4", "Satellite 5"], gates: numbers([11, 59]), terminals: ["Terminal 1"], checkpoint: "Terminal 1 security" },
       { id: "2", name: "Terminal 2", aliases: ["Terminal 2 main building"], gates: numbers([61, 75]), terminals: ["Terminal 2"], checkpoint: "Terminal 2 security" },
       { id: "2S", name: "Terminal 2 Satellite", aliases: ["Satellite"], gates: numbers([80, 99]) },
       { id: "3", name: "Terminal 3", gates: numbers([150, 175]), checkpoint: "Terminal 3 security" },
