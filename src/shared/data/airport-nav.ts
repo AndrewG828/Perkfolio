@@ -26,6 +26,8 @@ export interface NavZone {
   name: string;
   gates?: GateRule[];
   terminals?: string[];
+  /** Other buildings its gates are in, as the map names them. */
+  buildings?: string[];
   /** Other names travelers use for it ("TBIT", "Main terminal"), so typing one finds it. */
   aliases?: string[];
   /** Security checkpoint that puts you in this zone, if there is one. */
@@ -35,6 +37,11 @@ export interface NavZone {
    * being before security, and that terminal's checkpoint is the one to go through.
    */
   outside?: string;
+  /**
+   * A hall where people only check in (Denver's Jeppesen Terminal): past its own security there's just the train to the
+   * gates, so being there is being before security.
+   */
+  checkIn?: true;
   /** Which flights leave from here, where an airport splits them by passport control: within the Schengen area, or leaving it. */
   flights?: "schengen" | "non-schengen";
   /**
@@ -168,7 +175,7 @@ export const airportNav: Record<string, AirportNav> = {
   },
   DEN: {
     zones: [
-      { id: "J", name: "Jeppesen Terminal", aliases: ["Main Terminal", "Great Hall"], checkpoint: "Jeppesen Terminal security" },
+      { id: "J", name: "Jeppesen Terminal", aliases: ["Main Terminal", "Great Hall"], checkpoint: "Jeppesen Terminal security", checkIn: true },
       concourse("A"),
       concourse("B"),
       concourse("C"),
@@ -791,9 +798,10 @@ export const airportNav: Record<string, AirportNav> = {
       { id: "2", name: "Terminal 2", aliases: ["Terminal 3"], gates: numbers([51, 87]), terminals: ["Terminal 2"], checkpoint: "Terminal 2 security" },
       { id: "C", name: "Terminal 5, C gates", aliases: ["Pier C"], gates: letters("C"), terminals: ["Terminal 4"] },
       { id: "D", name: "Terminal 5, D gates", aliases: ["Pier D"], gates: letters("D") },
-      { id: "E", name: "Terminal 5, E gates", aliases: ["Pier E"], gates: letters("E") },
+      { id: "E", name: "Terminal 5, E gates", aliases: ["Pier E"], gates: letters("E"), flights: "schengen" },
       { id: "5", name: "Terminal 5 Marketplace", aliases: ["Marketplace"], terminals: ["Terminal 5"], checkpoint: "Terminal 5 security (5F)" },
-      { id: "F", name: "Terminal 5, F gates", aliases: ["Pier F"], gates: letters("F"), terminals: ["Terminal 5, F gates"] },
+      { id: "F", name: "Terminal 5, gates F26–F57", aliases: ["Pier F", "Terminal 5, F gates"], gates: [{ prefix: "F", from: 1, to: 57 }], flights: "schengen" },
+      { id: "FN", name: "Terminal 5, gates F58–F69", aliases: ["Pier F", "Terminal 5, F gates", "Non-Schengen F gates"], gates: [{ prefix: "F", from: 58, to: 69 }], terminals: ["Terminal 5, F gates"], flights: "non-schengen" },
     ],
     links: [
       { a: "C", b: "D", mode: "walk", minutes: 7, via: "the connecting walkway" },
@@ -810,7 +818,13 @@ export const airportNav: Record<string, AirportNav> = {
         b: "F",
         mode: "walk",
         minutes: 3,
-        caution: "Travelers report that gates F58–F69 are past passport control.",
+      },
+      {
+        a: "F",
+        b: "FN",
+        mode: "walk",
+        minutes: 3,
+        caution: "Passport control is on the way: travelers report that it's before gates F58–F69.",
       },
       {
         a: "2",
@@ -873,11 +887,13 @@ export const airportNav: Record<string, AirportNav> = {
   },
   FRA: {
     zones: [
-      { id: "A", name: "Terminal 1, Concourse A and Z", aliases: ["Pier A", "Pier Z"], gates: letters("A", "Z"), checkpoint: "Terminal 1 security in Hall A" },
-      { id: "B", name: "Terminal 1, Concourse B", aliases: ["Pier B"], gates: letters("B"), terminals: ["Terminal 1, Concourse B", "Terminal 1, Hall B"], checkpoint: "Terminal 1 security in Hall B" },
+      { id: "A", name: "Terminal 1, Concourse A", aliases: ["Pier A"], gates: letters("A"), checkpoint: "Terminal 1 security in Hall A", flights: "schengen" },
+      { id: "Z", name: "Terminal 1, Concourse Z", aliases: ["Pier Z"], gates: letters("Z"), checkpoint: "Terminal 1 passport control and security in Hall A", flights: "non-schengen" },
+      { id: "B", name: "Terminal 1, Concourse B (Schengen)", aliases: ["Pier B"], gates: [{ prefix: "B", from: 1, to: 19 }], terminals: ["Terminal 1, Hall B"], checkpoint: "Terminal 1 security in Hall B", flights: "schengen" },
+      { id: "BN", name: "Terminal 1, Concourse B (non-Schengen)", aliases: ["Pier B"], gates: [{ prefix: "B", from: 20, to: 63 }], terminals: ["Terminal 1, Concourse B"], checkpoint: "Terminal 1 passport control and security in Hall B", flights: "non-schengen" },
       { id: "C", name: "Terminal 1, Concourse C", aliases: ["Pier C"], gates: letters("C"), checkpoint: "Terminal 1 security in Hall C" },
-      { id: "H", name: "Terminal 3, Concourse H", aliases: ["Terminal 3", "Pier H"], gates: letters("H"), terminals: ["Terminal 3, Concourse H"], checkpoint: "Terminal 3 security" },
-      { id: "J", name: "Terminal 3, Concourse J", aliases: ["Pier J", "Non-Schengen Marketplace"], gates: letters("J"), terminals: ["Terminal 3"], checkpoint: "Terminal 3 security and passport control" },
+      { id: "H", name: "Terminal 3, Concourse H", aliases: ["Terminal 3", "Pier H"], gates: letters("H"), terminals: ["Terminal 3, Concourse H"], checkpoint: "Terminal 3 security", flights: "schengen" },
+      { id: "J", name: "Terminal 3, Concourse J", aliases: ["Pier J", "Non-Schengen Marketplace"], gates: letters("J"), terminals: ["Terminal 3"], checkpoint: "Terminal 3 security and passport control", flights: "non-schengen" },
     ],
     links: [
       {
@@ -886,7 +902,20 @@ export const airportNav: Record<string, AirportNav> = {
         mode: "walk",
         minutes: 7,
         via: "the tunnel between gates A15 and B19",
-        caution: "Only for the Schengen area of Terminal 1.",
+      },
+      {
+        a: "A",
+        b: "Z",
+        mode: "walk",
+        minutes: 4,
+        caution: "Passport control is between the A gates (Schengen) and the Z gates (non-Schengen), one level up.",
+      },
+      {
+        a: "B",
+        b: "BN",
+        mode: "walk",
+        minutes: 4,
+        caution: "Passport control is between gates B1–B19 (Schengen) and gates B20–B63 (non-Schengen).",
       },
       {
         a: "H",
@@ -898,7 +927,7 @@ export const airportNav: Record<string, AirportNav> = {
     ],
     landside: { how: "SkyLine train between Terminals 1 and 3 (free), or walk between the halls of Terminal 1", minutes: 12 },
     ownTerminalOnly: "lounges",
-    note: "Terminals 1 and 3 aren't connected after security. In Terminal 3, the Priority Lounge and the SkyTeam Lounge are past passport control, for flights that leave the Schengen area.",
+    note: "Terminals 1 and 3 aren't connected after security. The Maple Leaf Lounge in Terminal 1 and the Priority and SkyTeam lounges in Terminal 3 are past passport control, for flights that leave the Schengen area.",
   },
 
   // Asia-Pacific (researched December 2026)
@@ -919,8 +948,8 @@ export const airportNav: Record<string, AirportNav> = {
       { id: "2", name: "Terminal 2", gates: [{ prefix: "T", from: 4 }], terminals: ["Terminal 2"], checkpoint: "Terminal 2 security" },
       // Pier C's gates (27–41) went from domestic to international flights in September 2026. Not every sign and map has
       // caught up, so those gates are in both, and the page asks.
-      { id: "3D", name: "Terminal 3 domestic departures", aliases: ["Terminal 3"], gates: numbers([27, 62]), terminals: ["Terminal 3, domestic departures", "Terminal 3 Domestic"], checkpoint: "Terminal 3 domestic security" },
-      { id: "3I", name: "Terminal 3 international departures", aliases: ["Terminal 3", "International Terminal"], gates: numbers([1, 41]), terminals: ["Terminal 3, international departures", "Terminal 3 Domestic"], checkpoint: "Terminal 3 international security" },
+      { id: "3D", name: "Terminal 3 domestic departures", aliases: ["Terminal 3"], gates: numbers([27, 62]), terminals: ["Terminal 3, domestic departures"], checkpoint: "Terminal 3 domestic security" },
+      { id: "3I", name: "Terminal 3 international departures", aliases: ["Terminal 3", "International Terminal"], gates: numbers([1, 41]), terminals: ["Terminal 3, international departures"], buildings: ["Terminal 3 Domestic"], checkpoint: "Terminal 3 international security" },
     ],
     links: [],
     landside: { how: "Shuttle bus every 20 minutes, free with a connecting ticket (20 to 25 minutes between Terminal 1 and Terminals 2 and 3). Terminals 2 and 3 are next to each other", minutes: 35 },
@@ -929,7 +958,7 @@ export const airportNav: Record<string, AirportNav> = {
   },
   HKG: {
     zones: [
-      { id: "T2", name: "Terminal 2", gates: [], terminals: ["Terminal 2"], checkpoint: "Terminal 2 security" },
+      { id: "T2", name: "Terminal 2", gates: [], terminals: ["Terminal 2"], checkpoint: "Terminal 2 security", checkIn: true },
       { id: "East", name: "East Hall", aliases: ["Terminal 1", "Terminal 1 East Hall"], gates: numbers([1, 12], [511, 530]), checkpoint: "Terminal 1 security" },
       { id: "Sat", name: "T1 Satellite Concourse", aliases: ["Satellite", "North Satellite Concourse"], gates: numbers([13, 21]) },
       { id: "Central", name: "Central Concourse", aliases: ["Terminal 1"], gates: numbers([23, 36]) },

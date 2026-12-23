@@ -18,9 +18,10 @@ import {
 } from "@/shared/lib/lounge-access";
 import { originGeometry } from "@/shared/lib/airport-map";
 import { rankMeasured, type MapStep } from "@/shared/lib/measured-route";
-import { resolvePlace } from "@/shared/lib/place-search";
+import { checkpointZone, resolvePlace } from "@/shared/lib/place-search";
 import {
   checkpointWord,
+  clearedAt,
   isConnected,
   linkKey,
   originAt,
@@ -44,6 +45,8 @@ import { PlacePicker } from "./place-picker";
 import { TerminalMap, type MapRoute, type MapRow } from "./terminal-map";
 import { useAirportMap, useMeasuredRoutes } from "./use-airport-map";
 import { useLocation, type Spot } from "./use-location";
+
+const inAddress = (sp: URLSearchParams) => JSON.stringify([sp.get("from") ?? "", sp.get("to") ?? ""]);
 
 interface AirportViewProps {
   code: string;
@@ -110,15 +113,32 @@ function Visit({ code, nav, photo }: AirportViewProps) {
   /** An exact spot, tapped on the map or from the phone. It stays here: the address bar only gets a tapped gate or zone. */
   const [spot, setSpot] = useState<Spot | null>(null);
   const [step, setStep] = useState<number | null>(null);
+  const [flat, setFlat] = useState(false);
+  const written = useRef<string | null>(null);
   useEffect(() => {
-    // Keep the route in the URL (shareable) without a navigation.
-    const sp = new URLSearchParams(window.location.search);
-    if (from) sp.set("from", from);
-    else sp.delete("from");
-    if (toId) sp.set("to", toId);
-    else sp.delete("to");
-    const qs = sp.toString();
-    window.history.replaceState(null, "", `${window.location.pathname}${qs ? `?${qs}` : ""}${window.location.hash}`);
+    const path = window.location.pathname;
+    const follow = () => {
+      const sp = new URLSearchParams(window.location.search);
+      if (window.location.pathname !== path || written.current === null || written.current === inAddress(sp)) return false;
+      written.current = inAddress(sp);
+      setFrom(sp.get("from") ?? "");
+      setToId(sp.get("to") ?? "");
+      setSpot(null);
+      setStep(null);
+      return true;
+    };
+    window.addEventListener("popstate", follow);
+    if (!follow()) {
+      const sp = new URLSearchParams(window.location.search);
+      if (from) sp.set("from", from);
+      else sp.delete("from");
+      if (toId) sp.set("to", toId);
+      else sp.delete("to");
+      const qs = sp.toString();
+      window.history.replaceState(null, "", `${path}${qs ? `?${qs}` : ""}${window.location.hash}`);
+      written.current = inAddress(sp);
+    }
+    return () => window.removeEventListener("popstate", follow);
   }, [from, toId]);
 
   // Memoized on what was typed (the map redraws its route only when the origin or route really changes).
@@ -132,10 +152,12 @@ function Visit({ code, nav, photo }: AirportViewProps) {
   const known = Boolean(spot || resolved?.ok);
   const zoneName = (id: string) => nav?.zones.find((z) => z.id === id)?.name ?? id;
   const label = spot
-    ? `${spot.source === "phone" ? "Your location" : spot.gate ? `Gate ${spot.gate.label}` : "Your spot"} · ${zoneName(spot.zone)}`
+    ? `${spot.source === "phone" ? "Your location" : spot.gate ? `Gate ${spot.gate.label}` : "Your spot"} · ${zoneName(spot.zone)}${origin?.kind === "landside" ? ", before security" : ""}`
     : resolved?.ok
       ? resolved.label
       : null;
+  const spotZone = spot && !spot.gate && origin?.kind === "gate" ? nav?.zones.find((z) => z.id === spot.zone) : undefined;
+  const checkpoint = nav && spotZone ? checkpointZone(nav, spotZone) : null;
   // Before you say where you are, at an airport with more than one checkpoint (or terminals that aren't connected after
   // security), each lounge is timed from its own checkpoint and they tie: the first one isn't "nearest".
   const nearestUnknown = Boolean(nav && origin?.kind === "landside" && !origin.zone && nearestNeedsOrigin(nav));
@@ -222,6 +244,11 @@ function Visit({ code, nav, photo }: AirportViewProps) {
   const outOfReach = nav && checked && !near.some(canEnter) ? elsewhere.filter(canEnter) : [];
   const route = nav && origin && target ? routeTo(nav, origin, target) : null;
   const selected = target ? wayOf(target) : null;
+  const [stepOf, setStepOf] = useState(target?.id);
+  if (stepOf !== target?.id) {
+    setStepOf(target?.id);
+    setStep(null);
+  }
   /** All there is to go to, when it's all across passport control. */
   const across = nearestUnknown ? [] : near.filter((l) => !checked || canEnter(l)).map(wayOf);
   const acrossOnly = across.length > 0 && across.every((w) => w.otherSide);
@@ -337,6 +364,12 @@ function Visit({ code, nav, photo }: AirportViewProps) {
     `${shut.length === 1 ? `The ${kind} here is` : `The ${kind}s here are all`} closed for now. Pick ${shut.length === 1 ? "it" : "one"} to see where it is.`
   ) : outOfReach.length ? (
     `Your cards open lounges here, but only ${outOfReach.every(forOthers) ? "ones for flights from other gates" : "behind other security checkpoints, which you can't use from where you are"}. Pick any lounge to see where it is.`
+  ) : !onlyShut && !near.length && elsewhere.length && origin?.zone ? (
+    elsewhere.length === 1 ? (
+      `The ${kind} here is in ${zoneForLounge(nav, elsewhere[0])?.name ?? elsewhere[0].terminal}, and you can't use it from ${zoneName(origin.zone)}. Pick it to see where it is.`
+    ) : (
+      `You can't use any of these lounges from ${zoneName(origin.zone)}. Pick one to see where it is.`
+    )
   ) : checked && !openSeen.length ? (
     onlyShut ? (
       `The ${kind} your cards open here is closed for now. Pick any lounge to see where it is.`
@@ -344,12 +377,6 @@ function Visit({ code, nav, photo }: AirportViewProps) {
       `Your cards don't open the ${kind} here. Pick it to see the way.`
     ) : (
       `Your cards don't open any ${kind} here. Pick one to see the way.`
-    )
-  ) : !near.length && elsewhere.length && origin?.zone ? (
-    elsewhere.length === 1 ? (
-      `The ${kind} here is in ${elsewhere[0].terminal}, and you can't use it from ${zoneName(origin.zone)}. Pick it to see where it is.`
-    ) : (
-      `You can't use any of these lounges from ${zoneName(origin.zone)}. Pick one to see where it is.`
     )
   ) : acrossOnly ? (
     `The ${kind}${across.length > 1 ? "s" : ""} ${checked ? "your cards open " : ""}here ${across.length > 1 ? "are" : "is"} past passport control, for flights ${flightsOf(across[0].otherSide!)}. Pick ${across.length > 1 ? "one" : "it"} to see the way.`
@@ -370,7 +397,7 @@ function Visit({ code, nav, photo }: AirportViewProps) {
           {/* Large screens: the box and the list beside the map. Phones: the box, the map, then the lounges to swipe through. */}
           <div className="mx-auto grid w-full max-w-[1440px] gap-3 lg:h-[clamp(520px,calc(100dvh-14.5rem),860px)] lg:grid-cols-[390px_minmax(0,1fr)] lg:grid-rows-[auto_minmax(0,1fr)] lg:gap-0 lg:px-8 lg:[@media(max-height:800px)]:h-[max(440px,calc(100dvh-12rem))]">
             <div className="relative z-20 min-w-0 px-4 lg:[grid-area:1/1/2/2] lg:rounded-tl-xl lg:border-t lg:border-l lg:border-line lg:bg-white lg:p-5 lg:pb-4">
-              <PlacePicker nav={nav} airport={airport} lounges={all} value={from} label={label} note={note} result={spot ? { ok: true, origin: origin!, label: label! } : resolved} onPick={place} locating={locating} />
+              <PlacePicker nav={nav} airport={airport} lounges={all} value={from} label={label} note={note} result={spot ? { ok: true, origin: origin!, label: label! } : resolved} notYet={checkpoint?.checkpoint ? { past: clearedAt(checkpoint.checkpoint)!, value: `landside:${checkpoint.id}` } : null} onPick={place} locating={locating} />
             </div>
             <div ref={mapBox} className="h-[min(50svh,470px)] min-h-[330px] scroll-mt-20 px-4 lg:[grid-area:1/2/3/3] lg:h-auto lg:min-h-0 lg:px-0 lg:[&>div]:rounded-l-none">
               <LoungeMap
@@ -391,6 +418,8 @@ function Visit({ code, nav, photo }: AirportViewProps) {
                 route={route}
                 grants={openGrants}
                 checking={checked}
+                flat={flat}
+                onFlat={() => setFlat(true)}
               />
             </div>
             <div className="min-w-0 lg:[grid-area:2/1/3/2] lg:flex lg:min-h-0 lg:flex-col lg:rounded-bl-xl lg:border-b lg:border-l lg:border-line lg:bg-white">
@@ -427,7 +456,7 @@ function Visit({ code, nav, photo }: AirportViewProps) {
               </div>
               {notice && <p className="mx-4 mt-2 rounded-md bg-sky px-3 py-2 text-[13px] leading-snug text-navy lg:mx-5 lg:mt-0 lg:mb-3">{notice}</p>}
               <div data-ways className="hidden min-h-0 flex-1 overflow-y-auto overscroll-contain border-t border-line lg:block">
-                <WayList airport={airport} groups={wayGroups} selected={selected} onPick={pick} step={step} onStep={showStep} pending={pending} waiting={waiting} miles={miles} />
+                <WayList airport={airport} groups={wayGroups} selected={selected} onPick={pick} step={step} onStep={flat ? undefined : showStep} pending={pending} waiting={waiting} miles={miles} />
                 <p className="border-t border-line px-5 py-3 text-xs leading-relaxed text-ink-3">
                   Times are estimates{measured ? " at an easy walking pace" : ""}. Follow airport signs; connections can change during construction.{nav.note ? ` ${nav.note}` : ""}
                 </p>
@@ -436,7 +465,7 @@ function Visit({ code, nav, photo }: AirportViewProps) {
                 <WayStrip groups={wayGroups} selected={selected} onPick={pick} pending={pending} waiting={waiting} miles={miles} />
                 {selected && !waiting && (
                   <div className="panel mx-4 mt-2 p-4">
-                    <WayDetails airport={airport} way={selected} step={step} onStep={showStep} pending={pending} miles={miles} />
+                    <WayDetails airport={airport} way={selected} step={step} onStep={flat ? undefined : showStep} pending={pending} miles={miles} />
                     <p className="mt-3 border-t border-line pt-3 text-xs leading-relaxed text-ink-3">
                       Times are estimates. Follow airport signs; connections can change during construction.{nav.note ? ` ${nav.note}` : ""}
                     </p>

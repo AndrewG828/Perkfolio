@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { airportNav, type NavZone } from "../src/shared/data/airport-nav";
 import { loungesAt } from "../src/shared/lib/lounge-directory";
-import { allPlaces, clearWinner, findPlaces, gateRange, placeValue, resolvePlace, type PlaceMatch } from "../src/shared/lib/place-search";
+import { allPlaces, checkpointZone, clearWinner, findPlaces, gateRange, placeValue, resolvePlace, type PlaceMatch } from "../src/shared/lib/place-search";
 import { rankByDistance, resolveOrigin, routeTo } from "../src/shared/lib/wayfinding";
 
 /** The label of the place some words resolve to on their own, or why they don't. */
@@ -346,6 +346,18 @@ test("a public building is before security: Singapore's Jewel, the Haneda Airpor
   assert.deepEqual([jewel?.value, jewel?.detail], ["landside:J", "Before security"]);
 });
 
+test("a check-in hall is before security, and past security elsewhere can say which checkpoint it came through", () => {
+  check("DEN", { "Jeppesen Terminal": "landside:J", "concourse b": "@B" });
+  check("HKG", { "Terminal 2": "landside:T2", "east hall": "@East" });
+  const via = (code: string, id: string) => checkpointZone(airportNav[code], airportNav[code].zones.find((z) => z.id === id)!)?.id ?? null;
+  assert.deepEqual([via("DEN", "J"), via("DEN", "A"), via("DEN", "B"), via("JFK", "8")], ["J", "J", null, "8"]);
+});
+
+test("Frankfurt's and Stockholm's split piers: a gate says which side, the pier's name alone asks", () => {
+  check("FRA", { "gate b5": "B5", b43: "B43", "concourse b": ["@B", "@BN"], z20: "Z20", "concourse z": "@Z", "concourse a": "@A" });
+  check("ARN", { "gate f30": "F30", f60: "F60", "pier f": ["@F", "@FN"], "terminal 5 f gates": ["@F", "@FN"] });
+});
+
 test("a terminal with a domestic and an international side asks which, and so do gates that changed sides", () => {
   check("DEL", { "Terminal 3": ["@3D", "@3I"], "terminal 3 domestic": "@3D", "T3 international departures": "@3I", "gate 45": "45", 20: ["@1:20", "@3I:20"], 30: ["@1:30", "@3D:30", "@3I:30"] });
 });
@@ -353,7 +365,7 @@ test("a terminal with a domestic and an international side asks which, and so do
 test("a word that only describes says too little alone, unless it's a place's whole name", () => {
   check("JFK", { "main terminal": ["@4"], "great hall": [], "T4 main hall": "@4" });
   check("PDX", { "main hall": ["@C", "@B", "@D", "@E"], "south hall": "@C", "north hall": [] });
-  check("DEN", { "great hall": "@J", "main terminal": "@J", hall: ["@J"] });
+  check("DEN", { "great hall": "landside:J", "main terminal": "landside:J", hall: ["landside:J"] });
   check("CDG", { schengen: ["@1S"], "non-schengen": ["@1"] });
   check("SEA", { north: ["@N"], "north satellite": "@N", "south security": ["landside:B", "landside:A"] });
   // "Main hall" is Denver's "Main Terminal": what kind of place it is doesn't matter, nor what's only in parentheses.

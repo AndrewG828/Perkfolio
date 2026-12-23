@@ -10,13 +10,13 @@ import type { AirportScene } from "@/shared/lib/airport-scene";
 import { cn } from "@/shared/lib/format";
 import { gateText } from "@/shared/lib/gate-refs";
 import { gateOf } from "@/shared/lib/lounge-directory";
-import { stretchOf } from "@/shared/lib/measured-route";
-import { isOutside, zoneForLounge, type Origin } from "@/shared/lib/wayfinding";
+import { pausesOf, stretchOf } from "@/shared/lib/measured-route";
+import { startsOutside, zoneForLounge, type Origin } from "@/shared/lib/wayfinding";
 import type { LoungeWay } from "../lounge-ways";
 import { MapCredit } from "../map-credit";
 import { shortLoungeName, zoneLabels } from "../map-labels";
 import type { Spot } from "../use-location";
-import { clampView, fitView, groundAt, metersPerPixel, project, routeHeading, type Frame, type View } from "./camera";
+import { clampView, fitView, groundAt, metersPerPixel, project, wayView, type Frame, type View } from "./camera";
 import { MapEngine, type FrameInfo } from "./engine";
 import { alongRoute, inRing } from "./geometry";
 import { attachGestures, turnAt, zoomAt } from "./gestures";
@@ -65,7 +65,7 @@ const zoneName = (nav: AirportNav, id: string) => zoneLabels(nav.zones).get(id) 
 function youLabel(nav: AirportNav, origin: Origin | null, geo: RouteGeometry | null, here: boolean, clears: LoungeWay["clears"]): string {
   if (here) return "You are here";
   // Before security, the way starts past the checkpoint; with nothing to wait in line for there, the lounge is before it too.
-  if (!origin?.zone || (origin.kind === "landside" && !isOutside(nav, origin.zone))) return clears ? `After ${clears}` : "Before security";
+  if (!origin?.zone || (origin.kind === "landside" && !startsOutside(nav, origin.zone))) return clears ? `After ${clears}` : "Before security";
   const gate = origin.kind === "gate" && geo?.startAt !== "zone" ? origin.gate : undefined;
   if (gate) return `You · Gate ${gate.label}`;
   return geo?.startAt === "spot" ? "You are here" : `You · ${zoneName(nav, origin.zone)}`;
@@ -245,7 +245,7 @@ export default function AirportMap3D(given: AirportMap3DProps) {
     // Tell the page which step the preview has got to, unless another was picked just now.
     if (info.walkAt !== null && qSteps.length && q.step === walkStep.current) {
       const share = info.walkAt / Math.max(1, e.routeLength);
-      const i = qSteps.findIndex((s) => s.span && share <= s.span[1] + 1e-4 && share >= s.span[0] - 1e-4);
+      const i = info.pause !== null ? pausesOf(qSteps)[info.pause].step : qSteps.findIndex((s) => s.span && share <= s.span[1] + 1e-4 && share >= s.span[0] - 1e-4);
       if (i >= 0 && i !== q.step) {
         walkStep.current = i;
         q.onStep(i);
@@ -258,10 +258,9 @@ export default function AirportMap3D(given: AirportMap3DProps) {
   const frameRoute = useCallback((span?: readonly [number, number] | null): View => {
     const e = engine.current!;
     const { props: q, flat: isFlat, end: to, pinList: list, spots: at } = live.current;
-    // Below the card at the top, with room for a pin to stand above its spot.
-    const card = cardEl.current ? cardEl.current.offsetTop + cardEl.current.offsetHeight : 0;
+    const c = cardEl.current;
+    const card = c ? { right: c.offsetLeft + c.offsetWidth, bottom: c.offsetTop + c.offsetHeight } : { right: 0, bottom: 0 };
     const f = frame.current;
-    const below = (px: number) => ({ ...f.pad, top: Math.max(f.pad.top, card + px) });
     // The airport until the first way is drawn.
     const none = shown.current === "";
     // A stretch from its first meter to its last, with the bends between them.
@@ -278,19 +277,14 @@ export default function AirportMap3D(given: AirportMap3DProps) {
       // There's no card at the top then, just the pins' height to allow for.
       return fitView(all, 0, isFlat ? 0 : 50, f, 20, 500, { ...f.pad, top: 44 });
     }
-    // Too short to have a direction of its own: up is the way you're walking.
-    const spot = span && till - from < 10 ? ends[0] : null;
-    const heading = isFlat ? 0 : spot ? spot.heading : routeHeading(pts.map((p): Pt => [p[0], p[1]]), { ...f, pad: below(32) });
-    const fit = (pad: Frame["pad"]) => {
-      const v = fitView(pts, heading, isFlat ? 0 : 54, f, 34, span ? 240 : 330, pad);
-      // Long ways lie flatter to the eye from further up.
-      return v.dist > 1500 && !isFlat ? fitView(pts, heading, 47, f, 34, 330, pad) : v;
-    };
-    const v = fit(below(32));
-    // The lounge's pin stands well above its spot: lower everything when the card would cover it.
-    const foot = to && card ? project(v, f, to[0], to[1]) : null;
-    const under = foot && foot.x > 0 && foot.x < f.width && foot.y > 0 && foot.y < card + PIN_HEIGHT;
-    return under ? fit(below(PIN_HEIGHT)) : v;
+    return wayView(pts, f, {
+      card,
+      flat: isFlat,
+      closest: span ? 240 : 330,
+      heading: span && till - from < 10 ? ends[0]?.heading : undefined,
+      pin: to && (!span || till > e.routeLength - 1) ? to : undefined,
+      pinHeight: PIN_HEIGHT,
+    });
   }, []);
 
   /** The view for what's shown now: the step picked, or the whole way. */
@@ -485,7 +479,7 @@ export default function AirportMap3D(given: AirportMap3DProps) {
     setFlat(next);
     live.current.flat = next;
     if (moved.current) nudge((v) => ({ ...v, tilt: next ? 0 : 52, heading: next ? 0 : v.heading }), 700);
-    else fly(frameNow(), 700);
+    else fly(playing ? frameRoute() : frameNow(), 700);
   };
   const play = () => {
     const e = engine.current;
@@ -502,7 +496,7 @@ export default function AirportMap3D(given: AirportMap3DProps) {
     moved.current = false;
     hadStep.current = false;
     walkStep.current = null;
-    e.playWalk((how) => {
+    e.playWalk(pausesOf(steps).map((p) => p.at), (how) => {
       setPlaying(false);
       // Leave a step that was picked meanwhile.
       if (live.current.props.step === walkStep.current) live.current.props.onStep(null);
@@ -584,7 +578,7 @@ export default function AirportMap3D(given: AirportMap3DProps) {
               data-map-pin
               onClick={() => onPick(p.lounge)}
               aria-pressed={chosen}
-              aria-label={`${p.n ? `${p.n}. ` : ""}${p.lounge.name}${p.minutes !== null ? `, about ${p.minutes} minutes away` : ""}${p.state === "no" ? ", not with your cards" : p.state === "closed" ? ", closed for now" : ""}`}
+              aria-label={`${p.n ? `${p.n}. ` : ""}${p.lounge.name}${p.minutes !== null ? `, about ${p.minutes} minute${p.minutes === 1 ? "" : "s"} away` : ""}${p.state === "no" ? ", not with your cards" : p.state === "closed" ? ", closed for now" : ""}`}
               className="group invisible absolute top-0 left-0 cursor-pointer rounded-full outline-none hover:z-[940]! focus-visible:z-[940]!"
               style={{ width: 2 * r, height: 2 * r }}
             >

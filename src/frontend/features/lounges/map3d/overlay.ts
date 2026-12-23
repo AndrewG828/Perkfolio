@@ -147,11 +147,9 @@ export function placeMarks(m: Marks, view: View, frame: Frame, space: Space): { 
     const step = 2 * r + 4;
     const base = g.y - stem - r;
     const out: { x: number; y: number; off: number }[] = [];
-    for (const side of [0, 1, -1, 2, -2]) {
-      // Up to five heights; then low ones, for a spot near the top of the map.
+    for (const side of [0, 1, -1, 2, -2, 3, -3])
       for (const y of [0, 1, 2, 3, 4].map((k) => base - k * step).concat(g.y - r - 8, side ? [g.y] : []))
-        out.push({ x: g.x + side * step, y, off: Math.hypot(1.4 * side * step, y - base) });
-    }
+        out.push({ x: g.x + side * step, y, off: Math.hypot(1.4 * side * step, y - base) + (Math.abs(side) > 2 ? 200 : 0) });
     return out;
   };
   /** The one of them that covers least, the nearest first; null when they're all off the map or under a card. */

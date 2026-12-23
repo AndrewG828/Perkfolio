@@ -65,6 +65,7 @@ export function attachGestures(el: HTMLElement, host: GestureHost): () => void {
   /** When a drag or a pinch last let go. */
   let letGo = -Infinity;
   let active = false;
+  let several = false;
   /** Two fingers: the last distance, angle and middle, and whether they tilt or turn. */
   let pinch: { d: number; a: number; x: number; y: number; mode: "none" | "move" | "tilt"; turned: number; sum: number; zoomed: number } | null = null;
 
@@ -74,7 +75,7 @@ export function attachGestures(el: HTMLElement, host: GestureHost): () => void {
   };
   const pinAt = (e: Event) => (e.target as Element | null)?.closest("[data-map-pin]") ?? null;
   /** Buttons, links and menus over the map handle their own presses. */
-  const onControl = (e: Event) => !pinAt(e) && (e.target as Element | null)?.closest("button, a, [data-map-ui]") !== null;
+  const onControl = (e: Event) => !pinAt(e) && (e.target as Element | null)?.closest("button, a") !== null;
   /** Follow this pointer wherever it goes from here on; the pin it began on then gets no click. */
   const hold = (id: number) => {
     if (!el.hasPointerCapture(id)) el.setPointerCapture(id);
@@ -85,7 +86,8 @@ export function attachGestures(el: HTMLElement, host: GestureHost): () => void {
     const [x, y] = local(e);
     pointers.set(e.pointerId, { x, y, type: e.pointerType });
     if (e.pointerType === "mouse") active = true;
-    if (pointers.size === 1) {
+    several = pointers.size > 1;
+    if (!several) {
       moved = 0;
       downAt = [x, y];
       onPin = pinAt(e) !== null;
@@ -116,7 +118,7 @@ export function attachGestures(el: HTMLElement, host: GestureHost): () => void {
       moved = Math.max(moved, Math.hypot(x - downAt[0], y - downAt[1]));
       if (moved < SLOP(p.type)) return;
       if (p.type !== "mouse" && !host.full()) {
-        host.onHint("touch");
+        if (!several) host.onHint("touch");
         return;
       }
       if (onPin) {
@@ -174,7 +176,6 @@ export function attachGestures(el: HTMLElement, host: GestureHost): () => void {
   };
 
   const wheel = (e: WheelEvent) => {
-    if ((e.target as Element | null)?.closest("[data-map-scroll]")) return;
     const zooms = e.ctrlKey || e.metaKey || active || host.full();
     if (!zooms) {
       if (Math.abs(e.deltaY) > 3) host.onHint("wheel");

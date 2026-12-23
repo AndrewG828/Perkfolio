@@ -54,6 +54,8 @@ export interface FrameInfo {
   lift: number;
   /** Where the preview of the walk is, in meters along the route, or null when it isn't playing. */
   walkAt: number | null;
+  /** The pause the preview is in, or null. */
+  pause: number | null;
   /** The camera or something else is still moving. */
   moving: boolean;
 }
@@ -75,6 +77,8 @@ export interface EngineOptions {
 
 /** How a preview ended: it was over (or stopped), or something else took the camera, like a drag or another route. */
 export type WalkEnd = "over" | "taken";
+
+const PAUSE_SECONDS = 2.5;
 
 /** Buildings are drawn taller the further out you zoom, so the map keeps its depth. */
 export function liftFor(mpp: number): number {
@@ -109,7 +113,8 @@ export class MapEngine {
   private reveal = 0;
   private revealFrom = 0;
   private flight: Flight | null = null;
-  private walk: { at: number; speed: number; heading: number; hold: number } | null = null;
+  private walk: { at: number; speed: number; heading: number; hold: number; next: number } | null = null;
+  private pauses: readonly number[] = [];
   /** The preview is flying to where it starts. */
   private leadIn = false;
   private onWalkEnd: ((how: WalkEnd) => void) | null = null;
@@ -251,7 +256,7 @@ export class MapEngine {
       this.canvas.width = w;
       this.canvas.height = h;
       // Resizing clears the canvas: draw again before the browser shows it.
-      if (this.data) this.draw(performance.now());
+      if (this.data) this.draw();
     }
     this.invalidate();
   }
@@ -292,10 +297,10 @@ export class MapEngine {
   }
 
   /**
-   * Plays the way from where you are to the lounge, following it from behind. `onEnd` hears how it ended, even when that's
-   * before it has flown to its start.
+   * Plays the way from where you are to the lounge, following it from behind and stopping for a moment at each of the
+   * `pauses` (shares of its length). `onEnd` hears how it ended, even when that's before it has flown to its start.
    */
-  playWalk(onEnd: (how: WalkEnd) => void) {
+  playWalk(pauses: readonly number[], onEnd: (how: WalkEnd) => void) {
     if (!this.route) return;
     const length = this.route.length;
     const seconds = Math.min(24, Math.max(6, length / 42));
@@ -304,7 +309,8 @@ export class MapEngine {
     this.reveal = Infinity;
     this.flyTo(this.walkView(first.x, first.z, first.heading), 900, () => {
       this.leadIn = false;
-      this.walk = { at: 0, speed: length / seconds, heading: first.heading, hold: 0 };
+      this.pauses = pauses;
+      this.walk = { at: 0, speed: length / seconds, heading: first.heading, hold: 0, next: 0 };
       this.invalidate();
     });
     // After the flight has begun, which ends any preview before this one.
@@ -314,6 +320,11 @@ export class MapEngine {
 
   private walkView(x: number, y: number, heading: number): View {
     return { x, y, dist: this.frame.height < 480 ? 210 : 260, heading, tilt: 58 };
+  }
+
+  private get pausedAt(): number | null {
+    const w = this.walk;
+    return w && w.next < this.pauses.length && w.at >= this.pauses[w.next] * this.routeLength ? w.next : null;
   }
 
   /** A preview is playing, or on its way to the start. */
@@ -375,17 +386,18 @@ export class MapEngine {
     if (this.walk && this.route) {
       const w = this.walk;
       const L = this.route.length;
-      w.at = Math.min(L, w.at + w.speed * dt);
+      if (this.pausedAt !== null && (w.hold += dt) > PAUSE_SECONDS) {
+        w.hold = 0;
+        w.next++;
+      }
+      w.at = Math.min((this.pauses[w.next] ?? 1) * L, w.at + w.speed * dt);
       const p = alongRoute(this.route.path, w.at)!;
       w.heading += turn(w.heading, p.heading) * Math.min(1, dt * 2.4);
       const to = this.walkView(p.x, p.z, w.heading);
       const pull = Math.min(1, dt * 6);
       this.view = { ...to, x: this.view.x + (to.x - this.view.x) * pull, y: this.view.y + (to.y - this.view.y) * pull, dist: this.view.dist + (to.dist - this.view.dist) * pull, tilt: this.view.tilt + (to.tilt - this.view.tilt) * pull };
       moving = true;
-      if (w.at >= L) {
-        w.hold += dt;
-        if (w.hold > 1.3) this.stopWalk();
-      }
+      if (w.at >= L && this.pausedAt === null && (w.hold += dt) > 1.3) this.stopWalk();
     }
     if (this.route && this.reveal < this.route.length) {
       const ms = Math.min(1500, 650 + this.route.length * 0.55);
@@ -393,8 +405,8 @@ export class MapEngine {
       this.reveal = t >= 1 ? Infinity : this.route.length * (1 - Math.pow(1 - t, 2.2));
       moving = true;
     }
-    this.draw(now);
-    this.options.onFrame({ view: this.view, frame: this.frame, lift: this.lift, walkAt: this.walk ? this.walk.at : null, moving });
+    this.draw();
+    this.options.onFrame({ view: this.view, frame: this.frame, lift: this.lift, walkAt: this.walk ? this.walk.at : null, pause: this.pausedAt, moving });
     if (moving || live) {
       this.invalidate();
       this.adapt(gap);
@@ -419,9 +431,8 @@ export class MapEngine {
     return liftFor(metersPerPixel(this.view, this.frame));
   }
 
-  private draw(now: number) {
+  private draw() {
     if (this.lost || !this.meshes.field) return;
-    void now;
     const { gl, view, frame } = this;
     const vp = viewProjection(view, frame);
     const mpp = metersPerPixel(view, frame);

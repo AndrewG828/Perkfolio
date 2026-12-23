@@ -377,8 +377,7 @@ export function moneyText(m: Money): string {
   return symbol ? `${symbol}${n}` : `${m.currency} ${n}`;
 }
 
-/** Whether this lounge takes the cardmember alone (United Club Fly). */
-const noGuests = (o: GuestCostOption) => o.overPaidLimit === 0 && o.freeGuests === 0;
+export const noGuests = (o: GuestCostOption) => o.overPaidLimit === 0 && o.freeGuests === 0;
 
 /** An option's guest cost in a few words: "Free", "$90", "£70", "3 passes", or why it can't be priced. */
 export function costLabel(o: GuestCostOption): string {

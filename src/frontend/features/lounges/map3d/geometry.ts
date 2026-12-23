@@ -550,6 +550,13 @@ export function alongRoute(path: RouteMesh["path"], at: number): { x: number; y:
 
 // --- The airfield -----------------------------------------------------------------------------------------------
 
+const standOf = ([x, y, heading, length]: AirportScene["planes"][number]): Pt[] => {
+  const h = (heading * Math.PI) / 180;
+  const at = (ahead: number, side: number): Pt => [x + Math.sin(h) * ahead + Math.cos(h) * side, y - Math.cos(h) * ahead + Math.sin(h) * side];
+  const [nose, tail, wing] = [28, -length - 10, length / 2 + 10];
+  return [at(nose, -wing), at(nose, wing), at(tail, wing), at(tail, -wing)];
+};
+
 /** Everything flat around the terminals, in the order it's painted. */
 export function airfieldMesh(data: AirportMapData, scene: AirportScene | null): MeshData {
   const m = new MeshBuilder();
@@ -557,6 +564,7 @@ export function airfieldMesh(data: AirportMapData, scene: AirportScene | null): 
     for (const s of shapesOf([unflat(f)])) area(m, s, 0, color);
   };
   for (const f of scene?.aprons ?? []) flat(f, PALETTE.apron);
+  for (const plane of scene?.planes ?? []) area(m, { outer: standOf(plane), holes: [] }, 0, PALETTE.apron);
   // The file says which islands are in which water. (shapesOf would miss one that's cut off where its sea is.)
   for (const rings of scene?.water ?? []) {
     const [outer, ...holes] = rings.map((f) => openRing(unflat(f)));

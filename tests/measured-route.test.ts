@@ -6,7 +6,7 @@ import { airportNav } from "../src/shared/data/airport-nav";
 import { gatePoint, gatesOnWay, isInZone, originGeometry, placeAt, routeGeometry, zoneMarkers, type AirportMapData, type Pt } from "../src/shared/lib/airport-map";
 import { isClosed } from "../src/shared/lib/lounge-access";
 import { loungesAt } from "../src/shared/lib/lounge-directory";
-import { formatWalk, measureRoute, passing, rankMeasured, stepTime, stretchOf, turnFor, type MeasuredRoute } from "../src/shared/lib/measured-route";
+import { formatWalk, measureRoute, passing, pausesOf, rankMeasured, stepTime, stretchOf, turnFor, type MeasuredRoute } from "../src/shared/lib/measured-route";
 import { landsideMode, parseGate, resolveOrigin, routeTo, type Origin } from "../src/shared/lib/wayfinding";
 import { withLounges } from "./lounge-data";
 
@@ -36,6 +36,8 @@ test("closest first: by the walk the map measures, with lounges behind another c
     ["DEN", "B32", "Concourse B"],
     ["SEA", "N10", "North Satellite"],
     ["DFW", "D20", "Terminal D"],
+    ["HKG", "@East", "East Hall"],
+    ["ARN", "F60", "Pier F, past passport control"],
   ];
   for (const [code, gate, where] of found) {
     const [first, ...rest] = ranked(code, gate);
@@ -91,6 +93,14 @@ test("steps name the turn out of your gate and gates on the way, as the concours
       const own = gatesOnWay(data, nav, [z.id]);
       for (const g of own) assert.ok(z.gates.some((r) => r.prefix === parseGate(g.label)?.prefix), `${code}: ${g.label} isn't one of ${z.name}'s gates`);
     }
+  }
+});
+
+test("the first step says which way to turn", () => {
+  for (const [code, gate, id, says] of [["ATL", "T14", "delta-sky-club-atl-t", /^Turn left out of gate T14 and walk to Delta Sky Club/], ["ORD", "B12", "united-club-ord-b18", /^Turn (left|right) out of gate B12 and walk to United Club/]] as const) {
+    const lounge = loungesAt(code).find((l) => l.id === id);
+    assert.ok(lounge, id);
+    assert.match(measureRoute(mapOf(code), airportNav[code], at(code, gate), lounge)!.steps[0].text, says);
   }
 });
 
@@ -327,4 +337,7 @@ test("every step has its place on the map: its own stretch, or the spot between 
   assert.deepEqual(stretchOf(steps, 4), [1, 1], "after the last one");
   assert.deepEqual(stretchOf([{}, { span: [0, 1] }], 0), [0, 0], "before the first one");
   assert.equal(stretchOf([{}, {}], 1), null, "no way drawn");
+  assert.deepEqual(pausesOf(steps).map((p) => p.step), steps.flatMap((s, i) => (s.span ? [] : [i])), "the preview stops at each of them");
+  assert.deepEqual(pausesOf([{}, { span: [0, 0.6] }, {}, {}, { span: [0.6, 1] }]), [{ step: 0, at: 0 }, { step: 2, at: 0.6 }, { step: 3, at: 0.6 }]);
+  assert.deepEqual(pausesOf([{}, {}]), []);
 });

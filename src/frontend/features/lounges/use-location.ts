@@ -20,6 +20,7 @@ export interface Spot {
 
 /** Phones are rarely sure to better than this indoors; past it, a guess would send people the wrong way. */
 const TOO_VAGUE = 250;
+const NEARBY = 4_000;
 
 const far = (km: number, miles: boolean) => `${Math.max(1, Math.round(miles ? kmToMiles(km) : km)).toLocaleString("en-US")} ${miles ? "mi" : "km"}`;
 
@@ -61,9 +62,9 @@ export function useLocation(code: string, data: AirportMapData | null | undefine
         if (mine !== asked.current) return;
         const at = projector(code)({ lat: coords.latitude, lon: coords.longitude });
         const place = placeAt(data, nav, at, Math.min(150, Math.max(60, coords.accuracy)));
-        const away = haversineKm({ lat: coords.latitude, lon: coords.longitude }, airportGeo[code]);
-        if (!place) return fail(away > 4 ? `You're about ${far(away, miles)} from ${code}.` : `You don't look to be inside a terminal at ${code} yet.`);
-        if (coords.accuracy > TOO_VAGUE) return fail("Your location is too rough in here to go by.");
+        const away = haversineKm({ lat: coords.latitude, lon: coords.longitude }, airportGeo[code]) * 1000;
+        if (coords.accuracy > TOO_VAGUE && away <= coords.accuracy + NEARBY) return fail("Your location is too rough in here to go by.");
+        if (!place) return fail(away > NEARBY ? `You're about ${far(away / 1000, miles)} from ${code}.` : `You don't look to be inside a terminal at ${code} yet.`);
         setBusy(false);
         found.current({ ...place, source: "phone" });
       },

@@ -150,7 +150,7 @@ export const lounges: Lounge[] = [
   lounge("capital-one-las-d", "Capital One Lounge", "capital-one", "LAS", "Terminal 1, Concourse D", "Concourse D atrium, 2nd level, near gate D50"),
   lounge("capital-one-jfk-t4", "Capital One Lounge", "capital-one", "JFK", "Terminal 4", "Level 3, south side of the retail hall, toward the B gates", "Flagship location; opened June 19, 2025; open 24 hours"),
   lounge("capital-one-landing-dca-t2", "Capital One Landing", "capital-one", "DCA", "Terminal 2", "In National Hall, just before Concourse D", "First Capital One Landing (opened Nov 2024); dining-focused concept with José Andrés Group"),
-  lounge("capital-one-landing-lga-b", "Capital One Landing", "capital-one", "LGA", "Terminal B", "Level 4, at the start of the bridge to the Western Concourse", "Opened Feb 18, 2026; 12,500 sq ft flagship Landing with José Andrés Group. A Capital One Lounge at CLT is announced but not yet open"),
+  lounge("capital-one-landing-lga-b", "Capital One Landing", "capital-one", "LGA", "Terminal B", "Level 4, at the start of the bridge to the Western Concourse", "Opened Feb 18, 2026; 12,500 sq ft flagship Landing with José Andrés Group"),
 
   // ---------------------------------------------------------------------------
   // Chase Sapphire Lounges by The Club
@@ -207,7 +207,7 @@ export const lounges: Lounge[] = [
   lounge("delta-sky-club-mia-h", "Delta Sky Club", "delta-sky-club", "MIA", "Concourse H", "Airside in the H–J connector, left of the Concourse H security checkpoint"),
   lounge("delta-sky-club-aus", "Delta Sky Club", "delta-sky-club", "AUS", "Barbara Jordan Terminal", "Mezzanine level, near gate 4"),
   lounge("delta-sky-club-den-a", "Delta Sky Club", "delta-sky-club", "DEN", "Concourse A", "Center core of Concourse A, 4th floor; reached directly via the pedestrian bridge (A Bridge) from security", "Reopened March 4, 2026 at ~13,000 sq ft (nearly 3x larger)"),
-  lounge("delta-sky-club-phl-de", "Delta Sky Club", "delta-sky-club", "PHL", "Terminals D/E", "D/E connector, level 2, near the Terminal D exit", "Renovated Feb 2026; capacity doubled to 140+ seats. Note: Delta has no airport Sky Club at LAS yet (planned ~2029)"),
+  lounge("delta-sky-club-phl-de", "Delta Sky Club", "delta-sky-club", "PHL", "Terminals D/E", "D/E connector, level 2, near the Terminal D exit", "Renovated Feb 2026; capacity doubled to 140+ seats"),
   lounge("delta-sky-club-clt-a", "Delta Sky Club", "delta-sky-club", "CLT", "Concourse A", "Mezzanine level, near gate A32"),
   lounge("delta-sky-club-cvg-b", "Delta Sky Club", "delta-sky-club", "CVG", "Concourse B", "Level 3, near gate B14"),
   lounge("delta-sky-club-dfw-e", "Delta Sky Club", "delta-sky-club", "DFW", "Terminal E", "Between gates E10 and E11"),

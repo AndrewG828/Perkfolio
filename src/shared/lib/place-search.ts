@@ -2,7 +2,7 @@ import type { Lounge } from "@/shared/data/types";
 import type { AirportNav, NavZone } from "@/shared/data/airport-nav";
 import { gateOf } from "./lounge-directory";
 import { clean, isSmall, isType, nameWords, readName, readPlace, withoutGates, type Here, type Name, type Thing, type Word } from "./place-words";
-import { parseGate, resolveOrigin, zoneForLounge, zonesForGate, type OriginResult, type ParsedGate } from "./wayfinding";
+import { isBeforeSecurity, parseGate, resolveOrigin, zoneForLounge, zonesForGate, type OriginResult, type ParsedGate } from "./wayfinding";
 
 /**
  * "Where are you?" in the traveler's own words: "Terminal 4", "T4", "gate B22", "concourse c near gate 12", "TBIT",
@@ -273,14 +273,14 @@ function zonesForParts(nav: AirportNav, typed: readonly Thing[]): Fit[] {
  * Where you are when you're before security at a zone: the one with its checkpoint, or null (Concourse A of JFK's
  * Terminal 4 has none). In a public building (Singapore's Jewel) you always are.
  */
-const checkpointZone = (nav: AirportNav, zone: NavZone): NavZone | null => {
+export const checkpointZone = (nav: AirportNav, zone: NavZone): NavZone | null => {
   if (zone.checkpoint || zone.outside) return zone;
   const near = nav.links.filter((l) => l.a === zone.id || l.b === zone.id).map((l) => nav.zones.find((z) => z.id === (l.a === zone.id ? l.b : l.a)));
   return near.find((z) => z?.checkpoint) ?? null;
 };
 
 const zonePlace = (z: NavZone, score = 1): PlaceMatch =>
-  z.outside
+  isBeforeSecurity(z)
     ? { ...landsidePlace(z, score), title: z.name, detail: "Before security" }
     : { value: `@${z.id}`, kind: "zone", title: z.name, detail: gateRange(z), zone: z.id, score };
 

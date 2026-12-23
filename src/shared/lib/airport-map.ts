@@ -114,7 +114,7 @@ const namesMatch = (z: string, t: string) =>
  * building (the "Terminal 3, Haneda Airport Garden" of its lounge) isn't the terminal it's joined to.
  */
 function namedLike(zone: NavZone, terminalName: string): boolean {
-  const names = [zone.name, ...((!zone.outside && zone.terminals) || [])].map(norm).filter(Boolean);
+  const names = [zone.name, ...((!zone.outside && zone.terminals) || []), ...(zone.buildings ?? [])].map(norm).filter(Boolean);
   return nameParts(terminalName)
     .map(norm)
     .filter(Boolean)
@@ -539,8 +539,7 @@ function* buildIndex(data: AirportMapData, nav: AirportNav): Generator<void, Zon
   const stacked = (a: number, b: number) => {
     const [na, nb] = [gatesOf[a].length, gatesOf[b].length];
     if (na >= SHARED_GATES && nb >= SHARED_GATES) return Math.max(beside(a, b), beside(b, a)) >= 0.5;
-    // The same buildings, and nothing on the map to divide them by (Mumbai's Terminal 2, Paris's Terminal 1).
-    return !na && !nb && Boolean(zones[a].gates?.length && zones[b].gates?.length && buildings[a].length) && String(buildings[a]) === String(buildings[b]);
+    return !(na && nb) && Boolean(zones[a].gates?.length && zones[b].gates?.length && buildings[a].length) && String(buildings[a]) === String(buildings[b]);
   };
   const level = zones.map((_, a) => zones.reduce((m, _z, b) => (a !== b && stacked(a, b) ? m | bit(b) : m), bit(a)));
   /** The zones a cell with this label is in: its own, and those above or below it. */
@@ -585,7 +584,7 @@ function* buildIndex(data: AirportMapData, nav: AirportNav): Generator<void, Zon
   for (let i = 0; i < n; i++) {
     const m = inZone[i];
     if (!m || !g.walk[i]) continue;
-    if ((m & (m - 1)) === 0 && (!byGateOf[i] || byGateOf[i] & m) && !zones[firstZone(m)].outside) seeds.push({ cell: i, label: firstZone(m) });
+    if ((m & ~level[firstZone(m)]) === 0 && (!byGateOf[i] || byGateOf[i] & m) && !zones[firstZone(m)].outside) seeds.push({ cell: i, label: firstZone(m) });
     for (let k = 0; k < zones.length; k++) if (m & bit(k)) own[k].push(i);
   }
   /** Zones joined to zone k by any link (walkway, train, bus) that have gates on the map. */
@@ -658,9 +657,10 @@ function* buildIndex(data: AirportMapData, nav: AirportNav): Generator<void, Zon
     return cellCenter(g, best);
   };
   yield;
+  const floorOf = zones.map((_, k) => (gateCells[k].length ? k : zones.findIndex((_z, j) => gateCells[j].length > 0 && (level[k] >> j) & 1)));
   const anchors: (Pt | null)[] = [];
   for (let k = 0; k < zones.length; k++) {
-    anchors.push(gateCells[k].length ? null : yield* gatelessAnchor(k));
+    anchors.push(floorOf[k] >= 0 ? null : yield* gatelessAnchor(k));
     if (anchors[k]) yield;
   }
   anchors.forEach((a, k) => a && !zones[k].outside && seeds.push({ cell: cellAt(g, a), label: k }));
@@ -717,6 +717,7 @@ function* buildIndex(data: AirportMapData, nav: AirportNav): Generator<void, Zon
     anchors[k] = cellCenter(g, nudgeCell(g, best, 6, 25, (i) => label[i] >= 0 && zonesOf[label[i]].includes(k)));
     yield;
   }
+  floorOf.forEach((j, k) => j >= 0 && (anchors[k] = anchors[j]));
 
   // Doors: where two zones' cells touch, at the point nearest both zones' seeds (the narrowest gap between them),
   // moved to the roomiest spot of the passage nearby.
@@ -1015,10 +1016,10 @@ function betweenZones(ix: ZoneIndex, k: number, a: string, b: string): Pt | null
 function wayInto(ix: ZoneIndex, k: number, name: string): Pt | null {
   const zone = ix.byId.get(name);
   if (zone === undefined) return null;
-  if (zone !== k) return ix.doors.get(pairKey(zone, k)) ?? null;
-  const next = ix.zones.flatMap(({ zone: z }, j) => ((ix.walkLinks[k] >> j) & 1 && ix.doors.has(pairKey(j, k)) ? [{ j, open: Boolean(z.checkpoint) }] : []));
+  if (!((ix.level[k] >> zone) & 1)) return ix.doors.get(pairKey(zone, k)) ?? null;
+  const next = ix.zones.flatMap(({ zone: z }, j) => ((ix.walkLinks[zone] >> j) & 1 && ix.doors.has(pairKey(j, zone)) ? [{ j, open: Boolean(z.checkpoint) }] : []));
   const from = next.find((x) => x.open) ?? next[0];
-  return from ? ix.doors.get(pairKey(from.j, k))! : null;
+  return from ? ix.doors.get(pairKey(from.j, zone))! : null;
 }
 
 /**
