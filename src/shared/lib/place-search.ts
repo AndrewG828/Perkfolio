@@ -1,7 +1,20 @@
 import type { Lounge } from "@/shared/data/types";
 import type { AirportNav, NavZone } from "@/shared/data/airport-nav";
 import { gateOf } from "./lounge-directory";
-import { clean, isSmall, isType, nameWords, readName, readPlace, withoutGates, type Here, type Name, type Thing, type Word } from "./place-words";
+import {
+  clean,
+  isFiller,
+  isTypeWord,
+  nameWords,
+  readName,
+  readPlace,
+  withoutGateRange,
+  wordSet,
+  type AirportVocabulary,
+  type Name,
+  type Thing,
+  type Word,
+} from "./place-words";
 import { isBeforeSecurity, parseGate, resolveOrigin, zoneForLounge, zonesForGate, type OriginResult, type ParsedGate } from "./wayfinding";
 
 export interface PlaceMatch {
@@ -14,205 +27,249 @@ export interface PlaceMatch {
   isOther?: boolean;
 }
 
+const CLEAR_LEAD = 3;
+const TOO_CLOSE_TO_CALL = 1;
+const FIT = {
+  nameWithItsType: 10,
+  nameWithoutType: 8,
+  nameWithAnotherType: 6,
+  nameMaybeOfAnotherPlace: 3,
+  letterOfItsGates: 6,
+  word: 6,
+  startOfWord: 5,
+  typeWord: 2,
+};
+const WHOLE_NAME_BONUS = CLEAR_LEAD;
+const MISSING_WORD_PENALTY = 4;
+const NOT_A_SATELLITE_PENALTY = 8;
+const UNSAID_SATELLITE_PENALTY = 6;
 const GATE = 24;
-const EITHER = 8;
-const BARE_NUMBER = 8;
-const NUMBER_FIRST = 10;
+const FITS_ONE_PART = 8;
+const TERMINAL_BY_NUMBER_ALONE = FIT.nameWithoutType + WHOLE_NAME_BONUS;
+const GATE_BY_NUMBER_ALONE = TERMINAL_BY_NUMBER_ALONE - CLEAR_LEAD;
+const GATE_BY_NUMBER_THEN_LETTER = TERMINAL_BY_NUMBER_ALONE - TOO_CLOSE_TO_CALL;
+const BEFORE_SECURITY = 20;
+const BEFORE_ANY_CHECKPOINT = 12;
+const LOUNGE_WHEN_NOT_SAID = 4;
 
-const KINDS = new Set(["terminal", "concourse", "pier", "hall"]);
+const GENERIC_WORDS = new Set(["terminal", "concourse", "pier", "hall"]);
 
 interface ZoneName {
   names: Name[];
   words: string[];
-  loose: boolean;
+  mayNameAnotherPlace: boolean;
 }
-const isLoose = (text: string, { names, words }: { names: Name[]; words: string[] }) =>
-  /\w\/\w/.test(text) || (names.some((x) => x.type === null) && words.some((w) => !KINDS.has(w)));
 
-const bothWays = (text: string) => (text.includes(" (") ? [text, text.replace(/ \(.*\)/, "")] : [text]);
+function mayNameAnotherPlace(text: string): boolean {
+  const { names, words } = readName(text);
+  const listsSeveralLetters = /\w\/\w/.test(text);
+  const isLetteredBuilding = names.some((n) => n.type === null) && words.some((w) => !GENERIC_WORDS.has(w));
+  return listsSeveralLetters || isLetteredBuilding;
+}
+
+const withAndWithoutParentheses = (text: string) => (text.includes(" (") ? [text, text.replace(/ \(.*\)/, "")] : [text]);
 
 const zoneNames = new WeakMap<NavZone, ZoneName[]>();
 function namesOf(z: NavZone): ZoneName[] {
   let names = zoneNames.get(z);
   if (!names) {
-    const own = [z.name, ...(z.aliases ?? [])].flatMap(bothWays);
-    const others = (z.terminals ?? []).flatMap(bothWays).filter((n) => !own.includes(n));
+    const own = [z.name, ...(z.aliases ?? [])].flatMap(withAndWithoutParentheses);
+    const inLoungeData = (z.terminals ?? []).flatMap(withAndWithoutParentheses).filter((n) => !own.includes(n));
     names = [
-      ...own.map((n) => ({ ...readName(n), loose: false })),
-      ...others.map((n) => ({ ...readName(n), loose: isLoose(n, readName(n)) })),
+      ...own.map((n) => ({ ...readName(n), mayNameAnotherPlace: false })),
+      ...inLoungeData.map((n) => ({ ...readName(n), mayNameAnotherPlace: mayNameAnotherPlace(n) })),
     ];
     zoneNames.set(z, names);
   }
   return names;
 }
 
-const tellingWords = (text: string) => nameWords(text).filter((w) => !isSmall(w) && !isType(w));
-const loungeName = (l: Lounge) => tellingWords(l.name.replace(/\(gate \w+\)/i, "").replace(new RegExp(` ${l.airportCode}$`), ""));
+const tellingWords = (text: string) => nameWords(text).filter((w) => !isFiller(w) && !isTypeWord(w));
+
+function loungeNameWords(l: Lounge): string[] {
+  const airportCodeAtEnd = new RegExp(` ${l.airportCode}$`);
+  return tellingWords(l.name.replace(/\(gate \w+\)/i, "").replace(airportCodeAtEnd, ""));
+}
+
 function loungeWords(l: Lounge): string[] {
-  const words = [...loungeName(l), ...tellingWords(l.network === "centurion" ? "amex" : l.network.replace("-international", ""))];
+  const network = l.network === "centurion" ? "amex" : l.network.replace("-international", "");
+  const words = [...loungeNameWords(l), ...tellingWords(network)];
   return words.includes("theclub") ? [...words, "club"] : words;
 }
 
-function hallsOf(z: NavZone): string[] {
-  const names = namesOf(z).flatMap((n) => (n.loose ? [] : n.names.map((x) => x.des)));
-  const letters = names.filter((des) => /^[a-z]$/.test(des));
-  return names.filter((des) => /^\d$/.test(des)).flatMap((number) => letters.map((letter) => number + letter));
+function terminalHallPairs(z: NavZone): string[] {
+  const designators = namesOf(z).flatMap((n) => (n.mayNameAnotherPlace ? [] : n.names.map((x) => x.designator)));
+  const halls = designators.filter((d) => /^[a-z]$/.test(d));
+  const terminals = designators.filter((d) => /^\d$/.test(d));
+  return terminals.flatMap((terminal) => halls.map((hall) => terminal + hall));
 }
 
-function hereAt(nav: AirportNav, lounges: readonly Lounge[]): Here {
-  const all = nav.zones.flatMap(namesOf);
-  const written = nav.zones.flatMap((z) => [z.name, ...(z.aliases ?? [])].map(nameWords));
-  const letterIds = nav.zones.map((z) => z.id.toLowerCase()).filter((id) => /^[a-z]$/.test(id));
+function vocabularyAt(nav: AirportNav, lounges: readonly Lounge[]): AirportVocabulary {
+  const names = nav.zones.flatMap(namesOf);
+  const ownNames = nav.zones.flatMap((z) => [z.name, ...(z.aliases ?? [])].map(nameWords));
+  const oneLetterIds = nav.zones.map((z) => z.id.toLowerCase()).filter((id) => /^[a-z]$/.test(id));
   return {
-    names: new Set([...all.flatMap((n) => n.names.map((x) => x.des)), ...letterIds]),
-    halls: new Set(nav.zones.flatMap(hallsOf)),
-    prefixes: new Set(nav.zones.flatMap((z) => (z.gates ?? []).map((r) => r.prefix.toLowerCase()))),
-    hasGate: (number) => nav.zones.some((z) => gatesIn(nav, z, number, true).length > 0),
-    words: new Set(all.flatMap((n) => n.words)),
-    afterA: new Set(written.flatMap((words) => words.filter((_, i) => words[i - 1] === "a"))),
-    lounges: new Set(lounges.flatMap(loungeWords)),
-    code: lounges[0]?.airportCode.toLowerCase(),
+    designators: new Set([...names.flatMap((n) => n.names.map((x) => x.designator)), ...oneLetterIds]),
+    terminalHallPairs: new Set(nav.zones.flatMap(terminalHallPairs)),
+    gatePrefixes: new Set(nav.zones.flatMap((z) => (z.gates ?? []).map((r) => r.prefix.toLowerCase()))),
+    hasGateNumber: (number) => nav.zones.some((z) => gatesIn(nav, z, number, true).length > 0),
+    placeWords: new Set(names.flatMap((n) => n.words)),
+    wordsAfterA: new Set(ownNames.flatMap((words) => words.filter((_, i) => words[i - 1] === "a"))),
+    loungeWords: new Set(lounges.flatMap(loungeWords)),
+    airportCode: lounges[0]?.airportCode.toLowerCase(),
   };
 }
 
-const DESCRIBING = new Set("satellite north south east west main central international domestic national schengen nonschengen great head new building".split(" "));
-const VAGUE = [...DESCRIBING, ...KINDS].filter((w) => w !== "satellite");
+const DESCRIBING = wordSet("satellite north south east west main central international domestic national schengen nonschengen great head new building");
+const TOO_VAGUE_ALONE = [...DESCRIBING, ...GENERIC_WORDS].filter((w) => w !== "satellite");
 
-const isOneOf = (words: Iterable<string>, { word, last }: Word) =>
-  [...words].some((w) => w === word || (word.length >= (last ? 3 : 4) && !DESCRIBING.has(word) && w.startsWith(word)));
-const isInPlaces = (here: Here, t: Thing) => t.kind !== "word" || isType(t.word) || isOneOf(here.words, t);
-const isInLounges = (here: Here, t: Thing) => t.kind === "word" && isOneOf(here.lounges, t);
+function isOrStartsOneOf(words: Iterable<string>, { word, mayBeUnfinished }: Word): boolean {
+  const mayStartOne = word.length >= (mayBeUnfinished ? 3 : 4) && !DESCRIBING.has(word);
+  return [...words].some((w) => w === word || (mayStartOne && w.startsWith(word)));
+}
+const isInPlaceNames = (here: AirportVocabulary, t: Thing) => t.kind !== "word" || isTypeWord(t.word) || isOrStartsOneOf(here.placeWords, t);
+const isInLoungeNames = (here: AirportVocabulary, t: Thing) => t.kind === "word" && isOrStartsOneOf(here.loungeWords, t);
 
 export function knowsWords(nav: AirportNav, text: string, lounges: readonly Lounge[] = []): boolean {
-  const here = hereAt(nav, lounges);
-  return readPlace(text, here).things.every((t) => isInPlaces(here, t) || isInLounges(here, t));
+  const here = vocabularyAt(nav, lounges);
+  return readPlace(text, here).things.every((t) => isInPlaceNames(here, t) || isInLoungeNames(here, t));
 }
 
 const says = (t: Thing, word: string) => (t.kind === "word" ? t.word : t.kind === "name" ? t.type : null) === word;
-const isKind = (t: Thing) => t.kind === "word" && (KINDS.has(t.word) || (isType(t.word) && t.word !== "satellite"));
+const isGeneric = (t: Thing) => t.kind === "word" && (GENERIC_WORDS.has(t.word) || (isTypeWord(t.word) && t.word !== "satellite"));
 const isDescribing = (t: Thing) => t.kind === "word" && DESCRIBING.has(t.word);
+const isTooVagueAlone = (t: Thing) => t.kind === "word" && TOO_VAGUE_ALONE.some((w) => w === t.word || (t.mayBeUnfinished && w.startsWith(t.word)));
 
-const sameType = (n: ZoneName, x: Name, t: Name) =>
-  x.type === null || t.type === null || x.type === t.type || (t.type === "satellite" && n.words.includes("satellite"));
+const isSameType = (zoneName: ZoneName, ours: Name, typed: Name) =>
+  ours.type === null || typed.type === null || ours.type === typed.type || (typed.type === "satellite" && zoneName.words.includes("satellite"));
 
-function fitOf(n: ZoneName, x: Name, t: Name): number {
-  if (n.loose) return 3;
-  if (sameType(n, x, t)) return t.type ? 10 : 8;
-  return t.type === "satellite" && x.type === "terminal" && /^\d$/.test(t.des) ? 0 : 6;
+function fitOf(zoneName: ZoneName, ours: Name, typed: Name): number {
+  if (zoneName.mayNameAnotherPlace) return FIT.nameMaybeOfAnotherPlace;
+  if (isSameType(zoneName, ours, typed)) return typed.type ? FIT.nameWithItsType : FIT.nameWithoutType;
+  const isSatelliteNotTerminal = typed.type === "satellite" && ours.type === "terminal" && /^\d$/.test(typed.designator);
+  return isSatelliteNotTerminal ? 0 : FIT.nameWithAnotherType;
 }
 
-function nameFit(z: NavZone, t: Name): number {
-  const fits = namesOf(z).flatMap((n) => n.names.filter((x) => x.des === t.des).map((x) => fitOf(n, x, t)));
-  const byLetter = /^[a-z]/.test(t.des) && (z.id.toLowerCase() === t.des || (z.gates ?? []).some((r) => r.prefix.toLowerCase() === t.des));
-  return Math.max(byLetter ? 6 : 0, ...fits);
+function nameFit(z: NavZone, typed: Name): number {
+  const fits = namesOf(z).flatMap((zoneName) =>
+    zoneName.names.filter((ours) => ours.designator === typed.designator).map((ours) => fitOf(zoneName, ours, typed)),
+  );
+  const letters = [z.id, ...(z.gates ?? []).map((r) => r.prefix)].map((letter) => letter.toLowerCase());
+  const isItsLetter = /^[a-z]/.test(typed.designator) && letters.includes(typed.designator);
+  return Math.max(isItsLetter ? FIT.letterOfItsGates : 0, ...fits);
 }
 
-function wordFit(z: NavZone, t: Word): number {
+function wordFit(z: NavZone, typed: Word): number {
   const names = namesOf(z);
   const words = names.flatMap((n) => n.words);
-  if (isType(t.word) || KINDS.has(t.word)) return words.includes(t.word) || names.some((n) => n.names.some((x) => x.type === t.word)) ? 2 : 0;
-  return words.includes(t.word) ? 6 : isOneOf(words, t) ? 5 : 0;
+  if (isTypeWord(typed.word) || GENERIC_WORDS.has(typed.word)) {
+    const isItsType = words.includes(typed.word) || names.some((n) => n.names.some((x) => x.type === typed.word));
+    return isItsType ? FIT.typeWord : 0;
+  }
+  if (words.includes(typed.word)) return FIT.word;
+  return isOrStartsOneOf(words, typed) ? FIT.startOfWord : 0;
 }
 
-const isWhole = (z: NavZone, typed: readonly Thing[]) =>
+const isNamedInFull = (z: NavZone, typed: readonly Thing[]) =>
   namesOf(z).some((n) => {
-    const words = n.words.filter((w) => !KINDS.has(w));
+    const words = n.words.filter((w) => !GENERIC_WORDS.has(w));
     return (
-      !n.loose &&
+      !n.mayNameAnotherPlace &&
       n.names.length + words.length > 0 &&
-      n.names.every((x) => typed.some((t) => t.kind === "name" && t.des === x.des && sameType(n, x, t))) &&
+      n.names.every((x) => typed.some((t) => t.kind === "name" && t.designator === x.designator && isSameType(n, x, t))) &&
       words.every((w) => typed.some((t) => t.kind === "word" && t.word === w))
     );
   });
 
-const missing = (z: NavZone, t: Thing) => (says(t, "satellite") && z.checkpoint ? 8 : 4);
-
 function zoneScore(z: NavZone, typed: readonly Thing[]): number | null {
-  const isNamed = typed.some((t) => t.kind === "name");
-  const whole = isWhole(z, typed);
-  let score = whole ? 3 : 0;
+  const hasName = typed.some((t) => t.kind === "name");
+  const isInFull = isNamedInFull(z, typed);
+  let score = isInFull ? WHOLE_NAME_BONUS : 0;
   for (const t of typed) {
     if (t.kind === "gate") continue;
     const fit = t.kind === "name" ? nameFit(z, t) : wordFit(z, t);
+    const isNoSatellite = says(t, "satellite") && z.checkpoint;
     if (fit) score += fit;
-    else if ((isNamed || whole) && isDescribing(t)) score -= missing(z, t);
-    else if (!isKind(t)) return null;
+    else if ((hasName || isInFull) && isDescribing(t)) score -= isNoSatellite ? NOT_A_SATELLITE_PENALTY : MISSING_WORD_PENALTY;
+    else if (!isGeneric(t)) return null;
   }
-  if (isNamed && namesOf(z).some((n) => n.words.includes("satellite")) && !typed.some((t) => says(t, "satellite"))) score -= 6;
-  return isNamed ? Math.max(1, score) : score > 0 ? score : null;
+  const isUnsaidSatellite = namesOf(z).some((n) => n.words.includes("satellite")) && !typed.some((t) => says(t, "satellite"));
+  if (hasName && isUnsaidSatellite) score -= UNSAID_SATELLITE_PENALTY;
+  return hasName ? Math.max(1, score) : score > 0 ? score : null;
 }
 
-function lettersFor(z: NavZone, number: string, typed: readonly Thing[]): string[] {
-  const letters = (z.gates ?? []).filter((r) => number.length < 3 || r.to !== undefined).map((r) => r.prefix);
-  const named = letters.filter((p) => typed.some((t) => t.kind === "name" && t.des === p.toLowerCase()));
+function lettersLeftOut(z: NavZone, number: string, typed: readonly Thing[]): string[] {
+  const mayBeFlightNumber = number.length > 2;
+  const letters = (z.gates ?? []).filter((r) => !mayBeFlightNumber || r.to !== undefined).map((r) => r.prefix);
+  const named = letters.filter((letter) => typed.some((t) => t.kind === "name" && t.designator === letter.toLowerCase()));
   return [...new Set(named.length ? named : letters)];
 }
 
-function gatesIn(nav: AirportNav, z: NavZone, label: string, lettered: boolean, typed: readonly Thing[] = []): ParsedGate[] {
-  const [, prefix, number, after] = /^([a-z]{0,2})(\d{1,3})([a-z]?)$/.exec(label) ?? [];
-  const here = (letters: string[]) => letters.flatMap((l) => parseGate(`${l}${number}`) ?? []).filter((g) => zonesForGate(nav, g).includes(z));
-  if (prefix) return here([prefix]);
-  if (lettered) return here(lettersFor(z, number, typed));
-  const turned = here([after]);
-  return turned.length ? turned : here([""]);
+function gatesIn(nav: AirportNav, z: NavZone, label: string, isLetterLeftOut: boolean, typed: readonly Thing[] = []): ParsedGate[] {
+  const [, prefix, number, letterAfter] = /^([a-z]{0,2})(\d{1,3})([a-z]?)$/.exec(label) ?? [];
+  const lettered = (letters: string[]) => letters.flatMap((l) => parseGate(`${l}${number}`) ?? []).filter((g) => zonesForGate(nav, g).includes(z));
+  if (prefix) return lettered([prefix]);
+  if (isLetterLeftOut) return lettered(lettersLeftOut(z, number, typed));
+  const turnedRound = lettered([letterAfter]);
+  return turnedRound.length ? turnedRound : lettered([""]);
 }
 
-const isVague = (t: Thing) => t.kind === "word" && VAGUE.some((w) => w === t.word || (t.last && w.startsWith(t.word)));
-
-interface Fit {
+interface ZoneFit {
   zone: NavZone;
   score: number;
   gates: ParsedGate[];
   isOther?: boolean;
 }
 
-function zonesFor(nav: AirportNav, typed: readonly Thing[]): Fit[] {
+function zonesFittingAll(nav: AirportNav, labels: readonly string[], rest: readonly Thing[], isLetterLeftOut: boolean): ZoneFit[] {
+  const letteredLabel = labels.findIndex((label) => /^[a-z]/.test(label));
+  return nav.zones.flatMap((zone): ZoneFit[] => {
+    const score = rest.length ? zoneScore(zone, rest) : 0;
+    const gates = labels.map((label) => gatesIn(nav, zone, label, isLetterLeftOut, rest));
+    if (score === null || gates.some((g) => !g.length)) return [];
+    return [{ zone, score: score + (labels.length ? GATE : 0), gates: gates[letteredLabel] ?? gates[0] ?? [] }];
+  });
+}
+
+function zonesFor(nav: AirportNav, typed: readonly Thing[]): ZoneFit[] {
   if (!typed.length) return [];
   const labels = typed.flatMap((t) => (t.kind === "gate" ? [t.label] : []));
   const rest = typed.filter((t) => t.kind !== "gate");
-  for (const lettered of labels.length ? [false, true] : [false]) {
-    const found = nav.zones.flatMap((zone): Fit[] => {
-      const score = rest.length ? zoneScore(zone, rest) : 0;
-      const gates = labels.map((label) => gatesIn(nav, zone, label, lettered, rest));
-      if (score === null || gates.some((g) => !g.length)) return [];
-      const inFull = gates[labels.findIndex((label) => /^[a-z]/.test(label))];
-      return [{ zone, score: score + (labels.length ? GATE : 0), gates: inFull ?? gates[0] ?? [] }];
-    });
-    if (!found.length) continue;
-    const isSure = found.length > 1 || isWhole(found[0].zone, typed) || !typed.every(isVague);
-    return isSure ? found : withTheRest(nav, found[0]);
-  }
-  return zonesForParts(nav, typed);
+  const asTyped = zonesFittingAll(nav, labels, rest, false);
+  const found = asTyped.length || !labels.length ? asTyped : zonesFittingAll(nav, labels, rest, true);
+  if (!found.length) return zonesForEachPart(nav, typed);
+  const isSure = found.length > 1 || isNamedInFull(found[0].zone, typed) || !typed.every(isTooVagueAlone);
+  return isSure ? found : withOthersJustBelow(nav, found[0]);
 }
 
-function withTheRest(nav: AirportNav, found: Fit): Fit[] {
+function withOthersJustBelow(nav: AirportNav, found: ZoneFit): ZoneFit[] {
   const others = nav.zones.filter((zone) => zone !== found.zone);
-  return [found, ...others.map((zone) => ({ zone, score: found.score - 1, gates: [], isOther: true }))];
+  return [found, ...others.map((zone) => ({ zone, score: found.score - TOO_CLOSE_TO_CALL, gates: [], isOther: true }))];
 }
 
-const zonesWithGate = (nav: AirportNav, label: string): Fit[] =>
-  nav.zones.map((zone) => ({ zone, score: EITHER, gates: gatesIn(nav, zone, label, false) })).filter((f) => f.gates.length);
+const zonesWithGate = (nav: AirportNav, label: string): ZoneFit[] =>
+  nav.zones.map((zone) => ({ zone, score: FITS_ONE_PART, gates: gatesIn(nav, zone, label, false) })).filter((f) => f.gates.length);
 
-function zonesForParts(nav: AirportNav, typed: readonly Thing[]): Fit[] {
+function zonesForEachPart(nav: AirportNav, typed: readonly Thing[]): ZoneFit[] {
   const isAtGate = typed.some((t) => t.kind === "gate" && zonesWithGate(nav, t.label).length > 0);
   const isOnlyWords = typed.every((t) => t.kind === "word");
-  const found = typed.flatMap((t): Fit[] => {
+  const found = typed.flatMap((t): ZoneFit[] => {
     if (t.kind === "gate") return zonesWithGate(nav, t.label);
-    if (isKind(t) || (isDescribing(t) && !isOnlyWords)) return [];
+    if (isGeneric(t) || (isDescribing(t) && !isOnlyWords)) return [];
     const fits = nav.zones.map((zone) => ({ zone, score: zoneScore(zone, [t]) ?? 0 })).filter((f) => f.score);
     const best = Math.max(...fits.map((f) => f.score));
-    const near = fits.filter((f) => f.score >= best - 3).sort((a, b) => b.score - a.score);
-    if (isAtGate && near.every(({ zone }) => !zone.gates?.length)) return [];
-    return near.map(({ zone }) => ({ zone, score: EITHER, gates: [] }));
+    const near = fits.filter((f) => f.score >= best - CLEAR_LEAD).sort((a, b) => b.score - a.score);
+    const isWhatGateIsNear = isAtGate && near.every(({ zone }) => !zone.gates?.length);
+    return isWhatGateIsNear ? [] : near.map(({ zone }) => ({ zone, score: FITS_ONE_PART, gates: [] }));
   });
-  const isNowhere = typed.some((t) => t.kind === "name" && !nav.zones.some((z) => nameFit(z, t)));
-  return isNowhere && found.length === 1 ? withTheRest(nav, found[0]) : found;
+  const namesUnknownPlace = typed.some((t) => t.kind === "name" && !nav.zones.some((z) => nameFit(z, t)));
+  return namesUnknownPlace && found.length === 1 ? withOthersJustBelow(nav, found[0]) : found;
 }
 
 export const checkpointZone = (nav: AirportNav, zone: NavZone): NavZone | null => {
   if (zone.checkpoint || zone.landsideOf) return zone;
-  const near = nav.links.filter((l) => l.a === zone.id || l.b === zone.id).map((l) => nav.zones.find((z) => z.id === (l.a === zone.id ? l.b : l.a)));
-  return near.find((z) => z?.checkpoint) ?? null;
+  const linked = nav.links.filter((l) => l.a === zone.id || l.b === zone.id).map((l) => nav.zones.find((z) => z.id === (l.a === zone.id ? l.b : l.a)));
+  return linked.find((z) => z?.checkpoint) ?? null;
 };
 
 const zonePlace = (z: NavZone, score = 1): PlaceMatch =>
@@ -250,100 +307,110 @@ const landsidePlace = (z: NavZone | null, score: number): PlaceMatch => ({
 
 export const allPlaces = (nav: AirportNav): PlaceMatch[] => [...nav.zones.map((z) => zonePlace(z)), landsidePlace(null, 1)];
 
-function outsidePlaces(nav: AirportNav, zones: readonly Fit[]): PlaceMatch[] {
-  const at = zones.flatMap((f) => {
-    const cp = checkpointZone(nav, f.zone);
-    return cp ? [{ ...landsidePlace(cp, 20 + f.score), isOther: f.isOther }] : [];
+function placesBeforeSecurity(nav: AirportNav, zones: readonly ZoneFit[]): PlaceMatch[] {
+  const atTypedZones = zones.flatMap((f) => {
+    const zone = checkpointZone(nav, f.zone);
+    return zone ? [{ ...landsidePlace(zone, BEFORE_SECURITY + f.score), isOther: f.isOther }] : [];
   });
-  if (at.length) return at;
+  if (atTypedZones.length) return atTypedZones;
   const checkpoints = nav.zones.filter((z) => z.checkpoint);
-  if (checkpoints.length === 1) return [landsidePlace(checkpoints[0], 20)];
-  return [landsidePlace(null, 20), ...(zones.length ? [] : checkpoints.map((z) => landsidePlace(z, 12)))];
+  if (checkpoints.length === 1) return [landsidePlace(checkpoints[0], BEFORE_SECURITY)];
+  return [landsidePlace(null, BEFORE_SECURITY), ...(zones.length ? [] : checkpoints.map((z) => landsidePlace(z, BEFORE_ANY_CHECKPOINT)))];
 }
 
 function loungePlaces(nav: AirportNav, lounges: readonly Lounge[], typed: readonly Thing[], meansLounge: boolean): PlaceMatch[] {
   return lounges.flatMap((l): PlaceMatch[] => {
     const words = loungeWords(l);
-    const rest = typed.filter((t) => t.kind !== "word" || !isOneOf(words, t));
-    const hits = typed.length - rest.length;
-    const zone = hits ? zoneForLounge(nav, l) : null;
-    const fit = !zone ? null : rest.every(isKind) ? 0 : zoneScore(zone, rest);
-    if (!zone || fit === null) return [];
-    const isNamed = loungeName(l).every((w) => typed.some((t) => t.kind === "word" && t.word === w));
-    const g = parseGate(gateOf(l) ?? "");
+    const rest = typed.filter((t) => t.kind !== "word" || !isOrStartsOneOf(words, t));
+    const wordsThatFit = typed.length - rest.length;
+    const zone = wordsThatFit ? zoneForLounge(nav, l) : null;
+    if (!zone) return [];
+    const fit = rest.every(isGeneric) ? 0 : zoneScore(zone, rest);
+    if (fit === null) return [];
+    const isLoungeInFull = loungeNameWords(l).every((w) => typed.some((t) => t.kind === "word" && t.word === w));
+    const gate = parseGate(gateOf(l) ?? "");
     const outside = l.beforeSecurity ? checkpointZone(nav, zone) : null;
     return [
       {
-        value: outside ? `landside:${outside.id}` : g ? `@${zone.id}:${g.label}` : `@${zone.id}`,
+        value: outside ? `landside:${outside.id}` : gate ? `@${zone.id}:${gate.label}` : `@${zone.id}`,
         kind: "lounge",
         title: `At ${l.name}`,
         detail: l.location ? `${zone.name} · ${l.location}` : zone.name,
         zone: zone.id,
-        score: meansLounge ? fit + 6 * hits + (isNamed ? 3 : 0) : 4 + hits,
+        score: meansLounge ? fit + FIT.word * wordsThatFit + (isLoungeInFull ? WHOLE_NAME_BONUS : 0) : LOUNGE_WHEN_NOT_SAID + wordsThatFit,
       },
     ];
   });
 }
 
-function loungesWith(nav: AirportNav, lounges: readonly Lounge[], here: Here, known: readonly Thing[], meansLounge: boolean, places: readonly PlaceMatch[]): PlaceMatch[] {
-  const near = loungePlaces(nav, lounges, known, meansLounge);
-  if (near.length || !meansLounge || !places.length) return near;
-  const top = Math.max(...places.map((p) => p.score));
-  const elsewhere = loungePlaces(nav, lounges, known.filter((t) => isInLounges(here, t)), true);
-  return elsewhere.map((p) => ({ ...p, score: top }));
+function loungesBeside(
+  places: readonly PlaceMatch[],
+  nav: AirportNav,
+  lounges: readonly Lounge[],
+  here: AirportVocabulary,
+  known: readonly Thing[],
+  meansLounge: boolean,
+): PlaceMatch[] {
+  const whereTheySaid = loungePlaces(nav, lounges, known, meansLounge);
+  if (whereTheySaid.length || !meansLounge || !places.length) return whereTheySaid;
+  const elsewhere = loungePlaces(nav, lounges, known.filter((t) => isInLoungeNames(here, t)), true);
+  const bestPlaceScore = Math.max(...places.map((p) => p.score));
+  return elsewhere.map((p) => ({ ...p, score: bestPlaceScore }));
 }
 
-const bareGates = (nav: AirportNav, typed: readonly Thing[]): PlaceMatch[] =>
-  typed
-    .flatMap((t) => (t.kind === "name" && t.gate ? [t.gate] : []))
-    .flatMap((label) => nav.zones.flatMap((z) => gatesIn(nav, z, label, false).map((g) => gatePlace(nav, z, g, g.prefix ? NUMBER_FIRST : BARE_NUMBER))));
-
-const COMMON_IN_LOUNGES = new Set([..."club business first class air airline airlines airways".split(" "), ...DESCRIBING]);
-
-function knownThings(here: Here, things: readonly Thing[]): Thing[] {
-  const isKnown = (t: Thing) => isInPlaces(here, t) || isInLounges(here, t);
-  const isCommon = (t: Thing) => t.kind === "word" && isOneOf(COMMON_IN_LOUNGES, t);
-  const isBrand = things.some((t) => isInLounges(here, t) && !isCommon(t));
-  const isTheClub = things.every(isKnown) && things.some((t) => says(t, "club"));
-  return things.filter((t) => isKnown(t) && (isInPlaces(here, t) || isBrand || isTheClub || !isCommon(t)));
+function gatesNumbersCouldBe(nav: AirportNav, typed: readonly Thing[]): PlaceMatch[] {
+  const labels = typed.flatMap((t) => (t.kind === "name" && t.orGate ? [t.orGate] : []));
+  const scoreOf = (g: ParsedGate) => (g.prefix ? GATE_BY_NUMBER_THEN_LETTER : GATE_BY_NUMBER_ALONE);
+  return labels.flatMap((label) => nav.zones.flatMap((z) => gatesIn(nav, z, label, false).map((g) => gatePlace(nav, z, g, scoreOf(g)))));
 }
 
-function placeThings(nav: AirportNav, here: Here, things: readonly Thing[]): Thing[] {
-  const typed = things.filter((t) => isInPlaces(here, t));
-  const isLost = typed.length < things.length && typed.every(isKind) && !nav.zones.some((z) => isWhole(z, typed));
-  return isLost ? [] : typed;
+const COMMON_IN_LOUNGES = wordSet("club business first class air airline airlines airways", ...DESCRIBING);
+
+function knownThings(here: AirportVocabulary, things: readonly Thing[]): Thing[] {
+  const isKnown = (t: Thing) => isInPlaceNames(here, t) || isInLoungeNames(here, t);
+  const isCommon = (t: Thing) => t.kind === "word" && isOrStartsOneOf(COMMON_IN_LOUNGES, t);
+  const saysWhoseLounge = things.some((t) => isInLoungeNames(here, t) && !isCommon(t));
+  const meansTheClub = things.every(isKnown) && things.some((t) => says(t, "club"));
+  return things.filter((t) => isKnown(t) && (isInPlaceNames(here, t) || saysWhoseLounge || meansTheClub || !isCommon(t)));
 }
 
-function ranked(places: readonly PlaceMatch[]): PlaceMatch[] {
-  const seen = new Set<string>();
-  return [...places]
-    .sort((a, b) => b.score - a.score)
-    .filter((p) => {
-      const key = `${p.kind === "lounge" ? p.title : ""}${p.value}`;
-      return !seen.has(key) && seen.add(key);
-    });
+function placeThings(here: AirportVocabulary, things: readonly Thing[]): Thing[] {
+  const typed = things.filter((t) => isInPlaceNames(here, t));
+  const isOnlyTypeLeft = typed.length < things.length && typed.every(isGeneric);
+  return isOnlyTypeLeft ? [] : typed;
+}
+
+function bestFirstWithoutRepeats(places: readonly PlaceMatch[]): PlaceMatch[] {
+  const byPlace = new Map<string, PlaceMatch>();
+  for (const p of [...places].sort((a, b) => b.score - a.score)) {
+    const key = `${p.kind === "lounge" ? p.title : ""}${p.value}`;
+    if (!byPlace.has(key)) byPlace.set(key, p);
+  }
+  return [...byPlace.values()];
 }
 
 export function findPlaces(nav: AirportNav, text: string, lounges: readonly Lounge[] = []): PlaceMatch[] {
   if (!clean(text)) return allPlaces(nav);
-  const here = hereAt(nav, lounges);
-  const inFull = nav.zones.find((z) => withoutGates(z.name) !== z.name && clean(text).includes(clean(z.name)));
-  const query = readPlace(inFull ? clean(text).replace(clean(inFull.name), withoutGates(inFull.name)) : text, here);
+  const here = vocabularyAt(nav, lounges);
+  const typedAsWritten = nav.zones.find((z) => withoutGateRange(z.name) !== z.name && clean(text).includes(clean(z.name)));
+  const query = readPlace(typedAsWritten ? clean(text).replace(clean(typedAsWritten.name), withoutGateRange(typedAsWritten.name)) : text, here);
   const known = knownThings(here, query.things);
-  const typed = placeThings(nav, here, query.things);
-  const zones = zonesFor(nav, typed).map((f) => (f.zone === inFull ? { ...f, score: f.score + 3 } : f));
-  if (query.landside) return ranked(outsidePlaces(nav, zones));
+  const typed = placeThings(here, query.things);
+  const zones = zonesFor(nav, typed).map((f) => (f.zone === typedAsWritten ? { ...f, score: f.score + CLEAR_LEAD } : f));
+  if (query.landside) return bestFirstWithoutRepeats(placesBeforeSecurity(nav, zones));
 
-  const places = zones.flatMap((f) => (f.gates.length ? f.gates.map((g) => gatePlace(nav, f.zone, g, f.score)) : [{ ...zonePlace(f.zone, f.score), isOther: f.isOther }]));
-  if (places.some((p) => p.kind === "gate")) return ranked(places);
-  return ranked([...places, ...bareGates(nav, typed), ...loungesWith(nav, lounges, here, known, query.lounge, places)]);
+  const places = zones.flatMap((f) =>
+    f.gates.length ? f.gates.map((g) => gatePlace(nav, f.zone, g, f.score)) : [{ ...zonePlace(f.zone, f.score), isOther: f.isOther }],
+  );
+  if (places.some((p) => p.kind === "gate")) return bestFirstWithoutRepeats(places);
+  return bestFirstWithoutRepeats([...places, ...gatesNumbersCouldBe(nav, typed), ...loungesBeside(places, nav, lounges, here, known, query.meansLounge)]);
 }
 
 export function clearWinner(places: readonly PlaceMatch[]): PlaceMatch | null {
   if (!places.length) return null;
   const [best] = places;
-  const next = places.find((p) => p.value !== best.value);
-  return !next || best.score >= next.score + 3 ? best : null;
+  const nextPlace = places.find((p) => p.value !== best.value);
+  return !nextPlace || best.score >= nextPlace.score + CLEAR_LEAD ? best : null;
 }
 
 export function placeValue(nav: AirportNav, text: string, lounges: readonly Lounge[] = []): string {
@@ -352,19 +419,20 @@ export function placeValue(nav: AirportNav, text: string, lounges: readonly Loun
   const winner = clearWinner(places);
   if (winner) return winner.value;
   const words = text.trim();
-  const isTerminal = /^\d$/.test(words) && places.some((p) => p.kind === "zone");
-  return isTerminal ? `terminal ${words}` : words;
+  const mayBeTerminal = /^\d$/.test(words) && places.some((p) => p.kind === "zone");
+  return mayBeTerminal ? `terminal ${words}` : words;
 }
 
 export function resolvePlace(nav: AirportNav, from: string, lounges: readonly Lounge[] = []): OriginResult {
-  const direct = resolveOrigin(nav, from.replace(/^\s*gate\s+(?=[a-z]{0,2}\s?-?\d)/i, ""));
+  const withoutGateWord = from.replace(/^\s*gate\s+(?=[a-z]{0,2}\s?-?\d)/i, "");
+  const direct = resolveOrigin(nav, withoutGateWord);
   if (direct.ok || direct.reason !== "unknown") return direct;
   const places = findPlaces(nav, from, lounges);
   if (!places.length) return direct;
   const winner = clearWinner(places);
-  const best = winner && resolveOrigin(nav, winner.value);
-  if (best?.ok) return best;
-  const ids = [...new Set(places.filter((p) => p.score >= places[0].score - 2).map((p) => p.zone))];
-  const options = nav.zones.filter((z) => ids.includes(z.id));
+  const found = winner && resolveOrigin(nav, winner.value);
+  if (found?.ok) return found;
+  const tooClose = places.filter((p) => p.score > places[0].score - CLEAR_LEAD).map((p) => p.zone);
+  const options = nav.zones.filter((z) => tooClose.includes(z.id));
   return { ok: false, reason: options.length ? "ambiguous" : "unknown", options: options.length ? options : nav.zones, gate: direct.gate };
 }
