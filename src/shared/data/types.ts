@@ -172,6 +172,10 @@ export interface Lounge {
    * card is counted as getting in, and the row says why.
    */
   cardAccessUnconfirmed?: string;
+  /** The only flights it takes, where it says so: within the Schengen area, or leaving it (Amsterdam's two Aspire lounges). */
+  flights?: "schengen" | "non-schengen";
+  /** Before security: the way there goes through none, and from the gates it means leaving and going through again after. */
+  beforeSecurity?: boolean;
 }
 
 export interface Airport {

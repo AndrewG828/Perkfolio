@@ -31,7 +31,7 @@ export function WayCard({ ref, way, step, onStep, playing, miles, full }: { ref:
           <p className="text-xs text-ink-2 [grid-area:time] sm:mt-0.5">{stepTime(now, miles)}</p>
           {(now.note || now.caution) && (
             <div className="space-y-0.5 text-xs leading-snug [grid-area:more] sm:mt-0.5">
-              {now.note && <p className={cn("text-ink-2", !full && "max-sm:line-clamp-1")}>{now.note}</p>}
+              {now.note && <p className={cn("text-ink-2", !full && (now.caution ? "max-sm:line-clamp-1" : "max-sm:line-clamp-2"))}>{now.note}</p>}
               {now.caution && (
                 <p className="flex items-start gap-1 text-warn">
                   <AlertTriangle className="mt-px h-3.5 w-3.5 shrink-0" aria-hidden />
@@ -69,6 +69,7 @@ export function WayCard({ ref, way, step, onStep, playing, miles, full }: { ref:
                   {way.meters !== null && way.meters > 0 && <span className="ml-1.5 text-sm font-medium text-ink-2">{formatWalk(way.meters, miles)} walk</span>}
                 </p>
                 <p className="truncate text-[13px] text-ink-2">to {lounge.name}</p>
+                {way.approx && <p className="text-xs text-ink-2">Exact spot not known</p>}
               </>
             )}
           </div>

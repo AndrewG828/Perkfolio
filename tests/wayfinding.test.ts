@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { airportNav, type AirportNav } from "../src/shared/data/airport-nav";
 import { bigAirports, loungesAt } from "../src/shared/lib/lounge-access";
-import { isConnected, parseGate, rankByDistance, resolveOrigin, routeTo, zoneForLounge, zonesForGate } from "../src/shared/lib/wayfinding";
+import { checkpointWord, isConnected, parseGate, rankByDistance, resolveOrigin, routeTo, zoneForLounge, zonesForGate, type Origin } from "../src/shared/lib/wayfinding";
 
 const lounge = (code: string, id: string) => loungesAt(code).find((l) => l.id === id)!;
 
@@ -37,6 +37,109 @@ test("same-concourse walk is short and uses gate distance", () => {
   const r = routeTo(airportNav.ATL, { kind: "gate", zone: "E", gate: parseGate("E14")! }, lounge("ATL", "centurion-atl-e"))!;
   assert.equal(r.steps.length, 1);
   assert.ok(r.minutes <= 3);
+});
+
+test("gate numbers say how far a walk is only within one run of them, and never more than 15 minutes", () => {
+  const lastWalk = (code: string, from: string, id: string) => {
+    const at = resolveOrigin(airportNav[code], from);
+    assert.ok(at.ok, `${code} ${from}`);
+    return routeTo(airportNav[code], at.origin, lounge(code, id))!.steps.at(-1)!.minutes;
+  };
+  // Hong Kong's East Hall has gates 1–12 and 511–530 side by side: gate 525 isn't 158 minutes from gate 1.
+  assert.equal(lastWalk("HKG", "12", "plaza-premium-hkg-gate1"), 4);
+  assert.equal(lastWalk("HKG", "525", "plaza-premium-hkg-gate1"), lastWalk("HKG", "@East", "plaza-premium-hkg-gate1"));
+  for (const [code, nav] of Object.entries(airportNav)) {
+    for (const zone of nav.zones) {
+      const ends = (zone.gates ?? []).flatMap((r) => [r.from ?? 1, r.to ?? 99].map((n) => parseGate(`${r.prefix}${n}`)!));
+      for (const l of loungesAt(code).filter((x) => zoneForLounge(nav, x)?.id === zone.id)) {
+        for (const gate of ends) {
+          const { minutes } = routeTo(nav, { kind: "gate", zone: zone.id, gate }, l)!;
+          assert.ok(minutes >= 1 && minutes <= 15, `${code} ${gate.label} → ${l.id}: ${minutes} min`);
+        }
+      }
+    }
+  }
+});
+
+test("estimates are in whole minutes", () => {
+  for (const [code, nav] of Object.entries(airportNav)) {
+    for (const link of [...nav.links, nav.landside]) assert.ok(Number.isInteger(link.minutes) && link.minutes >= 0, `${code}: ${link.minutes} min`);
+  }
+});
+
+test("a route says what it waits in line for: security, or only immigration where security is at the gate", () => {
+  const cases: [string, Origin, string, "security" | "immigration" | null][] = [
+    ["SIN", { kind: "landside", zone: "3A" }, "pp-sin-sats-premier-t3", "immigration"],
+    ["SIN", { kind: "landside", zone: "4" }, "plaza-premium-sin-t1", "security"], // "Terminal 4 immigration and security"
+    ["SIN", { kind: "gate", zone: "4" }, "plaza-premium-sin-t1", null], // by the bus after security
+    ["MIA", { kind: "landside", zone: "D" }, "centurion-mia-d", "security"],
+    ["JFK", { kind: "gate", zone: "8" }, "centurion-jfk-t4", "security"],
+    ["ATL", { kind: "gate", zone: "B" }, "centurion-atl-e", null],
+  ];
+  for (const [code, origin, id, clears] of cases) {
+    const r = routeTo(airportNav[code], origin, lounge(code, id))!;
+    assert.equal(r.clears, clears, `${code} → ${id}`);
+    const line = r.steps.find((s) => s.kind === "security");
+    assert.equal(line !== undefined, clears !== null);
+    if (line) assert.equal(/security/i.test(`${line.text} ${line.caution}`), clears === "security", `"${line.text}" "${line.caution}"`);
+  }
+  // Every checkpoint's name says which it is.
+  for (const [code, nav] of Object.entries(airportNav)) for (const z of nav.zones) assert.ok(!z.checkpoint || /security|immigration/i.test(z.checkpoint), `${code}: ${z.checkpoint}`);
+});
+
+test("a lounge before security: no line to wait in from the check-in hall, and out of security to it from the gates", () => {
+  const nav = airportNav.MTY;
+  const to = (origin: Origin) => routeTo(nav, origin, lounge("MTY", "centurion-mty-b"))!;
+  const kinds = (origin: Origin) => to(origin).steps.map((s) => s.kind);
+  const [hall, elsewhere, gate, other]: Origin[] = [{ kind: "landside", zone: "B" }, { kind: "landside", zone: "A" }, { kind: "gate", zone: "B", gate: parseGate("B12")! }, { kind: "gate", zone: "A", gate: parseGate("4")! }];
+  assert.deepEqual([hall, elsewhere, gate, other].map(kinds), [["arrive"], ["landside", "arrive"], ["exit"], ["exit", "landside", "arrive"]]);
+  assert.ok([hall, elsewhere, gate, other].every((o) => to(o).clears === null && to(o).zones.at(-1) === "B"));
+  // Whoever is past security has to go through it again after.
+  assert.ok([hall, elsewhere, gate, other].every((o) => to(o).reclearsSecurity));
+  assert.match(to(gate).steps[0].text, /^Leave the secure area in Terminal B and walk to The Centurion Lounge/);
+  assert.match(to(gate).steps[0].caution!, /go through it again/);
+  // The next one over, in the same airport, still has its line.
+  assert.equal(routeTo(nav, { kind: "landside", zone: "A" }, lounge("MTY", "centurion-mty-a"))!.clears, "security");
+});
+
+test("Hong Kong: from Terminal 2, through its own security and over by train, or to the lounge before security there", () => {
+  const nav = airportNav.HKG;
+  const steps = (origin: Origin, id: string) => routeTo(nav, origin, lounge("HKG", id))!.steps.map((s) => s.text.replace(/ \(.*/, ""));
+  const hall: Origin = { kind: "landside", zone: "T2" };
+  assert.deepEqual(steps(hall, "plaza-premium-hkg-gate1"), ["Clear Terminal 2 security", "Take the Automated People Mover to East Hall", "Walk to Plaza Premium Lounge"]);
+  assert.deepEqual(steps(hall, "plaza-premium-hkg-t2-landside"), ["Walk to Plaza Premium Lounge – Rhythms Landside"]);
+  // The train doesn't bring anyone back from Terminal 1: that's out through security and a walk.
+  assert.deepEqual(steps({ kind: "gate", zone: "East", gate: parseGate("5")! }, "plaza-premium-hkg-t2-landside"), [
+    "Leave the secure area in East Hall",
+    "Go to Terminal 2: walk past the Airport Express platforms between the terminals",
+    "Walk to Plaza Premium Lounge – Rhythms Landside",
+  ]);
+});
+
+test("Amsterdam: a lounge past passport control from you says whose flights it's for, and comes after the others", () => {
+  const nav = airportNav.AMS;
+  const from = (text: string) => {
+    const at = resolveOrigin(nav, text);
+    assert.ok(at.ok, text);
+    return rankByDistance(nav, at.origin, loungesAt("AMS")).map(({ lounge: l, route }) => [l.id, route.otherSide]);
+  };
+  const [schengen, nonSchengen, centurion] = ["pp-ams-aspire-26", "pp-ams-aspire-41", "centurion-ams"];
+  // The Aspire lounges only take their own side's flights; the Centurion Lounge is just on the non-Schengen side.
+  const fromSchengen = [[schengen, null], [nonSchengen, { flights: "non-schengen", only: true }], [centurion, { flights: "non-schengen", only: false }]];
+  for (const gate of ["B17", "C5", "D60", "@L1", "landside:L1"]) assert.deepEqual(from(gate), fromSchengen, gate);
+  for (const gate of ["D7", "E18", "@L3"]) {
+    const list = from(gate);
+    assert.deepEqual(list.at(-1), [schengen, { flights: "schengen", only: true }], gate);
+    assert.ok(list.slice(0, -1).every(([, otherSide]) => otherSide === null), gate);
+  }
+  // Nothing is on the other side before you've said where you are, or at an airport that isn't split.
+  assert.ok(rankByDistance(nav, { kind: "landside" }, loungesAt("AMS")).every((r) => r.route.otherSide === null));
+  assert.ok(rankByDistance(airportNav.JFK, { kind: "gate", zone: "8" }, loungesAt("JFK")).every((r) => r.route.otherSide === null));
+});
+
+test("Singapore's D gates go to Terminal 3 by way of Terminal 1, the quicker of the two", () => {
+  const r = routeTo(airportNav.SIN, { kind: "gate", zone: "1D", gate: parseGate("D40")! }, lounge("SIN", "pp-sin-sats-premier-t3"))!;
+  assert.deepEqual(r.zones, ["1D", "1C", "3B", "3A"]);
 });
 
 test("JFK terminals that aren't connected airside go through AirTrain and security", () => {
@@ -118,7 +221,12 @@ test("the last step keeps names and codes capitalized", async () => {
   const { inSentence } = await import("../src/shared/lib/wayfinding");
   assert.equal(inSentence("Near gate B18"), "near gate B18");
   assert.equal(inSentence("Across from gate B22"), "across from gate B22");
-  for (const kept of ["A/B connector", "D/E connector, just past security", "S1 concourse", "Concourse F", "Concourse D atrium, 2nd level", "Lounge F, one level up"]) {
+  for (const kept of ["A/B connector", "D/E connector, just past security", "S1 concourse", "Concourse F", "Concourse D atrium, 2nd level", "Lounge F, one level up", "North Concourse, near gate C1"]) {
     assert.equal(inSentence(kept), kept);
   }
+});
+
+test("what the checkpoints are called: security, or both where some only check passports", () => {
+  assert.equal(checkpointWord(airportNav.JFK), "security checkpoint");
+  assert.equal(checkpointWord(airportNav.SIN), "checkpoint", "Terminals 1 to 3 have immigration there, and security at the gates");
 });

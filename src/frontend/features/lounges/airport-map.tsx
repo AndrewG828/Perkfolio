@@ -11,6 +11,7 @@ import {
   bounds,
   loungePoint,
   routeGeometry,
+  spotKnown,
   zoneMarkers,
   type AirportMapData,
   type Pt,
@@ -267,7 +268,9 @@ export default function AirportMap({ data, nav, lounges, grants, closed = () => 
       ? startGate && !gateMissing
         ? `${startGate.prefix ? "" : "Gate "}${startGate.label}`
         : zoneName(origin.zone)
-      : "After security";
+      : route && !route.clears
+        ? "Before security"
+        : `After ${route?.clears ?? "security"}`;
   const isOpen = (l: Lounge) => (grants.get(l.id)?.length ?? 0) > 0;
   // Zoomed far out (a long route on a phone), smaller pins and no gate dots, so the concourses stay readable.
   const far = scale < 0.3;
@@ -514,7 +517,8 @@ export default function AirportMap({ data, nav, lounges, grants, closed = () => 
           {/* The lounge's ring, under the stations, so a train that stops beside it still shows its stop. */}
           {targetPin && (
             <g aria-hidden="true">
-              <circle cx={targetPin.p[0]} cy={targetPin.p[1]} r={px(19)} fill="var(--color-brand)" opacity={0.16} />
+              {/* As wide as a guess at where it is when that isn't known. */}
+              <circle cx={targetPin.p[0]} cy={targetPin.p[1]} r={spotKnown(data, nav, targetPin.lounge) ? px(19) : Math.max(38, px(24))} fill="var(--color-brand)" opacity={0.16} />
               <circle cx={targetPin.p[0]} cy={targetPin.p[1]} r={px(14.5)} fill="none" stroke="var(--color-brand)" strokeWidth={2.5} vectorEffect="non-scaling-stroke" />
             </g>
           )}

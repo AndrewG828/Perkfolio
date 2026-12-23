@@ -17,9 +17,10 @@ import {
   type LoungeAccessGrant,
 } from "@/shared/lib/lounge-access";
 import { originGeometry } from "@/shared/lib/airport-map";
-import { rankMeasured } from "@/shared/lib/measured-route";
+import { rankMeasured, type MapStep } from "@/shared/lib/measured-route";
 import { resolvePlace } from "@/shared/lib/place-search";
 import {
+  checkpointWord,
   isConnected,
   linkKey,
   rankByDistance,
@@ -36,7 +37,7 @@ import { cn } from "@/shared/lib/format";
 import { AccessPicker, useAccessSelection } from "./access-picker";
 import { LoungeRow } from "./lounge-row";
 import { LoungeMap } from "./lounge-map";
-import { WayDetails, WayList, WayStrip, type LoungeWay, type WayGroup, type WayState } from "./lounge-ways";
+import { flightsOf, WayDetails, WayList, WayStrip, type LoungeWay, type WayGroup, type WayState } from "./lounge-ways";
 import { MapAppsPanel } from "./map-apps-panel";
 import { PlacePicker } from "./place-picker";
 import { TerminalMap, type MapRoute, type MapRow } from "./terminal-map";
@@ -162,14 +163,20 @@ function Visit({ code, nav, photo }: AirportViewProps) {
 
   // Closest first. Closed lounges are never ranked or picked for you (you can still choose one to see where it is).
   const openToday = all.filter((l) => !closed(l));
+  // Equally near ones (several in a hall, their exact spots unknown) keep this order: Priority Pass lounges, which most
+  // cards open, come after a card's or an airline's own.
+  const inOrder = [...openToday].sort((a, b) => Number(a.network === "priority-pass") - Number(b.network === "priority-pass"));
   const ranked: Lounge[] =
     nav && origin
       ? measured
-        ? rankMeasured(openToday.flatMap((l) => measured.get(l.id) ?? [])).map((m) => m.lounge)
-        : rankByDistance(nav, origin, openToday).map((r) => r.lounge)
+        ? rankMeasured(inOrder.flatMap((l) => measured.get(l.id) ?? [])).map((m) => m.lounge)
+        : rankByDistance(nav, origin, inOrder).map((r) => r.lounge)
       : [];
   /** Those the filters leave: the list, and what's picked for you, go by them. */
   const near = ranked.filter(visible);
+  const routeOf = (l: Lounge) => measured?.get(l.id)?.route ?? (nav && origin ? routeTo(nav, origin, l) : null);
+  /** Without the ones across passport control, for other flights than the traveler's: those are theirs to pick. */
+  const here = near.filter((l) => !routeOf(l)?.otherSide);
   const seen = nearestUnknown ? all.filter((l) => near.includes(l)) : near;
   const mine = seen.filter((l) => stateOf(l) !== "no");
   const rest = seen.filter((l) => stateOf(l) === "no");
@@ -180,18 +187,22 @@ function Visit({ code, nav, photo }: AirportViewProps) {
   const numbers = new Map([...mine, ...rest].map((l, i) => [l.id, i + 1]));
   const wayOf = (l: Lounge): LoungeWay => {
     const m = measured?.get(l.id);
-    const r = m?.route ?? (nav && origin ? routeTo(nav, origin, l) : null);
+    const r = routeOf(l);
     const offLimits = r?.offLimits ?? null;
     const timed = (!nearestUnknown || l.id === toId) && !offLimits;
+    const approx = m?.approx ?? false;
+    const steps: MapStep[] = offLimits ? [] : (m?.steps ?? r?.steps ?? []);
     return {
       lounge: l,
       state: stateOf(l),
       n: nearestUnknown ? null : (numbers.get(l.id) ?? null),
       minutes: timed ? (m?.minutes ?? r?.minutes ?? null) : null,
       meters: timed ? (m?.meters ?? null) : null,
-      security: Boolean(r?.reclearsSecurity),
+      approx,
+      clears: r?.clears ?? null,
       offLimits,
-      steps: offLimits ? [] : (m?.steps ?? r?.steps ?? []),
+      otherSide: r?.otherSide ?? null,
+      steps: approx ? steps.map((s) => (s.kind === "arrive" ? { ...s, note: "Exact spot not known: follow the signs" } : s)) : steps,
       cards: Array.from(new Set((grants.get(l.id) ?? []).map((g) => shortCardName(g.card.name)))),
     };
   };
@@ -204,16 +215,20 @@ function Visit({ code, nav, photo }: AirportViewProps) {
   const openSeen = open.filter(visible);
   const target =
     explicit ??
-    (nav ? (nearestUnknown ? null : ((checked ? near.find(canEnter) : near[0]) ?? null)) : ((checked ? openSeen[0] : openToday.find(visible)) ?? null));
+    (nav ? (nearestUnknown ? null : ((checked ? here.find(canEnter) : here[0]) ?? null)) : ((checked ? openSeen[0] : openToday.find(visible)) ?? null));
   // Your cards open lounges here, but none you can use from your terminal (Heathrow: no airside connections).
   const ownTerminalOnly = Boolean(nav?.ownTerminalOnly && !(origin?.kind === "landside" && !origin.zone));
   const otherTerminalsOnly = checked && ownTerminalOnly && openSeen.length > 0 && !near.some(canEnter);
   const route = nav && origin && target ? routeTo(nav, origin, target) : null;
   const selected = target ? wayOf(target) : null;
+  /** All there is to go to, when it's all across passport control. */
+  const across = nearestUnknown ? [] : near.filter((l) => !checked || canEnter(l)).map(wayOf);
+  const acrossOnly = across.length > 0 && across.every((w) => w.otherSide);
   const geo = target ? (measured?.get(target.id)?.geo ?? null) : null;
 
   const wayGroups: WayGroup[] = [
-    { title: null, ways: mine.map(wayOf) },
+    { title: null, ways: mine.map(wayOf).filter((w) => !w.otherSide) },
+    { title: "Past passport control", ways: mine.map(wayOf).filter((w) => w.otherSide) },
     { title: "Not with your cards", ways: rest.map(wayOf) },
     // Toronto's are for passengers of other gates; Heathrow's are past checkpoints you can't use, some of them (Mexico
     // City, Paris) in the same terminal.
@@ -334,10 +349,12 @@ function Visit({ code, nav, photo }: AirportViewProps) {
     ) : (
       `You can't use any of these lounges from ${zoneName(origin.zone)}. Pick one to see where it is.`
     )
+  ) : acrossOnly ? (
+    `The ${kind}${across.length > 1 ? "s" : ""} ${checked ? "your cards open " : ""}here ${across.length > 1 ? "are" : "is"} past passport control, for flights ${flightsOf(across[0].otherSide!)}. Pick ${across.length > 1 ? "one" : "it"} to see the way.`
   ) : nearestUnknown && !(explicit && all.length === 1) ? (
     <>
-      {separate ? `${code}'s terminals aren't all connected after security` : `${code} has more than one security checkpoint`}, so{" "}
-      {openToday.length > 1 ? "the closest lounge" : "the way to the lounge"} depends on {resolved?.ok ? "which security you go through" : "where you are"}.{" "}
+      {separate ? `${code}'s terminals aren't all connected after security` : `${code} has more than one ${checkpointWord(nav)}`}, so{" "}
+      {openToday.length > 1 ? "the closest lounge" : "the way to the lounge"} depends on {!resolved?.ok ? "where you are" : separate ? "which security you go through" : "which one you go through"}.{" "}
       <strong className="font-semibold">
         {resolved?.ok ? "Pick yours above" : "Say where"}, and we&apos;ll {openToday.length > 1 ? "sort these" : "show it"}.
       </strong>
