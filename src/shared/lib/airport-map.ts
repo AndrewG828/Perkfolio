@@ -1528,19 +1528,35 @@ function withoutHooks(g: WalkGrid, line: Pt[], accept?: (cell: number) => boolea
   return [...out, line[line.length - 1]];
 }
 
-const SHORTCUT_STRETCHES_METERS = [240, 120, 60];
+const SHORTCUT_STRETCHES_METERS = [240, 120, 60, 30];
+const MAX_STRAIGHT_SHARE_OF_DETOUR = 0.85;
+const LOOK_FOR_DETOURS_EVERY_METERS = 6;
 
 function withShortcuts(g: WalkGrid, line: Pt[], accept?: (cell: number) => boolean): Pt[] {
+  const isInRoom = (c: number) => g.room[c] > 0 && (!accept || accept(c));
+  const isOpenBetween = (a: Pt, b: Pt) => visible(g, a, b, OPEN_FLOOR_ROOM + g.cell, isInRoom);
   let out = line;
   for (const stretch of SHORTCUT_STRETCHES_METERS)
-    for (let at = 0; at + stretch <= pathLength(out); at += 5) {
-      const [a, b] = [pointAt(out, at), pointAt(out, at + stretch)];
-      const isDetour = dist(a, b) < 0.7 * stretch;
-      if (!isDetour || !visible(g, a, b, OPEN_FLOOR_ROOM, accept, g.room)) continue;
-      const rest = tailOf(out, pathLength(out) - at - stretch);
-      out = [...headOf(out, at), ...rest].filter((p, i, all) => !i || dist(p, all[i - 1]) > 0.01);
-    }
+    for (let at = worstDetour(out, stretch, isOpenBetween); at !== null; at = worstDetour(out, stretch, isOpenBetween))
+      out = straightened(out, at, stretch);
   return out;
+}
+
+function worstDetour(line: Pt[], stretch: number, isOpenBetween: (a: Pt, b: Pt) => boolean): number | null {
+  const lastStart = pathLength(line) - stretch;
+  let worst: number | null = null;
+  let shortest = MAX_STRAIGHT_SHARE_OF_DETOUR * stretch;
+  for (let at = 0; at <= lastStart; at += LOOK_FOR_DETOURS_EVERY_METERS) {
+    const [a, b] = [pointAt(line, at), pointAt(line, at + stretch)];
+    const straight = dist(a, b);
+    if (straight < shortest && isOpenBetween(a, b)) [worst, shortest] = [at, straight];
+  }
+  return worst;
+}
+
+function straightened(line: Pt[], from: number, stretch: number): Pt[] {
+  const rest = tailOf(line, pathLength(line) - from - stretch);
+  return [...headOf(line, from), ...rest].filter((p, i, all) => !i || dist(p, all[i - 1]) > 0.01);
 }
 
 /**
