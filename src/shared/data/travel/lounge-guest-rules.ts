@@ -797,7 +797,6 @@ export const loungeGuestRules: LoungeGuestRulesData = {
       notes: "Amex's finder says the American Express Lounge by Pontus Frithiof at Stockholm Arlanda admits only Consumer Platinum cards, within 3 hours of departure, so Business Platinum cardmembers are not admitted. Consumer and Additional Platinum cardmembers get 1 free guest, then pay $50 per guest aged 13 and over and $25 for ages 3 to 12, with under-3s free.",
       sources: ["https://www.americanexpress.com/en-us/travel/lounges/the-platinum-card/ARN/"],
     },
-    // Added: United's grab-and-go clubs take the member alone.
     {
       network: "united-club",
       loungeName: "United Club Fly",

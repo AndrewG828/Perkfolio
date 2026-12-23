@@ -53,7 +53,6 @@ test("a measured route's steps add up, cover the line in order, and end at the l
     for (const m of ranked(code, from)) {
       const what = `${code} ${from} → ${m.lounge.id}`;
       assert.equal(m.minutes, m.steps.reduce((s, x) => s + x.minutes, 0), what);
-      // The total is the measured time, rounded; a step under half a minute is 0 rather than adding a minute to it.
       assert.equal(m.minutes, Math.max(1, Math.round(m.exact)), what);
       assert.ok(m.steps.every((s) => Number.isInteger(s.minutes) && s.minutes >= 0), what);
       if (m.meters === null) continue;
@@ -78,7 +77,6 @@ test("steps name the turn out of your gate and gates on the way, as the concours
   assert.equal(passing(["B20", "B23", "B22", "B25"]), "Past gates B20 to B25");
   assert.equal(passing(["B25", "B22", "B23", "B20", "B21"]), "Past gates B25 to B20", "counting down when you walk that way");
   assert.equal(passing(["A2", "A3", "B1"]), "Past gates A2 to B1");
-  // Where the numbers don't run along the walk, the first and the last you pass, not the lowest and the highest.
   const walks: [string, string, string][] = [
     ["Hong Kong's gate 2 to the West Hall", "1 525 524 523 522 521 520 11 10 12 23 24 34 33 35 36", "Past gates 1 to 36"],
     ["Los Angeles's gate 70 to Terminal 6", "71 61 60 63 62 65 64 67", "Past gates 71 to 67"],
@@ -126,7 +124,6 @@ test("the map shows where you are even with no lounge to go to, and says nothing
   const [data, nav] = [mapOf("JFK"), airportNav.JFK];
   const here = originGeometry(data, nav, at("JFK", "B32"));
   assert.ok(here?.start && !here.end && !here.segments.length);
-  // Inside, by the gate (the map has it out at the plane's nose).
   const gate = gatePoint(data, nav, nav.zones.find((z) => z.id === "4B")!, "B32")!;
   assert.ok(dist(here.start, gate) < 45);
   assert.ok(isInZone(data, nav, here.start, "4B"));
@@ -141,7 +138,6 @@ test("a tap or the phone's location is that spot: its zone, its gate when one is
   assert.equal(place?.zone, zone.id);
   assert.ok(place?.gate, "right by a gate");
   assert.equal(placeAt(data, nav, [gate[0] + 9000, gate[1]]), null, "not at the airport");
-  // Halfway between two gates' doors, the route starts there, not at a gate or in the concourse's middle.
   const spot: Pt = [gate[0] + 25, gate[1]];
   const lounge = loungesAt("DEN")[0];
   const origin: Origin = { kind: "gate", zone: zone.id, at: spot };
@@ -179,10 +175,9 @@ test("lounges that don't say where in the terminal they are come out equally far
       assert.ok(approx && meters === null && last.meters === undefined && last.note === undefined, `${lounge.id}: the last walk isn't measured`);
       assert.ok(steps.slice(0, -1).every((s) => s.meters !== undefined), `${lounge.id}: the walk to Terminal 4's hall is`);
     }
-    const byGate = list.find((m) => m.lounge.id === "delta-sky-club-jfk-t4-b")!; // near gate B31
+    const byGate = list.find((m) => m.lounge.id === "delta-sky-club-jfk-t4-b")!;
     assert.ok(!byGate.approx && byGate.meters !== null);
   });
-  // But not ones in another part of the terminal: from Reagan's D gates, Concourse C is past the middle of Terminal 2's hall.
   const terminal = "Terminal 2";
   withLounges({ "centurion-dca-t2": { terminal, location: "After security" }, "admirals-club-dca-t2": { terminal, location: "Near gate C60" } }, () => {
     const list = ranked("DCA", "D39", structuredClone(mapOf("DCA")));
@@ -192,7 +187,6 @@ test("lounges that don't say where in the terminal they are come out equally far
 });
 
 test("a lounge that only says its side of the concourse, or two terminals, is estimated around there", () => {
-  // Denver's Concourse B: nearer from that side of it, further from the other.
   const denver = { "united-club-den-b-west": { location: "West side" }, "united-club-fly-den-b": { location: "Center of concourse" }, "united-club-den-b-east": { location: "East side" } };
   withLounges(denver, () => {
     const data = structuredClone(mapOf("DEN"));
@@ -200,7 +194,6 @@ test("a lounge that only says its side of the concourse, or two terminals, is es
     assert.deepEqual(order("B15"), ["West side", "Center of concourse", "East side"]);
     assert.deepEqual(order("B75"), ["East side", "Center of concourse", "West side"]);
   });
-  // Philadelphia's D and E: from the far end of either one, a little further than the lounge right between the two.
   withLounges({ "delta-sky-club-phl-de": { terminal: "Terminals D/E", location: undefined }, "chase-sapphire-phl-de": { location: "D/E connector" } }, () => {
     const data = structuredClone(mapOf("PHL"));
     for (const from of ["D12", "E15"]) {
@@ -224,7 +217,6 @@ test("Amsterdam: lounges for flights on your side of passport control come first
 });
 
 test("before security, the way to each checkpoint is measured like any other", () => {
-  // Miami's concourses are joined by a walk through the public halls. From Concourse F's, E and H are next door.
   const list = ranked("MIA", "landside:F");
   for (const m of list) {
     const outside = m.steps.filter((s) => s.kind === "landside");
@@ -246,7 +238,6 @@ test("the way to a lounge before security is one short walk, from the check-in h
 });
 
 test("there's no total distance when part of the walk is outside, off the map", () => {
-  // Sacramento's terminals are a walk through the parking garage apart.
   const lounge = loungesAt("SMF").find((l) => l.id === "escape-smf-a")!;
   const m = measureRoute(mapOf("SMF"), airportNav.SMF, at("SMF", "landside:B"), lounge)!;
   assert.ok(!m.approx && m.meters === null);
@@ -254,7 +245,6 @@ test("there's no total distance when part of the walk is outside, off the map", 
 });
 
 test("two rides in a row that the map draws as one line are one step", () => {
-  // Washington Dulles, as if the train to Concourse A were another one: both leave from the main terminal's station.
   const nav = structuredClone(airportNav.IAD);
   nav.links.find((l) => l.a === "Main" && l.b === "A")!.via = "east train";
   const lounge = loungesAt("IAD").find((l) => l.id === "chase-sapphire-iad-etihad")!;
@@ -270,13 +260,9 @@ test("a walk through a hall two zones share goes straight across it, but never b
     const line = geo.segments.flatMap((s) => s.pts);
     return { modes: geo.segments.map((s) => s.mode), detour: line.slice(1).reduce((sum, p, i) => sum + dist(line[i], p), 0) / dist(geo.start!, geo.end!) };
   };
-  // Gate 36 is across the hall from the lounge by gate 60: by the door between their two zones it was 1.3 times as far.
   assert.ok(walk("HKG", "36", "centurion-hkg-t1").detour < 1.15);
   assert.ok(walk("AMS", "D74", "pp-ams-aspire-41").detour < 1.4, "it used to go past the lounge and back");
-  // Honolulu: the shorter way would leave the building for a passage outside, over two gaps.
   assert.deepEqual(walk("HNL", "E9", "alaska-plumeria-lounge-hnl").modes, ["walk"]);
-  // So does the part of a long walk that comes by the door: around the corner of Reagan's hall, not up it and back;
-  // where two buildings touch, too (Miami); and to Terminal 3's station, not past it and back (Singapore).
   const far: [string, string, string, number][] = [
     ["DCA", "C30", "delta-sky-club-dca-b", 420],
     ["AMS", "E22", "centurion-ams", 580],
@@ -300,13 +286,11 @@ test("a lounge right where its concourse begins: the walk to the concourse is th
     const { steps, meters } = measureRoute(mapOf(code), airportNav[code], at(code, from), loungesAt(code).find((l) => l.id === id)!)!;
     assert.match(steps[0].text, there);
     assert.equal(steps.length, 2);
-    // It used to be half of the way, with the other half for "Walk to Delta Sky Club".
     assert.ok(steps[0].meters! > 0.95 * meters!, `${code}: ${Math.round(steps[0].meters!)} of ${Math.round(meters!)} m`);
   }
 });
 
 test("a zone the way only runs past isn't a stop on it, but what to know about it stays", () => {
-  // Amsterdam's D gates are off Lounge 2, which the walk to Lounge 1 goes by without entering.
   const { route, steps } = measureRoute(mapOf("AMS"), airportNav.AMS, at("AMS", "D31"), loungesAt("AMS").find((l) => l.id === "pp-ams-aspire-26")!)!;
   assert.deepEqual(route.zones, ["D", "L2", "L1"]);
   assert.match(steps[0].text, /walk to Lounge 1/);

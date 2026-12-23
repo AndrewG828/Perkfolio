@@ -1,18 +1,3 @@
-/**
- * Downloads what the airport maps are drawn from: terminals, gates, aprons, taxiways, jet bridges, nearby buildings,
- * roads, trains and water. The source is Overture Maps, which republishes OpenStreetMap every month (with some buildings
- * and roads from other open data) as GeoParquet in a public Amazon S3 bucket, no key needed; only the blocks of each
- * file that overlap an airport are read. The result is written as Overpass-style JSON, so
- * `npm run maps:build -- <raw-dir>` reads it like a download from Overpass.
- *
- *   npm run maps:fetch -- <raw-dir>              # every airport in the lounge finder
- *   npm run maps:fetch -- <raw-dir> BOS EWR      # only these
- *
- * Map data © OpenStreetMap contributors (ODbL), Overture Maps Foundation. The other buildings near our airports are from
- * Microsoft ML Buildings and Google Open Buildings (ODbL), Esri Community Maps and doi:10.5281/zenodo.8174931 (both
- * CC BY 4.0), some heights from USGS lidar (public domain), and the other roads from TomTom (ODbL). The About page
- * credits each of them, so a source that's new in the list this prints has to be added there.
- */
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { asyncBufferFromUrl, parquetMetadataAsync, parquetReadObjects, type FileMetaData } from "hyparquet";
@@ -39,7 +24,6 @@ export interface OvertureRow {
   road_flags?: { values?: string[] | null }[] | null;
 }
 
-/** A dataset, the columns the maps use, how far from the airport's reference point to look (km), and which rows to keep. */
 interface Layer {
   name: "airport" | "buildings" | "ways" | "water";
   path: string;
@@ -74,7 +58,6 @@ const LAYERS: Layer[] = [
 
 const flags = (f: OvertureRow["rail_flags"]) => new Set((f ?? []).flatMap((x) => x.values ?? []));
 
-/** OpenStreetMap-style tags for a row, from the columns each Overture dataset keeps. */
 function tagsOf(layer: Layer["name"], r: OvertureRow): Record<string, string> {
   const t: Record<string, string> = {};
   const name = r.names?.primary;
@@ -100,7 +83,6 @@ function tagsOf(layer: Layer["name"], r: OvertureRow): Record<string, string> {
 
 const latLon = ([lon, lat]: Position) => ({ lat, lon });
 
-/** A row as Overpass would send it: nodes with a position, ways with a line, relations with outer and inner rings. */
 export function toElement(layer: Layer["name"], r: OvertureRow, id: number): OsmElement | null {
   const g = r.geometry;
   const tags = tagsOf(layer, r);
@@ -133,7 +115,6 @@ async function retry<T>(what: string, fn: () => Promise<T>): Promise<T> {
   }
 }
 
-/** Runs `fn` over the items, `width` at a time. */
 async function pool<T>(items: T[], width: number, fn: (item: T) => Promise<void>) {
   const todo = items.slice();
   await Promise.all(
@@ -158,7 +139,6 @@ async function latestRelease(): Promise<string> {
   return releases[releases.length - 1];
 }
 
-/** Bounding box of a block of rows, from the statistics in the file's footer. */
 function blockBox(md: FileMetaData, group: number): Box | null {
   const stat = (name: string, side: "min_value" | "max_value") => {
     const c = md.row_groups[group].columns.find((c) => c.meta_data?.path_in_schema.join(".") === `bbox.${name}`);

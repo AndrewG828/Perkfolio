@@ -1,19 +1,6 @@
-/**
- * Each airport's reference point (the published one, rounded to ~100 m) and, where natural sorting gets it wrong, the
- * real order of its terminals/concourses (as you'd walk or ride the train between them).
- *
- * The point is where an airport's map starts counting: everything in public/airport-maps and public/airport-scenes is in
- * meters from it, and "Use my location" is turned into meters from it too. So changing one means rebuilding that
- * airport's map (npm run maps:build -- <raw-dir> <CODE> --replace), or people are shown away from where they are. An
- * outline drawn by hand in scripts/map-fixes.ts (Paris's Terminal 2F) is in those meters too and has to be moved.
- */
 export interface AirportGeo {
   lat: number;
   lon: number;
-  /**
-   * How far the airport reaches north and south of that point, in degrees (0.02 when not given): how much to ask
-   * OpenStreetMap for when the browser has to build the map itself.
-   */
   span?: number;
   /** Terminal names (as used in lounges.ts, before any comma) in physical order. */
   terminalOrder?: string[];

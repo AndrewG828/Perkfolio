@@ -14,24 +14,19 @@ const Caution = ({ text, className }: { text: string; className?: string }) => (
   </p>
 );
 
-/**
- * The card at the top of the map: the way at a glance, then step by step (and in the preview, what to do now). On a
- * phone a step's words get the card's whole width, with its time and the arrows under them.
- */
 export function WayCard({ ref, way, step, onStep, playing, miles, full }: { ref: Ref<HTMLDivElement>; way: LoungeWay; step: number | null; onStep: (i: number | null) => void; playing: boolean; miles: boolean; full: boolean }) {
   const { steps, lounge } = way;
   const now = step !== null ? (steps[step] ?? null) : null;
   const onward = useRef<HTMLButtonElement>(null);
-  const pressed = useRef(false);
+  const paged = useRef(false);
   useLayoutEffect(() => {
-    if (pressed.current && document.activeElement === document.body) onward.current?.focus({ preventScroll: true });
-    pressed.current = false;
+    if (paged.current && document.activeElement === document.body) onward.current?.focus({ preventScroll: true });
+    paged.current = false;
   }, [step]);
-  const only = full && steps.length === 1 ? steps[0].caution : undefined;
-  /** The step before or after this one; past either end, the whole way. */
+  const onlyStepsCaution = full && steps.length === 1 ? steps[0].caution : undefined;
   const page = (by: 1 | -1) => {
     const i = step === null ? 0 : step + by;
-    pressed.current = true;
+    paged.current = true;
     onStep(i >= 0 && i < steps.length ? i : null);
   };
   const [first, last] = [step === 0, step === steps.length - 1];
@@ -80,7 +75,7 @@ export function WayCard({ ref, way, step, onStep, playing, miles, full }: { ref:
                 </p>
                 <p className="truncate text-[13px] text-ink-2">to {lounge.name}</p>
                 {way.approx && <p className="text-xs text-ink-2">Exact spot not known</p>}
-                {only && <Caution text={only} />}
+                {onlyStepsCaution && <Caution text={onlyStepsCaution} />}
               </>
             )}
           </div>

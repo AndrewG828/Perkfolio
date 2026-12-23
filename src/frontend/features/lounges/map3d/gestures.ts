@@ -1,39 +1,24 @@
 import { MAX_TILT, clampView, groundAt, metersPerPixel, type Frame, type Pt, type View } from "./camera";
 
-/**
- * Moving the 3D map by hand. A mouse drags it, and turns and tilts it with the right button or Ctrl; the wheel zooms
- * once you've clicked the map (or with Ctrl or ⌘, which is also a trackpad's pinch), so scrolling the page past it
- * doesn't get stuck. On a touchscreen two fingers move, zoom, turn and tilt it, and one finger scrolls the page, except
- * in full screen, where it moves the map. A drag or a pinch can start on a lounge's pin; a tap there is the pin's own.
- */
-
 export interface GestureHost {
   view: () => View;
   frame: () => Frame;
-  /** A new view from a gesture. */
   onView: (v: View) => void;
-  /** A click or tap that didn't move, in the map's pixels. */
   onTap: (p: Pt) => void;
-  /** They tried to move or zoom the map in a way that scrolls the page instead. */
   onHint: (kind: "wheel" | "touch") => void;
-  /** Full screen: nothing else to scroll. */
   full: () => boolean;
-  /** Turning and tilting are off in the flat view. */
   flat: () => boolean;
 }
 
-/** The view after dragging the ground point `from` to where the pointer is now. */
 export function dragTo(v: View, f: Frame, from: Pt, px: number, py: number): View {
   const now = groundAt(v, f, px, py);
   if (!now) return v;
   const [dx, dy] = [from[0] - now[0], from[1] - now[1]];
-  // Near the horizon a pixel is a long way: don't fling the map.
   const most = 60 * metersPerPixel(v, f);
   const k = Math.min(1, most / (Math.hypot(dx, dy) || 1));
   return { ...v, x: v.x + dx * k, y: v.y + dy * k };
 }
 
-/** The view zoomed by `factor` (below 1 is closer), keeping the point under a pixel where it is. */
 export function zoomAt(v: View, f: Frame, factor: number, px: number, py: number): View {
   const at = groundAt(v, f, px, py);
   const next = clampView({ ...v, dist: v.dist * factor });
@@ -42,7 +27,6 @@ export function zoomAt(v: View, f: Frame, factor: number, px: number, py: number
   return after ? { ...next, x: next.x + at[0] - after[0], y: next.y + at[1] - after[1] } : next;
 }
 
-/** The view turned by `deg` around the point under a pixel. */
 export function turnAt(v: View, f: Frame, deg: number, px: number, py: number): View {
   const at = groundAt(v, f, px, py);
   const next = clampView({ ...v, heading: v.heading + deg });
@@ -51,8 +35,7 @@ export function turnAt(v: View, f: Frame, deg: number, px: number, py: number): 
   return after ? { ...next, x: next.x + at[0] - after[0], y: next.y + at[1] - after[1] } : next;
 }
 
-/** How far a press may stray, in pixels, and still be a click or a tap. */
-const SLOP = (type: string) => (type === "mouse" ? 3 : 8);
+const tapSlop = (type: string) => (type === "mouse" ? 3 : 8);
 
 export function attachGestures(el: HTMLElement, host: GestureHost): () => void {
   const pointers = new Map<number, { x: number; y: number; type: string }>();
@@ -60,13 +43,10 @@ export function attachGestures(el: HTMLElement, host: GestureHost): () => void {
   let turning = false;
   let moved = 0;
   let downAt: Pt = [0, 0];
-  /** The press began on a lounge's pin. */
   let onPin = false;
-  /** When a drag or a pinch last let go. */
-  let letGo = -Infinity;
+  let dragEndedAt = -Infinity;
   let active = false;
   let several = false;
-  /** Two fingers: the last distance, angle and middle, and whether they tilt or turn. */
   let pinch: { d: number; a: number; x: number; y: number; mode: "none" | "move" | "tilt"; turned: number; sum: number; zoomed: number } | null = null;
 
   const local = (e: { clientX: number; clientY: number }): Pt => {
@@ -74,9 +54,7 @@ export function attachGestures(el: HTMLElement, host: GestureHost): () => void {
     return [e.clientX - r.left, e.clientY - r.top];
   };
   const pinAt = (e: Event) => (e.target as Element | null)?.closest("[data-map-pin]") ?? null;
-  /** Buttons, links and menus over the map handle their own presses. */
   const onControl = (e: Event) => !pinAt(e) && (e.target as Element | null)?.closest("button, a") !== null;
-  /** Follow this pointer wherever it goes from here on; the pin it began on then gets no click. */
   const hold = (id: number) => {
     if (!el.hasPointerCapture(id)) el.setPointerCapture(id);
   };
@@ -100,7 +78,7 @@ export function attachGestures(el: HTMLElement, host: GestureHost): () => void {
     } else {
       grab = null;
       pinch = null;
-      moved = 99;
+      moved = Infinity;
       for (const [id, p] of pointers) if (p.type !== "mouse") hold(id);
     }
   };
@@ -108,7 +86,6 @@ export function attachGestures(el: HTMLElement, host: GestureHost): () => void {
   const move = (e: PointerEvent) => {
     const p = pointers.get(e.pointerId);
     if (!p) return;
-    // Let go of outside the map, before it was held.
     if (p.type === "mouse" && !e.buttons) return up(e);
     const [x, y] = local(e);
     const [dx, dy] = [x - p.x, y - p.y];
@@ -116,7 +93,7 @@ export function attachGestures(el: HTMLElement, host: GestureHost): () => void {
     p.y = y;
     if (pointers.size === 1) {
       moved = Math.max(moved, Math.hypot(x - downAt[0], y - downAt[1]));
-      if (moved < SLOP(p.type)) return;
+      if (moved < tapSlop(p.type)) return;
       if (p.type !== "mouse" && !host.full()) {
         if (!several) host.onHint("touch");
         return;
@@ -145,10 +122,9 @@ export function attachGestures(el: HTMLElement, host: GestureHost): () => void {
     pinch.zoomed += Math.abs(Math.log(now.d / pinch.d));
     pinch.sum += now.y - pinch.y;
     if (pinch.mode === "none") {
-      // Two fingers side by side moving up or down together tilt the map; anything else moves it.
       const level = Math.abs(Math.sin((now.a * Math.PI) / 180)) < 0.45;
       if (!host.flat() && level && Math.abs(pinch.sum) > 14 && pinch.zoomed < 0.06 && Math.abs(pinch.turned) < 6) pinch.mode = "tilt";
-      else if (pinch.zoomed > 0.06 || Math.abs(pinch.turned) > 8 || Math.abs(pinch.sum) > 26 || Math.hypot(now.x - pinch.x, 0) > 3) pinch.mode = "move";
+      else if (pinch.zoomed > 0.06 || Math.abs(pinch.turned) > 8 || Math.abs(pinch.sum) > 26 || Math.abs(now.x - pinch.x) > 3) pinch.mode = "move";
     }
     if (pinch.mode === "tilt") v = { ...v, tilt: Math.min(MAX_TILT, Math.max(0, v.tilt - (now.y - pinch.y) * 0.32)) };
     else {
@@ -165,10 +141,9 @@ export function attachGestures(el: HTMLElement, host: GestureHost): () => void {
     if (!pointers.delete(e.pointerId)) return;
     if (el.hasPointerCapture(e.pointerId)) el.releasePointerCapture(e.pointerId);
     el.style.cursor = "";
-    if (moved >= SLOP(e.pointerType)) letGo = performance.now();
+    if (moved >= tapSlop(e.pointerType)) dragEndedAt = performance.now();
     else if (pointers.size === 0 && e.type === "pointerup" && !turning && !onPin) host.onTap(local(e));
     pinch = null;
-    // One finger left: go on from where it is.
     if (pointers.size === 1) {
       const p = [...pointers.values()][0];
       grab = groundAt(host.view(), host.frame(), p.x, p.y);
@@ -189,18 +164,17 @@ export function attachGestures(el: HTMLElement, host: GestureHost): () => void {
   const leave = (e: PointerEvent) => {
     if (e.pointerType === "mouse" && pointers.size === 0) active = false;
   };
-  // Two fingers are for the map: keep the browser from scrolling or zooming the page with them. One finger on a pin may
-  // yet be a tap, which the browser only turns into a click when it's left alone.
   const touch = (e: TouchEvent) => {
     if (onControl(e) || !e.cancelable) return;
-    if (e.touches.length > 1 || (host.full() && !(e.type === "touchstart" && pinAt(e)))) e.preventDefault();
+    const mayBeATapOnAPin = e.type === "touchstart" && pinAt(e) !== null;
+    if (e.touches.length > 1 || (host.full() && !mayBeATapOnAPin)) e.preventDefault();
   };
   const menu = (e: MouseEvent) => {
     if (!onControl(e)) e.preventDefault();
   };
-  // Letting go of the map over a pin isn't a click on it, whichever element the browser gives that click to.
   const click = (e: MouseEvent) => {
-    if (performance.now() - letGo > 80 || !pinAt(e)) return;
+    const endsADrag = performance.now() - dragEndedAt <= 80;
+    if (!endsADrag || !pinAt(e)) return;
     e.preventDefault();
     e.stopPropagation();
   };

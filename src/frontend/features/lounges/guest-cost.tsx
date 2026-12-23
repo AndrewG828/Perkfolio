@@ -418,7 +418,6 @@ function RulesDetails({ option: o }: { option: GuestCostOption }) {
     o.copay ? `Entering through Priority Pass here adds ${copayText(o)}.` : null,
     o.unlockIgnored ? "The spend unlock isn't stated to apply at this lounge, so it isn't counted here." : null,
     o.childFee !== null && !(here && !here.covered) ? `Child guests: ${moneyText(o.childFee)} each (the age band is in the notes).` : null,
-    // Not where the lounge has a limit of its own.
     limit && !(here && (!here.covered || here.rule.maxPaidGuests !== undefined))
       ? `Up to ${limit.max} guest${limit.max === 1 ? "" : "s"} per visit${limit.beyond ? `, or ${limit.beyond}${limit.beyondFree ? " (also free)" : ""}` : ""}.`
       : null,

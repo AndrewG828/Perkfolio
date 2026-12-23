@@ -642,7 +642,6 @@ test("guest cost: a lounge's own Priority Pass co-pay, Arlanda's Consumer-only r
   assert.equal(plat.costUsd, 50, "1 free, then $50");
   assert.equal(arn.best?.cardId, "amex-platinum");
 
-  // United Club Fly takes the member alone; the full clubs take a guest.
   const [fly, club] = ["united-club-fly-den-b", "united-club-den-a"].map((id) => atLounge(id, ["united-club-infinite"], 1).options[0]);
   assert.deepEqual([costLabel(fly), costDetail(fly, 1)], ["No guests", "This lounge doesn't take guests"]);
   assert.equal(costLabel(club), "Free");

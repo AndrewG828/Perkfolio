@@ -1,21 +1,18 @@
 "use client";
 
-import { useId, useMemo, useState } from "react";
+import { useId, useMemo, useState, type MouseEvent } from "react";
 import { useRouter } from "next/navigation";
-import { Armchair, DoorOpen, MapPin, Plane, Search } from "lucide-react";
+import { Search } from "lucide-react";
 import { airports } from "@/shared/data/lounges";
 import type * as AirportPlaces from "@/shared/lib/airport-places";
 import { searchResults, type AirportResult } from "@/shared/lib/airport-query";
 import { loungeCountByAirport } from "@/shared/lib/lounge-directory";
 import { cn } from "@/shared/lib/format";
+import { PLACE_ICON } from "./place-icon";
 
-const KIND_ICON = { gate: Plane, zone: MapPin, landside: DoorOpen, lounge: Armchair } as const;
 const ours = airports.filter((a) => loungeCountByAirport[a.code]);
+const keepFocusInBox = (e: MouseEvent) => e.preventDefault();
 
-/**
- * One box for the airport and where you are in it: "JFK" opens the airport, "JFK T4" or "Denver B32" opens it with the
- * lounges closest to there. The terminals load the first time the box is used.
- */
 export function AirportSearch({ carry = "", size = "md", className }: { carry?: string; size?: "md" | "lg"; className?: string }) {
   const id = useId();
   const router = useRouter();
@@ -69,7 +66,6 @@ export function AirportSearch({ carry = "", size = "md", className }: { carry?: 
             if (!open) return setOpen(true);
             const next = (at + (e.key === "ArrowDown" ? 1 : results.length - 1)) % results.length;
             setActive(next);
-            // Past the end of what shows, the list scrolls along.
             document.getElementById(`${id}-${next}`)?.scrollIntoView({ block: "nearest" });
           }
         }}
@@ -92,7 +88,7 @@ export function AirportSearch({ carry = "", size = "md", className }: { carry?: 
           className="absolute inset-x-0 top-full z-30 mt-1 max-h-[min(26rem,60dvh)] overflow-y-auto rounded-md border border-line bg-white text-left text-ink shadow-[var(--shadow-lift)]"
         >
           {results.map((r, i) => {
-            const Icon = r.place ? KIND_ICON[r.place.kind] : null;
+            const Icon = r.place ? PLACE_ICON[r.place.kind] : null;
             return (
               <li
                 key={`${r.airport.code} ${r.place?.kind} ${r.place?.title} ${r.from}`}
@@ -100,8 +96,7 @@ export function AirportSearch({ carry = "", size = "md", className }: { carry?: 
                 role="option"
                 aria-selected={i === at}
                 className={cn("flex cursor-pointer items-center gap-3 px-4 py-3", i === at ? "bg-sky" : "hover:bg-sky/60")}
-                // Keep the focus in the box, so this isn't taken for leaving it.
-                onMouseDown={(e) => e.preventDefault()}
+                onMouseDown={keepFocusInBox}
                 onClick={() => go(r)}
               >
                 <span className="w-12 shrink-0 font-semibold text-navy">{r.airport.code}</span>

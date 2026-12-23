@@ -10,32 +10,23 @@ import { formatWalk, stepTime, stretchOf, type MapStep } from "@/shared/lib/meas
 import { appleMapsUrl, googleMapsUrl, inSentence, type Route } from "@/shared/lib/wayfinding";
 import { StepIcon } from "./step-icon";
 
-/** Whether a lounge lets you in: `any` when no cards are being checked. */
 export type WayState = "open" | "no" | "closed" | "any";
 
-/** One lounge and the way to it from where the traveler is. */
 export interface LoungeWay {
   lounge: Lounge;
   state: WayState;
-  /** Its number on the map and in the list: 1 is the closest. Null when it isn't ranked. */
   n: number | null;
   minutes: number | null;
   meters: number | null;
-  /** The map doesn't know where in its terminal it is: the line ends about there. */
   approx: boolean;
-  /** What the way waits in line for: security, or immigration where security is at the gate (Singapore). */
   clears: Route["clears"];
-  /** Why there's no way to it from where they are, if there isn't (Heathrow, where you can only use your own terminal's lounges). */
   offLimits: Route["offLimits"];
-  /** It's across passport control from them, for other flights than theirs (Amsterdam). */
   otherSide: Route["otherSide"];
   steps: MapStep[];
-  /** Cards that open it, by their short names. */
   cards: string[];
 }
 
 export interface WayGroup {
-  /** Null for the main group, which is always open. */
   title: string | null;
   ways: LoungeWay[];
 }
@@ -47,16 +38,13 @@ interface ListProps {
   onPick: (l: Lounge) => void;
   step: number | null;
   onStep?: (i: number | null) => void;
-  /** Distances and times are being worked out. */
   pending: boolean;
-  /** So is which lounges are the closest: keep their places, rather than name one that may turn out not to be. */
   waiting: boolean;
   miles: boolean;
 }
 
 export const placeOf = (l: Lounge) => `${l.terminal}${l.location ? ` · ${inSentence(l.location)}` : ""}`;
 
-/** The same round number as the lounge's pin on the map. */
 function Badge({ way, chosen }: { way: LoungeWay; chosen: boolean }) {
   const muted = way.state === "no" || way.state === "closed";
   return (
@@ -74,11 +62,9 @@ function Badge({ way, chosen }: { way: LoungeWay; chosen: boolean }) {
   );
 }
 
-/** "within the Schengen area": the flights of a lounge across passport control. */
 export const flightsOf = (side: NonNullable<Route["otherSide"]>) => `${side.flights === "schengen" ? "within" : "leaving"} the Schengen area`;
 
 function Access({ way }: { way: LoungeWay }) {
-  // Your card may well open it, but that's no use from here.
   if (way.offLimits) return <span className="mt-1 block text-xs font-medium text-warn">{way.offLimits === "lounges" ? "Only for flights from other gates" : "Can't be reached from where you are"}</span>;
   return (
     <>
@@ -88,7 +74,6 @@ function Access({ way }: { way: LoungeWay }) {
   );
 }
 
-/** Whether your cards get you in. */
 function Entry({ way }: { way: LoungeWay }) {
   if (way.state === "closed")
     return (
@@ -129,7 +114,6 @@ const Waiting = () => (
   </span>
 );
 
-/** Lounges with the closest first. The chosen one opens to show the way, step by step. */
 export function WayList(props: ListProps) {
   const { groups, selected, waiting } = props;
   if (waiting)
@@ -150,7 +134,6 @@ export function WayList(props: ListProps) {
         ))}
       </div>
     );
-  // With nothing in the main group, the others are all there is to see.
   const only = !groups.some((g) => g.title === null && g.ways.length);
   return (
     <div>
@@ -161,7 +144,7 @@ export function WayList(props: ListProps) {
   );
 }
 
-function Group({ group, holds, ...props }: ListProps & { group: WayGroup; /** Open unless closed by hand. */ holds: boolean }) {
+function Group({ group, holds, ...props }: ListProps & { group: WayGroup; holds: boolean }) {
   const chosen = props.selected?.lounge.id;
   const [byHand, setByHand] = useState<{ open: boolean; chosen?: string } | null>(null);
   if (!group.ways.length) return null;
@@ -193,8 +176,6 @@ function Group({ group, holds, ...props }: ListProps & { group: WayGroup; /** Op
 function Row({ way, selected, onPick, pending, miles, ...rest }: Omit<ListProps, "groups"> & { way: LoungeWay }) {
   const chosen = selected?.lounge.id === way.lounge.id;
   const row = useRef<HTMLLIElement>(null);
-  // Chosen on the map: bring it into view in the list, without moving the page (again once the times are in, which put
-  // the list in order and the steps in the row).
   useEffect(() => {
     const el = row.current;
     const list = el?.closest<HTMLElement>("[data-ways]");
@@ -223,7 +204,6 @@ function Row({ way, selected, onPick, pending, miles, ...rest }: Omit<ListProps,
   );
 }
 
-/** The way to the chosen lounge, step by step. A step brings out its stretch on the map. */
 export function WayDetails({
   airport,
   way,
@@ -246,7 +226,6 @@ export function WayDetails({
           <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden /> {way.offLimits === "lounges" ? "This one is for passengers flying from its own part of the airport, so you can't use it from yours." : "You can't get to this one from where you are: here you can only clear security for the gates you fly from."} This is where it is.
         </p>
       )}
-      {/* First, since it may say to check before you go. */}
       {lounge.notes && (
         <p className="mb-2 flex items-start gap-1.5 text-[13px] leading-snug text-ink-2">
           <Info className="mt-0.5 h-3.5 w-3.5 shrink-0 text-brand" aria-hidden /> {lounge.notes}
@@ -311,12 +290,10 @@ export function WayDetails({
   );
 }
 
-/** The same lounges as cards to swipe through under the map, for phones. */
 export function WayStrip({ groups, selected, onPick, pending, waiting, miles }: Pick<ListProps, "groups" | "selected" | "onPick" | "pending" | "waiting" | "miles">) {
   const strip = useRef<HTMLOListElement>(null);
   const id = selected?.lounge.id;
   const ways = groups.flatMap((g) => g.ways);
-  // Its place in the row, which changes once the times are in (and there's no row before that).
   const at = ways.findIndex((w) => w.lounge.id === id);
   useEffect(() => {
     const el = strip.current;

@@ -18,7 +18,6 @@ const codes = (folder: string) => readdirSync(join(dir, folder)).filter((f) => f
 const mapOf = (code: string): AirportMapData => JSON.parse(readFileSync(join(dir, "airport-maps", `${code}.json`), "utf8"));
 const sceneOf = (code: string): AirportScene => JSON.parse(readFileSync(join(dir, "airport-scenes", `${code}.json`), "utf8"));
 
-/** A box of w × h meters around a point x, y meters east and south of the airport's own, as OpenStreetMap has it. */
 const box = (code: string, x: number, y: number, w: number, h: number) => {
   const g = airportGeo[code];
   const at = (px: number, py: number) => ({ lat: g.lat - py / 111_320, lon: g.lon + px / (111_320 * Math.cos((g.lat * Math.PI) / 180)) });
@@ -75,19 +74,15 @@ test("a map from raw data: names in our letters, courtyards kept, gates in their
   assert.ok(map.area, "the old terminal is nowhere near the gates");
 });
 
-// --- Water ----------------------------------------------------------------------------------------------------------
-
 type Spot = [number, number];
 type Line = ReturnType<typeof box>;
 const ringArea = (r: readonly Spot[]) => Math.abs(r.reduce((s, p, i) => s + p[0] * r[(i + 1) % r.length][1] - r[(i + 1) % r.length][0] * p[1], 0)) / 2;
 
-/** Tells whether a spot is in a scene's water: inside an area's outline, and not on one of the islands in it. */
 function waterTest(scene: AirportScene): (p: Spot) => boolean {
   const areas = scene.water.map((rings) => rings.map((r) => unflat(r)));
   return (p) => areas.some(([outline, ...islands]) => inRing(p, outline) && !islands.some((i) => inRing(p, i)));
 }
 
-/** What the builder makes of some raw data around one 100 m terminal: its airfield reaches 950 m each way. */
 function sceneOfRaw(raw: OsmElement): AirportScene {
   const terminals: AirportMapData["terminals"] = [{ name: "Terminal 1", rings: [[[-50, -50], [50, -50], [50, 50], [-50, 50]]] }];
   return buildScene("NRT", [raw], { code: "NRT", origin: [0, 0], terminals, runways: [], gates: [], attribution: "test" });
@@ -152,7 +147,6 @@ test("a sea that only goes around the island, out of the picture, isn't in it", 
 });
 
 test("a creek narrower than the drawing's precision is water all along, not a chain of puddles", () => {
-  /** The creek winds, with a ripple; its banks are 2.5 m to either side, square to the way it runs. */
   const middle = (x: number) => 300 + 30 * Math.sin(x / 130) + 5 * Math.sin(x / 23);
   const point = (x: number, y: number) => at(x, y, 0, 0)[0];
   const spot = (x: number, side: number) => {
@@ -161,7 +155,6 @@ test("a creek narrower than the drawing's precision is water all along, not a ch
   };
   const xs = Array.from({ length: 81 }, (_, i) => i * 10 - 400);
   const [bank, other] = [xs.map((x) => spot(x, -2.5)), [...xs].reverse().map((x) => spot(x, 2.5))];
-  // With a lake at its end most of the water is wide, so its average width says nothing about the creek.
   const lake = [point(450, 100), point(750, 100), point(750, 600), point(450, 600)];
   for (const [what, line] of [["on its own", [...bank, ...other, bank[0]]], ["flowing into a lake", [...bank, ...lake, ...other, bank[0]]]] as const) {
     const wet = waterTest(sceneOfRaw(river([...line])));
@@ -171,7 +164,6 @@ test("a creek narrower than the drawing's precision is water all along, not a ch
 });
 
 test("nothing stands in the water at any airport: no gate, parked plane, runway or terminal", () => {
-  /** A parked plane's nose, middle and tail. */
   const plane = ([x, y, heading, length]: AirportScene["planes"][number]) => {
     const h = (heading * Math.PI) / 180;
     return [0, 0.5, 1].map((k): Spot => [x - Math.sin(h) * length * k, y + Math.cos(h) * length * k]);
@@ -190,23 +182,17 @@ test("nothing stands in the water at any airport: no gate, parked plane, runway 
 });
 
 test("the real water is still there, and goes on past the edge of the picture", () => {
-  // In hectares, without the islands: LaGuardia's and San Francisco's bays, and the sea around Hong Kong's airport (whose
-  // island would add 2,100).
   for (const [code, least, most] of [["LGA", 7500, 8200], ["SFO", 13_700, 14_900], ["HKG", 21_000, 22_900]] as const) {
     const areas = sceneOf(code).water.map((rings) => rings.map((r) => ringArea(unflat(r)) / 10_000));
     const hectares = Math.max(...areas.map(([outline, ...islands]) => outline - islands.reduce((sum, a) => sum + a, 0)));
     assert.ok(hectares > least && hectares < most, `${code}: ${Math.round(hectares)} ha of water, not ${least}–${most}`);
   }
-  // Cut off at the airfield, the sea ended in a straight line in the first view of these.
   for (const code of ["BOS", "HND", "HNL", "JFK", "LGA", "SAN", "SFO", "SYD"])
     assert.equal(Math.max(...sceneOf(code).water.flat(2).map(Math.abs)), WATER_REACH, `${code}: its water is cut off`);
-  // The top of the picture when the map is zoomed out all the way, tilted as it opens.
   const frame = { width: 984, height: 666, pad: { top: 0, right: 0, bottom: 0, left: 0 } };
   const [, north] = groundAt({ x: 0, y: 0, dist: MAX_DIST, heading: 0, tilt: 50 }, frame, frame.width / 2, 0)!;
   assert.ok(Math.abs(north) < WATER_REACH, `the map shows ${Math.round(-north)} m`);
 });
-
-// --- Fixes ----------------------------------------------------------------------------------------------------------
 
 test("map fixes: buildings named, added, drawn and left out", () => {
   const terminal = (name: string | null, x: number): AirportMapData["terminals"][number] => ({ name, rings: [[[x, 0], [x + 100, 0], [x + 100, 80], [x, 80]]] });
@@ -214,7 +200,7 @@ test("map fixes: buildings named, added, drawn and left out", () => {
   const mex = fixMap(base("MEX", [terminal("Terminal 1", 0), terminal("Terminal ADO", 300)], [{ ref: "5", x: 1, y: 1, t: "Terminal 1" }, { ref: "9", x: 301, y: 1, t: "Terminal ADO" }]), []);
   assert.deepEqual(mex.terminals.map((t) => t.name), ["Terminal 1"]);
   assert.deepEqual(mex.gates.map((g) => g.ref), ["5"], "with its gates");
-  const id = Object.keys(MAP_FIXES.DEL.add!)[0];
+  const id = Object.keys(MAP_FIXES.DEL.nameTerminals!)[0];
   const raw: OsmElement[] = [way(1, { osm: id, building: "yes" }, box("DEL", 0, 0, 120, 90))];
   const del = fixMap(base("DEL", [terminal("Terminal 3", 900)]), raw);
   assert.deepEqual(del.terminals.map((t) => t.name), ["Terminal 3", "Terminal 2"]);
@@ -222,14 +208,13 @@ test("map fixes: buildings named, added, drawn and left out", () => {
   assert.throws(() => fixMap(base("DEL", []), []), /no building/, "a building that's gone from the data stops the build");
   const cdg = fixMap(base("CDG", [terminal("Terminal 2E", 0)]), []);
   assert.ok(cdg.terminals.some((t) => t.name === "Terminal 2F"));
-  const [ref, x, y] = MAP_FIXES.IAD.strays![0];
+  const [ref, x, y] = MAP_FIXES.IAD.strayGates![0];
   const iad = fixMap(base("IAD", [terminal("Concourse E", 1000)], [{ ref, x, y, t: null }, { ref, x: 1067, y: 1179, t: "Concourse E" }]), []);
   assert.deepEqual(iad.gates.map((g) => g.x), [1067], "the label on the ramp goes, the gate stays");
-  // Every fix still does something in the maps that ship.
   for (const [code, fix] of Object.entries(MAP_FIXES)) {
     const names = mapOf(code).terminals.map((t) => t.name);
-    for (const name of [...Object.values(fix.add ?? {}), ...Object.keys(fix.draw ?? {})]) assert.ok(names.includes(name), `${code}: ${name} isn't on the map`);
-    for (const name of fix.drop ?? []) assert.ok(!names.includes(name), `${code}: ${name} is still on the map`);
-    for (const [ref, x, y] of fix.strays ?? []) assert.ok(!mapOf(code).gates.some((g) => g.ref === ref && Math.hypot(g.x - x, g.y - y) < 5), `${code}: the stray ${ref} is still on the map`);
+    for (const name of [...Object.values(fix.nameTerminals ?? {}), ...Object.keys(fix.drawTerminals ?? {})]) assert.ok(names.includes(name), `${code}: ${name} isn't on the map`);
+    for (const name of fix.dropTerminals ?? []) assert.ok(!names.includes(name), `${code}: ${name} is still on the map`);
+    for (const [ref, x, y] of fix.strayGates ?? []) assert.ok(!mapOf(code).gates.some((g) => g.ref === ref && Math.hypot(g.x - x, g.y - y) < 5), `${code}: the stray ${ref} is still on the map`);
   }
 });

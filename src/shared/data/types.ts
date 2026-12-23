@@ -159,6 +159,7 @@ export interface Lounge {
   terminal: string;
   /** e.g. "After security, near gate B5" */
   location?: string;
+  spot?: readonly [lat: number, lon: number];
   /** e.g. "Opened 2025; showers available" */
   notes?: string;
   /**
@@ -172,17 +173,8 @@ export interface Lounge {
    * card is counted as getting in, and the row says why.
    */
   cardAccessUnconfirmed?: string;
-  /** The only flights it takes, where it says so: within the Schengen area, or leaving it (Amsterdam's two Aspire lounges). */
   flights?: "schengen" | "non-schengen";
-  /**
-   * The zones of airport-nav.ts whose flights it takes, where it says it's only for some terminals' (New York JFK's Turkish
-   * lounge: Terminal 1): from anywhere else it's shown, but never ranked or picked for you. Say so in `notes` too.
-   */
   flightsFrom?: string[];
-  /**
-   * Before security: the way there goes through none, and from the gates it means leaving and going through again after.
-   * "likely" where good sources disagree: the way says so.
-   */
   beforeSecurity?: boolean | "likely";
 }
 

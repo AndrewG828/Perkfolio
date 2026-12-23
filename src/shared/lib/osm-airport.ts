@@ -29,7 +29,6 @@ export function overpassQuery(code: string): string {
   return `[out:json][timeout:170];(way["aeroway"="terminal"](${b});relation["aeroway"="terminal"](${b});way["building"="terminal"](${b});node["aeroway"="gate"](${b});way["aeroway"="runway"](${b}););out geom;`;
 }
 
-/** Projects positions to meters from the airport's reference point: x east, y south. */
 export function projector(code: string): (p: LatLon) => [number, number] {
   const g = airportGeo[code];
   const k = Math.cos((g.lat * Math.PI) / 180);
@@ -73,13 +72,7 @@ function inside([x, y]: [number, number], ring: [number, number][]) {
   return c;
 }
 
-/**
- * Gates OpenStreetMap labels otherwise than the signs do, by airport: what passengers call a gate with this ref in this
- * terminal, or null for one that isn't theirs.
- */
 export const GATE_LABELS: Record<string, (ref: string, terminal: string | null) => string | null> = {
-  // Some are tagged with their stand's number, the terminal's digit in front: Terminal 4's gate 10 is 410, and Terminal
-  // 2's A23 is 223 and its B36 is 236.
   LHR: (ref, terminal) => {
     const m = /^([24])(\d\d)[LR]?$/.exec(ref);
     if (!m || !terminal?.startsWith(`Terminal ${m[1]}`)) return ref;
@@ -87,11 +80,9 @@ export const GATE_LABELS: Record<string, (ref: string, terminal: string | null) 
     if (m[1] === "4") return n >= 1 && n <= 25 ? String(n) : ref;
     return `${n <= 26 ? "A" : "B"}${n}`;
   },
-  // CA1 to CE5 are cargo stands.
   IAH: (ref) => (/^C[A-E]\d$/.test(ref) ? null : ref),
 };
 
-/** Each gate with its terminal and the label on its signs, without the ones that aren't for passengers. */
 export function labelGates(code: string, gates: AirportMapData["gates"], terminals: AirportMapData["terminals"]): AirportMapData["gates"] {
   return gates.flatMap((g) => {
     const t = g.t ?? terminalOf([g.x, g.y], terminals);
@@ -103,17 +94,14 @@ export function labelGates(code: string, gates: AirportMapData["gates"], termina
 
 const areaOf = (r: [number, number][]) => Math.abs(r.reduce((s, [x, y], i) => s + x * r[(i + 1) % r.length][1] - r[(i + 1) % r.length][0] * y, 0)) / 2;
 
-/** Courtyards at least this big (m²) are cut out of a terminal; smaller ones are light wells you'd walk around anyway. */
 const COURTYARD = 500;
 
-/** A building's outline (its outer rings), in the map's meters. */
 export function outline(code: string, e: OsmElement): [number, number][][] {
   const proj = projector(code);
   const lines = e.geometry ? [e.geometry] : (e.members ?? []).filter((m) => m.role !== "inner" && m.geometry).map((m) => m.geometry!);
   return lines.map((l) => simplifyRing(l.map(proj), 1.5)).filter((r) => r.length >= 3);
 }
 
-/** The courtyards in a building, in the map's meters. */
 export function courtyards(code: string, e: OsmElement): [number, number][][] {
   const proj = projector(code);
   return (e.members ?? [])
@@ -122,7 +110,6 @@ export function courtyards(code: string, e: OsmElement): [number, number][][] {
     .filter((r) => r.length >= 3 && areaOf(r) >= COURTYARD);
 }
 
-/** The named terminal a gate is in, or nearest to (within 120 m). */
 export function terminalOf([x, y]: [number, number], terminals: AirportMapData["terminals"]): string | null {
   const named = terminals.filter((t) => t.name);
   const hit = named.find((t) => t.rings.some((r) => inside([x, y], r)));
@@ -140,7 +127,6 @@ export function terminalOf([x, y]: [number, number], terminals: AirportMapData["
   return best.name;
 }
 
-/** A terminal's name in the letters our own data uses: Haneda's and Narita's are in Japanese. */
 const terminalName = (name: string | null) => {
   const jp = /第\s*([0-9０-９])\s*(?:旅客)?\s*ターミナル/.exec(name ?? "");
   return jp ? `Terminal ${jp[1].normalize("NFKC")}` : name;
@@ -176,7 +162,6 @@ export function build(code: string, raw: { elements: OsmElement[] }): AirportMap
   return { code, origin: [g.lat, g.lon], terminals, ...(area ? { area } : {}), runways, gates: labelGates(code, gates, terminals), attribution: "© OpenStreetMap contributors (ODbL)" };
 }
 
-/** See AirportMapData.area: null when the terminals are all around the numbered gates. */
 function passengerArea(gates: AirportMapData["gates"], terminals: AirportMapData["terminals"]): AirportMapData["area"] | null {
   if (!gates.length) return null;
   const box = (pts: [number, number][]): [number, number, number, number] => {

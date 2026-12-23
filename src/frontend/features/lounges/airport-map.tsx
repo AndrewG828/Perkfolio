@@ -98,7 +98,6 @@ function along(pts: Pt[], spacing: number): { p: Pt; deg: number }[] {
 }
 
 export interface AirportMapProps {
-  /** The airport's map, already worked out (useAirportMap). */
   data: AirportMapData;
   nav: AirportNav;
   lounges: Lounge[];
@@ -113,9 +112,9 @@ export interface AirportMapProps {
 }
 
 /**
- * The flat airport map, for browsers that can't draw the 3D one (map3d/): terminal outlines, runways and gates from
- * OpenStreetMap, with lounge pins and the current route on top, inside the buildings. Pan by dragging, zoom with the
- * wheel, pinch or the buttons; pins pick a destination.
+ * Indoor-style airport map (terminal outlines, runways and gates from OpenStreetMap) with lounge pins and the
+ * current route drawn on top, inside the buildings. Pan by dragging, zoom with the wheel, pinch or the buttons; pins
+ * pick a destination.
  */
 export default function AirportMap({ data, nav, lounges, grants, closed = () => false, checking, origin, route, target, onPick }: AirportMapProps) {
   /** A pan/zoom the user made, remembered for the route it was made on. */
@@ -148,8 +147,7 @@ export default function AirportMap({ data, nav, lounges, grants, closed = () => 
     const shown = target && !lounges.some((l) => l.id === target.id) ? [...lounges, target] : lounges;
     return shown.map((lounge) => ({ lounge, p: loungePoint(data, nav, lounge) })).filter((x): x is { lounge: Lounge; p: Pt } => x.p !== null);
   }, [data, nav, lounges, target]);
-  // One path per ring, with the courtyards in it: OSM's outer rings are unioned (overlapping ones mustn't cut holes in
-  // each other). A courtyard drawn by a ring it isn't in would be filled, so each goes with the first ring only.
+  // One path per ring: OSM's outer rings are unioned (overlapping ones mustn't cut holes in each other).
   const outlines = useMemo(() => {
     const path = (r: Pt[]) => `M${r.map((p) => `${p[0]} ${p[1]}`).join("L")}Z`;
     const holes = terminalHoles(data);
@@ -260,7 +258,6 @@ export default function AirportMap({ data, nav, lounges, grants, closed = () => 
   const names = zoneLabels(nav.zones);
   const zoneName = (id: string) => names.get(id) ?? id;
   const startGate = origin?.kind === "gate" ? origin.gate : undefined;
-  // When the gate isn't on the map the marker is at the zone's middle (the page says so): don't label it with the gate.
   const gateMissing = Boolean(startGate && geo?.startAt === "zone");
   // "Gate 3" rather than a bare number; from security, where you come out (the zone's middle), not the checkpoint.
   const youLabel =
@@ -517,7 +514,6 @@ export default function AirportMap({ data, nav, lounges, grants, closed = () => 
           {/* The lounge's ring, under the stations, so a train that stops beside it still shows its stop. */}
           {targetPin && (
             <g aria-hidden="true">
-              {/* As wide as a guess at where it is when that isn't known. */}
               <circle cx={targetPin.p[0]} cy={targetPin.p[1]} r={spotKnown(data, nav, targetPin.lounge) ? px(19) : Math.max(38, px(24))} fill="var(--color-brand)" opacity={0.16} />
               <circle cx={targetPin.p[0]} cy={targetPin.p[1]} r={px(14.5)} fill="none" stroke="var(--color-brand)" strokeWidth={2.5} vectorEffect="non-scaling-stroke" />
             </g>

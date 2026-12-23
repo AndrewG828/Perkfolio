@@ -1,8 +1,5 @@
-/**
- * The 3D map's shaders (WebGL2). `SOLID` draws everything with faces: flat ground (uLit = 0), lit buildings and planes,
- * glass walls, and their shadows, which are the same meshes pressed flat along the sunlight. `LINE` draws ribbons of a
- * width set per frame: the route, and the edges of the walls. `DISC` draws rings and glows on the ground.
- */
+export const LINE_STYLE = { edge: 0, route: 1, dashes: 2, dots: 3, glow: 4 } as const;
+export const DISC_KIND = { you: 0, lounge: 1, somewhere: 2 } as const;
 
 const HEAD = `#version 300 es
 precision highp float;
@@ -16,7 +13,7 @@ ${instanced ? "layout(location=3) in vec4 iPose;\nlayout(location=4) in vec4 iTi
 uniform mat4 uVP;
 uniform float uLift;
 uniform vec3 uSun;
-uniform float uFlat;
+uniform float uShadow;
 uniform float uFins;
 out vec3 vNor;
 out vec4 vCol;
@@ -31,13 +28,11 @@ void main() {
       ? `p *= iTint.w;
   p.xz = vec2(iPose.z * p.x - iPose.w * p.z, iPose.w * p.x + iPose.z * p.z) + iPose.xy;
   n.xz = vec2(iPose.z * n.x - iPose.w * n.z, iPose.w * n.x + iPose.z * n.z);
-  // A plane's fin has its own color.
   if (uFins > 0.5 && c.a < 0.5) c = vec4(iTint.rgb, 1.0);`
       : ""
   }
   p.y *= uLift;
-  // Shadows: along the light onto the ground.
-  if (uFlat > 0.5) p = vec3(p.x - uSun.x / uSun.y * p.y, 0.0, p.z - uSun.z / uSun.y * p.y);
+  if (uShadow > 0.5) p = vec3(p.x - uSun.x / uSun.y * p.y, 0.0, p.z - uSun.z / uSun.y * p.y);
   gl_Position = uVP * vec4(p, 1.0);
   vNor = n;
   vCol = c;
@@ -68,14 +63,15 @@ void main() {
     float d = max(dot(n, uSun), 0.0);
     c.rgb *= 0.70 + 0.10 * (0.5 + 0.5 * n.y) + 0.24 * d;
     if (uGlass > 0.0) {
-      // Window mullions every 4 m along the wall, gone once they'd be finer than a pixel, and a sill and header.
-      float u = dot(vPos.xz, vec2(-n.z, n.x)) / 4.0;
-      float w = fwidth(u);
-      float line = 1.0 - smoothstep(0.0, max(w * 1.4, 0.07), abs(fract(u) - 0.5) * -1.0 + 0.5);
+      const float WINDOW_WIDTH = 4.0;
+      float along = dot(vPos.xz, vec2(-n.z, n.x)) / WINDOW_WIDTH;
+      float pixel = fwidth(along);
+      float mullion = 1.0 - smoothstep(0.0, max(pixel * 1.4, 0.07), abs(fract(along) - 0.5) * -1.0 + 0.5);
+      float tooFine = smoothstep(0.12, 0.35, pixel);
       float h = clamp(vPos.y / (uTall * uLift), 0.0, 1.0);
       float pane = smoothstep(0.08, 0.14, h) * (1.0 - smoothstep(0.9, 0.96, h));
       c.rgb = mix(c.rgb, vec3(0.64, 0.77, 0.9), pane * 0.42 * uGlass);
-      c.rgb = mix(c.rgb, vec3(0.97, 0.98, 1.0), line * pane * uGlass * (1.0 - smoothstep(0.12, 0.35, w)));
+      c.rgb = mix(c.rgb, vec3(0.97, 0.98, 1.0), mullion * pane * uGlass * (1.0 - tooFine));
     }
   }
   float fog = smoothstep(uFogAt.x, uFogAt.y, vFar);
@@ -95,12 +91,12 @@ void main() {
 export const LINE_VS = `${HEAD}
 layout(location=0) in vec3 aPos;
 layout(location=1) in vec2 aOff;
-layout(location=2) in vec3 aAlong; // meters along, side, cap
+layout(location=2) in vec3 aAlong;
 uniform mat4 uVP;
 uniform float uLift;
 uniform float uHalf;
 uniform float uRaise;
-uniform float uFlat;
+uniform float uShadow;
 uniform vec3 uSun;
 out float vU;
 out float vV;
@@ -108,21 +104,18 @@ out float vFar;
 void main() {
   vec3 p = aPos;
   p.y = p.y * uLift + uRaise;
-  if (uFlat > 0.5) p = vec3(p.x - uSun.x / uSun.y * p.y, 0.0, p.z - uSun.z / uSun.y * p.y);
-  float l = max(length(aOff), 1e-4);
-  // Along the line, from its right-hand side: ends stick out by half the width, for round caps.
-  vec2 dir = vec2(aOff.y, -aOff.x) / l * aAlong.y;
-  p.xz += aOff * uHalf + dir * aAlong.z * uHalf;
+  if (uShadow > 0.5) p = vec3(p.x - uSun.x / uSun.y * p.y, 0.0, p.z - uSun.z / uSun.y * p.y);
+  float meters = aAlong.x;
+  float side = aAlong.y;
+  float cap = aAlong.z;
+  vec2 ahead = vec2(aOff.y, -aOff.x) / max(length(aOff), 1e-4) * side;
+  p.xz += aOff * uHalf + ahead * cap * uHalf;
   gl_Position = uVP * vec4(p, 1.0);
-  vU = aAlong.x + aAlong.z * uHalf;
-  vV = aAlong.y;
+  vU = meters + cap * uHalf;
+  vV = side;
   vFar = gl_Position.w;
 }`;
 
-/**
- * uStyle: 0 plain (wall edges), 1 the solid route with a white edge and arrows, 2 dashes (rides), 3 dots (a tunnel or
- * bridge, or outside security), 4 a soft glow under the route.
- */
 export const LINE_FS = `${HEAD}
 in float vU;
 in float vV;
@@ -143,18 +136,17 @@ void main() {
   vec4 c = uColor;
   float v = abs(vV);
   float fv = fwidth(vV);
-  if (uStyle == 0) {
+  if (uStyle == ${LINE_STYLE.edge}) {
     c.rgb = mix(c.rgb, uFog, smoothstep(uFogAt.x, uFogAt.y, vFar));
     outColor = c;
     return;
   }
-  // Round ends, at the ends of this stretch and where the line is being drawn.
-  float over = max(max(uRange.x - vU, vU - uRange.y), 0.0) / uHalf;
-  float tip = max(vU - (uReveal - uHalf), 0.0) / uHalf;
-  float r = length(vec2(max(over, uReveal < uRange.y ? tip : 0.0), v));
+  float pastEnds = max(max(uRange.x - vU, vU - uRange.y), 0.0) / uHalf;
+  float pastTip = uReveal < uRange.y ? max(vU - (uReveal - uHalf), 0.0) / uHalf : 0.0;
+  float r = length(vec2(max(pastEnds, pastTip), v));
   if (r > 1.0) discard;
   float focus = uFocus.y > uFocus.x ? smoothstep(uFocus.x - 1.0, uFocus.x, vU) * (1.0 - smoothstep(uFocus.y, uFocus.y + 1.0, vU)) : 1.0;
-  if (uStyle == 4) {
+  if (uStyle == ${LINE_STYLE.glow}) {
     float g = 1.0 - r;
     outColor = vec4(c.rgb, c.a * g * g * mix(0.35, 1.0, focus));
     return;
@@ -162,17 +154,15 @@ void main() {
   float s = vU / uHalf;
   vec3 white = vec3(1.0);
   float edge = smoothstep(0.78 - fv, 0.78 + fv, max(r, v));
-  // Outside the stretch that's brought out, paler.
   c.rgb = mix(c.rgb, white, 0.55 * (1.0 - focus));
-  if (uStyle == 1) {
-    // Arrows that point the way, moving along it.
+  if (uStyle == ${LINE_STYLE.route}) {
     float period = 5.4;
     float a = mod(s - uTime * 3.6 + v * 0.95, period);
     float fa = fwidth(s) + fwidth(v) * 0.95;
     float arrow = smoothstep(0.0, fa, a) * (1.0 - smoothstep(0.42, 0.42 + fa, a)) * (1.0 - smoothstep(0.48, 0.48 + fv * 1.5, v));
     c.rgb = mix(c.rgb, white, arrow * uArrows * mix(0.4, 0.95, focus));
     c.rgb = mix(c.rgb, white, edge);
-  } else if (uStyle == 2) {
+  } else if (uStyle == ${LINE_STYLE.dashes}) {
     float period = 4.4;
     float m = mod(s - uTime * 1.6, period);
     float d = length(vec2(max(abs(m - period * 0.5) - 1.0, 0.0), v * 0.8));
@@ -203,10 +193,6 @@ void main() {
   gl_Position = uVP * vec4(uCenter.x + aAt.x * uRadius, uCenter.y, uCenter.z + aAt.y * uRadius, 1.0);
 }`;
 
-/**
- * uKind: 0 where you are (a ring that pulses, and a fan of light the way you head), 1 the lounge (a glowing pad), 2 about
- * where the lounge is (a wide, soft circle with a broken edge).
- */
 export const DISC_FS = `${HEAD}
 in vec2 vAt;
 uniform vec3 uColor;
@@ -224,7 +210,7 @@ void main() {
   if (r > 1.0) discard;
   float a = 0.0;
   vec3 c = uColor;
-  if (uKind == 0) {
+  if (uKind == ${DISC_KIND.you}) {
     float beat = fract(uTime * 0.45);
     a = (1.0 - beat) * 0.34 * (1.0 - smoothstep(beat * 0.95 + 0.03, beat * 0.95 + 0.05, r)) * step(0.001, uTime);
     a = max(a, 0.16 * (1.0 - smoothstep(0.38, 0.42, r)));
@@ -236,7 +222,7 @@ void main() {
     float line = ring(r, 0.34, 0.028);
     c = mix(c, vec3(1.0), w * (1.0 - line));
     a = max(a, w);
-  } else if (uKind == 2) {
+  } else if (uKind == ${DISC_KIND.somewhere}) {
     float turns = atan(vAt.y, vAt.x) * 0.15915494 * 20.0;
     float dash = smoothstep(0.18, 0.24, abs(fract(turns) - 0.5));
     a = 0.2 * (1.0 - smoothstep(0.86, 0.9, r)) + 0.16 * (1.0 - smoothstep(0.0, 0.5, r));

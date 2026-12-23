@@ -18,8 +18,6 @@ const phone: Frame = { width: 358, height: 420, pad: { top: 92, right: 50, botto
 const view: View = { x: 120, y: -40, dist: 700, heading: 35, tilt: 54 };
 const near = (a: number, b: number, tolerance: number, why: string) => assert.ok(Math.abs(a - b) <= tolerance, `${why}: ${a} is not ${b}`);
 
-// --- The camera -------------------------------------------------------------------------------------------------
-
 test("a pixel on the ground and the spot under it are each other's", () => {
   for (const f of [wide, phone])
     for (const tilt of [0, 30, 54, 66])
@@ -129,9 +127,6 @@ test("views stay in range and move the short way round", () => {
   near(Math.abs(turn(half.heading, 0)), 0, 0.01, "through north");
 });
 
-// --- The terminals ------------------------------------------------------------------------------------------------
-
-/** Total area and lowest upward tilt of a flat mesh's triangles. */
 function flatArea(m: MeshData): { area: number; facingUp: boolean } {
   const f = new Float32Array(m.vertices);
   const at = (i: number) => [f[i * (VERTEX_BYTES / 4)], f[i * (VERTEX_BYTES / 4) + 2]];
@@ -156,7 +151,6 @@ test("a courtyard is a hole in the floor with walls round it", () => {
   const floor = flatArea(m.floors);
   near(floor.area, 100 * 80 - 30 * 30, 1, "floor");
   assert.ok(floor.facingUp, "floors face up");
-  // A wall is two triangles per straight stretch: four outside and four round the courtyard.
   assert.equal(m.walls.indices.length / 6, 8);
 });
 
@@ -204,12 +198,8 @@ test("every parked plane stands on paved ground", () => {
   }
 });
 
-// --- The water ----------------------------------------------------------------------------------------------------
-
-/** The mesh of a scene's water and nothing else. */
 const waterMesh = (water: AirportScene["water"]) =>
   airfieldMesh(airport([]), { code: "TST", aprons: [], taxiways: [], roads: [], rail: [], water, bridges: [], blocks: [], planes: [], attribution: "test" });
-/** What water should cover: each outline without the islands in it, in square meters. */
 const openWater = (water: AirportScene["water"]) =>
   water.reduce((sum, rings) => {
     const [outline, ...islands] = rings.map((r) => ringArea(unflat(r)));
@@ -233,15 +223,12 @@ test("water leaves its islands uncovered, also one that ends where the water doe
 test("every airport's water covers its outlines and none of its islands", () => {
   for (const code of Object.keys(airportNav)) {
     const { water }: AirportScene = JSON.parse(readFileSync(join(__dirname, "..", "public", "airport-scenes", `${code}.json`), "utf8"));
-    // One at a time: a pond that's triangulated wrong would be lost in a bay's area.
     for (const rings of water) {
       const [got, want] = [flatArea(waterMesh([rings])).area, openWater([rings])];
       assert.ok(Math.abs(got - want) < 0.01 * want, `${code}: ${Math.round(got)} m² of water painted where there are ${Math.round(want)}`);
     }
   }
 });
-
-// --- The route ----------------------------------------------------------------------------------------------------
 
 test("the line runs from you to the lounge: walks on the floor, rides over it", () => {
   const mesh = routeMesh([
@@ -266,7 +253,6 @@ test("the line runs from you to the lounge: walks on the floor, rides over it", 
 });
 
 test("the line is as wide in a bend as anywhere, also where one bend starts right after another", () => {
-  // Gate 22 at Buenos Aires to the Centurion Lounge.
   const pts: [number, number][] = [[-618.5, -692.5], [-516.5, -689.5], [-513.5, -692.5], [-510.5, -695.5], [-507.5, -698.5], [-456.5, -716.5]];
   const { vertices } = routeMesh([{ mode: "walk", pts }]).lines;
   for (let i = 0; i < vertices.length; i += LINE_FLOATS) {
@@ -275,12 +261,9 @@ test("the line is as wide in a bend as anywhere, also where one bend starts righ
   }
 });
 
-// --- What's written over it ---------------------------------------------------------------------------------------
-
 const pin = (id: string, x: number, y: number, selected = false): PinSpec => ({ id, x, y, selected, label: { w: 130, h: 24 } });
 type Rect = { x: number; y: number; w: number; h: number };
 const badge = (p: { x: number; y: number; r: number }): Rect => ({ x: p.x - p.r, y: p.y - p.r, w: 2 * p.r, h: 2 * p.r });
-/** Overlapping by more than the grid's rounding. */
 const overlap = (a: Rect, b: Rect) => Math.min(a.x + a.w, b.x + b.w) - Math.max(a.x, b.x) > 6 && Math.min(a.y + a.h, b.y + b.h) - Math.max(a.y, b.y) > 6;
 const above: View = { x: 0, y: 0, dist: 800, heading: 0, tilt: 50 };
 const place = (f: Frame, marks: Partial<Marks>, cards: Rect[] = []) => {
@@ -302,13 +285,11 @@ test("every lounge in view has a pin, clear of the cards and, where there's room
         if (q !== p && p.name) assert.ok(!overlap({ ...p.name, w: 130, h: 24 }, badge(q)), `${p.id}'s name covers ${q.id}`);
       }
     });
-    // Far too many for the room there is, in one spot: still every one of them.
     const crowd = [pin("chosen", 10, 0, true), ...Array.from({ length: 24 }, (_, i) => pin(`p${i}`, (i % 5) * 6, Math.floor(i / 5) * 6))];
     const all = place(f, { pins: crowd }, [card]).pins;
     assert.equal(all.length, crowd.length);
     for (const p of all) assert.ok(!overlap(badge(p), card), `${p.id} is under the card`);
   }
-  // The only ones left out: off the map, or with nothing but a card to go under.
   assert.equal(place(wide, { pins: [pin("far", 4000, 0)] }).pins.length, 0);
   assert.equal(place(wide, { pins: [pin("under", 0, 0)] }, [{ x: 0, y: 0, w: wide.width, h: wide.height }]).pins.length, 0);
 });
@@ -316,7 +297,6 @@ test("every lounge in view has a pin, clear of the cards and, where there's room
 test("the chosen lounge, you and the way come first, and the other pins make room", () => {
   for (const f of [wide, phone]) {
     const at = (x: number, y: number) => project(above, f, x, y);
-    // From just below the lounge up to it, with other lounges all along the way.
     const line = [at(0, 90), at(0, 30), at(60, 30), at(60, -40)];
     const { pins, you } = place(f, {
       pins: [pin("chosen", 60, -40, true), pin("a", 0, 80), pin("b", 4, 60), pin("c", 20, 30), pin("d", 58, 0), pin("e", 62, -36)],
@@ -335,7 +315,6 @@ test("the chosen lounge, you and the way come first, and the other pins make roo
       assert.ok(!overlap(badge(p), badge(chosen)), `${p.id} covers the chosen lounge`);
       assert.ok(!overlap(badge(p), { ...chosen.name!, w: 130, h: 24 }), `${p.id} covers its name`);
     }
-    // The way shows between them: no pin sits right on it.
     for (const p of others)
       for (let i = 1; i < line.length; i++)
         for (let t = 0; t <= 1; t += 0.05) {
@@ -351,7 +330,6 @@ test("names give way: the chosen one moves to where there's room, the others are
   const one = (cards: Rect[]) => place(f, { pins: [pin("chosen", 0, 0, true)] }, cards).pins[0];
   const free = one([]);
   assert.ok(free.name && free.name.x > free.x, "beside the badge when it can");
-  // Both sides taken at every height it could be raised to: below its foot.
   const boxed = one([
     { x: 0, y: 0, w: f.width / 2 - 24, h: g.y },
     { x: f.width / 2 + 4, y: 0, w: f.width / 2, h: g.y },
@@ -360,7 +338,6 @@ test("names give way: the chosen one moves to where there's room, the others are
   const nowhere = one([{ x: 0, y: 0, w: f.width, h: f.height }]);
   assert.equal(nowhere.name, null);
   assert.equal(nowhere.id, "chosen", "its pin still shows");
-  // Only the chosen one is named while the others would get in the way.
   const two = [pin("chosen", 0, 0, true), pin("other", 60, 30)];
   assert.ok(place(wide, { pins: two }).pins.every((p) => p.name));
   assert.deepEqual(place(wide, { pins: two, names: false }).pins.map((p) => Boolean(p.name)), [true, false]);
@@ -419,9 +396,6 @@ test("a button about a spot stays on the map, clear of the cards and other butto
   assert.equal(put(-20, 200), null, "gone with its spot");
 });
 
-// --- Moving it by hand ----------------------------------------------------------------------------------------------
-
-/** Just enough of an element to hand gestures to. */
 function touchpad() {
   const on = new Map<string, ((e: unknown) => void)[]>();
   const held = new Set<number>();
@@ -440,7 +414,6 @@ function touchpad() {
   let v: View = { ...above };
   const host: GestureHost = { view: () => v, frame: () => wide, onView: (n) => ((v = n), calls.push("view")), onTap: () => calls.push("tap"), onHint: (k) => calls.push(`hint:${k}`), full: () => false, flat: () => false };
   attachGestures(el as unknown as HTMLElement, host);
-  /** Sends an event; true when it was stopped. */
   const send = (type: string, x: number, y: number, o: { target?: unknown; pointerType?: string; pointerId?: number; buttons?: number } = {}) => {
     let stopped = false;
     const e = { type, clientX: x, clientY: y, pointerId: 1, pointerType: "mouse", button: 0, buttons: 1, target: map, preventDefault: () => (stopped = true), stopPropagation: () => {}, ...o };

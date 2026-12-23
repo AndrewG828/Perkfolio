@@ -10,7 +10,6 @@ import type { ParsedGate } from "@/shared/lib/wayfinding";
 import { useHydrated } from "@/frontend/state/wallet-store";
 import type { Locating } from "./place-picker";
 
-/** An exact spot in a terminal: tapped on the map, or where the phone says it is. */
 export interface Spot {
   zone: string;
   gate: ParsedGate | null;
@@ -18,25 +17,17 @@ export interface Spot {
   source: "map" | "phone";
 }
 
-/** Phones are rarely sure to better than this indoors; past it, a guess would send people the wrong way. */
-const TOO_VAGUE = 250;
-const NEARBY = 4_000;
+const TOO_VAGUE_METERS = 250;
+const NEARBY_METERS = 4_000;
 
 const far = (km: number, miles: boolean) => `${Math.max(1, Math.round(miles ? kmToMiles(km) : km)).toLocaleString("en-US")} ${miles ? "mi" : "km"}`;
 
-/**
- * The phone's location as a spot in the terminal. It's asked for only when the traveler taps the button, used only in
- * this browser, and never sent, stored or put in the address bar. Indoors the answer can take many seconds: `cancel` it
- * once they've said where they are some other way, so it doesn't take the place of that.
- */
 export function useLocation(code: string, data: AirportMapData | null | undefined, nav: AirportNav | null, miles: boolean, onFound: (s: Spot) => void): Locating & { cancel: () => void } {
   const hydrated = useHydrated();
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
   const available = hydrated && Boolean(data && nav) && "geolocation" in navigator;
-  /** Counts what's been asked or given up on: only the answer to the latest counts. */
   const asked = useRef(0);
-  // What's on the page by the time the answer comes.
   const found = useRef(onFound);
   useEffect(() => {
     found.current = onFound;
@@ -63,8 +54,8 @@ export function useLocation(code: string, data: AirportMapData | null | undefine
         const at = projector(code)({ lat: coords.latitude, lon: coords.longitude });
         const place = placeAt(data, nav, at, Math.min(150, Math.max(60, coords.accuracy)));
         const away = haversineKm({ lat: coords.latitude, lon: coords.longitude }, airportGeo[code]) * 1000;
-        if (coords.accuracy > TOO_VAGUE && away <= coords.accuracy + NEARBY) return fail("Your location is too rough in here to go by.");
-        if (!place) return fail(away > NEARBY ? `You're about ${far(away / 1000, miles)} from ${code}.` : `You don't look to be inside a terminal at ${code} yet.`);
+        if (coords.accuracy > TOO_VAGUE_METERS && away <= coords.accuracy + NEARBY_METERS) return fail("Your location is too rough in here to go by.");
+        if (!place) return fail(away > NEARBY_METERS ? `You're about ${far(away / 1000, miles)} from ${code}.` : `You don't look to be inside a terminal at ${code} yet.`);
         setBusy(false);
         found.current({ ...place, source: "phone" });
       },

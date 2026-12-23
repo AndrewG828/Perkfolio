@@ -133,7 +133,6 @@ export function stitchRings(rings: Pt[][]): Pt[][] {
 
 const ringCache = new WeakMap<AirportMapData, Pt[][][]>();
 
-/** Every terminal's courtyards (closed rings inside its outline). Same order as data.terminals. */
 export const terminalHoles = (data: AirportMapData): Pt[][][] => data.terminals.map((t) => (t.holes ?? []) as Pt[][]);
 
 /** Every terminal's rings, stitched closed (see stitchRings). Same order as data.terminals. */
@@ -192,7 +191,7 @@ function* buildGrid(data: AirportMapData): Generator<void, WalkGrid | null> {
     .map((rings, i) => ({ rings, holes: holes[i] }))
     .filter((s) => s.rings.length);
   if (!shapes.length) return null;
-  // Passenger area: the map's own, else around the gates (or every terminal when the map has no gates).
+  // Passenger area: around the gates (or every terminal when the map has no gates).
   const focus = data.gates.length ? data.gates.map((g) => [g.x, g.y] as Pt) : shapes.flatMap((s) => s.rings.flat());
   let [ax, ay, bx, by] = data.area ?? box(focus);
   [ax, ay, bx, by] = [ax - MARGIN, ay - MARGIN, bx + MARGIN, by + MARGIN];
@@ -423,7 +422,6 @@ function inRing([x, y]: Pt, r: Pt[]): boolean {
   return c;
 }
 
-/** Fills one outline, but for the holes in it (the rings after the first). */
 function rasterizeRing(g: Pick<WalkGrid, "x0" | "y0" | "cell" | "cols" | "rows">, shape: Pt[][], out: Uint8Array | Uint16Array, value: number) {
   const { x0, y0, cell, cols, rows } = g;
   // Edges as [top y, bottom y, x at the top, dx/dy], by top y; a scanline only looks at the edges it crosses.
@@ -595,10 +593,6 @@ export function outOfArm(
   return from;
 }
 
-/**
- * True for a cell in a pocket of a building: a few square meters (up to `area`) that only a passage narrower than twice
- * `room` leads to, like the gate end of a jet bridge that OSM draws as part of the terminal.
- */
 export function inPocket(g: WalkGrid, from: number, area = 600, room = 2.5): boolean {
   if (g.room[from] < room) return true;
   const most = area / (g.cell * g.cell);
@@ -983,10 +977,7 @@ export function wallCells(g: WalkGrid): Int32Array {
   return out;
 }
 
-/**
- * Walkable cells of a set that are on a wall of the building; with `room`, on the edge of the part of it at least that
- * many meters from the real outline (a concourse without its jet bridges).
- */
+/** Walkable cells of a set that are on a wall of the building. */
 function edgeCells(g: WalkGrid, member: (cell: number) => boolean, room = 0): number[] {
   const out: number[] = [];
   if (room <= 0) {
@@ -1010,8 +1001,7 @@ export interface Gap {
 /**
  * Where two separate walkable areas (cells `a` and `b` accept, e.g. two buildings joined by a tunnel or bridge
  * that isn't mapped as a terminal) come closest: every pair of wall cells within `slack` meters of the smallest gap,
- * closest first, so the caller can pick the one that suits the route. Empty if they're more than `maxGap` apart. With
- * `room`, between the parts of them at least that far from their real outlines (see edgeCells).
+ * closest first, so the caller can pick the one that suits the route. Empty if they're more than `maxGap` apart.
  */
 export function gapsBetween(g: WalkGrid, a: (cell: number) => boolean, b: (cell: number) => boolean, maxGap = 400, room = 0, slack = 25): Gap[] {
   const ea = edgeCells(g, a, room);
