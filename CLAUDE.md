@@ -154,7 +154,7 @@ The repository's upsert only writes if the stored version equals `base`; the new
 
 - **Access:** `/lounges` (search, big-airport tiles, directory, guest finder) and `/lounges/[code]`. Rules live in
   `shared/lib/lounge-access.ts` (`accessFor`, `refusedAt`, `isClosed`, `accessibleCountByAirport`); the directory part
-  (`terminalsAt`, `gateOf`, `bigAirports` = 5+ lounges, no card data) is `lounge-directory.ts`, which pages that only list
+  (`terminalsAt`, `gateOf`, `bigAirports` = 5+ lounges, U.S. first, no card data) is `lounge-directory.ts`, which pages that only list
   airports import. A lounge's own rule can turn a card away (`locationRules[].notAdmitted`: Arlanda admits only the
   consumer Platinum); a lounge with `cardAccessUnconfirmed` (Plaza Premium First) opens to no card; a `closed` lounge
   (dated `from`/`until`, checked against the visitor's date after hydration) shows "Closed until …" and is left out of
