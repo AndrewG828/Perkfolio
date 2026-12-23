@@ -264,7 +264,7 @@ function minutesToArea(data: AirportMapData, nav: AirportNav, origin: Origin, ro
     minutes = null;
     if (area && steps) {
       const metersToMiddle = steps[steps.length - 1].meters ?? 0;
-      const metersOffToOneSide = Math.hypot(metersToMiddle, area.spread);
+      const metersOffToOneSide = Math.hypot(metersToMiddle, area.expectedMetersAway);
       minutes = totalMinutes(steps.slice(0, -1)) + metersOffToOneSide / WALK_METERS_PER_MINUTE;
     }
     byArea.set(key, minutes);

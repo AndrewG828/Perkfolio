@@ -21,15 +21,12 @@ import { gateNodes, gatePoint, gatesOnWay, isInZone, loungePoint, originGeometry
  * doesn't draw, like ORD's B–C tunnel) only joins zones that have a walkway between them, always in the same place;
  * and pins and zone middles sit well inside the buildings (as roomy as the building within 50 m allows), pins by
  * their gates.
- *
- * The maps the browser builds from OpenStreetMap when there's no file (LAS, MIA, PHL, PHX) aren't covered: there's
- * no OSM data to build them from here.
  */
 
 const dir = join(__dirname, "..", "public", "airport-maps");
 /** Longest allowed connector: LAX's Midfield Satellite tunnel to Tom Bradley is about 280 m on the map. */
 const MAX_CONNECTOR = 300;
-const walkwayLimits = (nav: AirportNav) =>
+const namedWalkwayLimits = (nav: AirportNav) =>
   new Map(nav.links.flatMap((l) => (l.mode === "walk" && l.via ? [[linkKey(l.a, l.b), Math.max(MAX_CONNECTOR, l.minutes * WALK_METERS_PER_MINUTE)] as const] : [])));
 
 const dist = (a: Pt, b: Pt) => Math.hypot(a[0] - b[0], a[1] - b[1]);
@@ -110,9 +107,10 @@ function inCorridor(g: WalkGrid, p: Pt): boolean {
   const i = cellAt(g, p);
   if (i < 0 || g.room[i] < roomNear(g, p, 12) - 1.5) return false;
   const [c0, r0] = [i % g.cols, Math.floor(i / g.cols)];
-  const from = (j: number) => Math.hypot((j % g.cols) - c0, Math.floor(j / g.cols) - r0) * g.cell;
+  const metersAway = (j: number) => Math.hypot((j % g.cols) - c0, Math.floor(j / g.cols) - r0) * g.cell;
+  const isFloorRightHere = (j: number) => metersAway(j) <= g.room[i] + 4;
   const seen = new Set<number>();
-  let parts = 0;
+  let waysOn = 0;
   const R = Math.ceil(60 / g.cell);
   for (let y = r0 - R; y <= r0 + R; y++)
     for (let x = c0 - R; x <= c0 + R; x++) {
@@ -120,14 +118,15 @@ function inCorridor(g: WalkGrid, p: Pt): boolean {
       let size = 0;
       while (todo.length) {
         const j = todo.pop()!;
-        if (seen.has(j) || !g.walk[j] || g.room[j] < 1 || from(j) > 60 || from(j) <= g.room[i] + 4) continue;
+        if (seen.has(j) || !g.walk[j] || g.room[j] < 1 || metersAway(j) > 60 || isFloorRightHere(j)) continue;
         seen.add(j);
         size++;
         todo.push(j - 1, j + 1, j - g.cols, j + g.cols);
       }
-      if (size * g.cell ** 2 >= 200) parts++;
+      const squareMeters = size * g.cell ** 2;
+      if (squareMeters >= 200) waysOn++;
     }
-  return parts >= 2;
+  return waysOn >= 2;
 }
 
 /** Degrees between two directions (0 the same way, 180 straight back). */
@@ -144,7 +143,7 @@ function runwaysCrossed(data: AirportMapData, pts: Pt[]): number {
   return crossed;
 }
 
-const REMOTE: Record<string, RegExp> = { LAX: /^52[A-I]$/ };
+const GATES_IN_NO_ZONE: Record<string, RegExp> = { LAX: /^52[A-I]$/ };
 
 function isSameGate(a: string, b: string): boolean {
   const [p, q] = [parseGate(a), parseGate(b)];
@@ -176,29 +175,30 @@ function checkGates(data: AirportMapData, nav: AirportNav) {
     }
     for (const g of gatesOnWay(data, nav, [z.id])) {
       const p = parseGate(g.label);
-      const letters = p && !p.prefix ? (z.gates ?? []).filter((r) => r.prefix && p.number >= (r.from ?? 0) && p.number <= (r.to ?? Infinity)) : [];
-      for (const { prefix } of letters) {
+      const lettersLeftOut = p && !p.prefix ? (z.gates ?? []).filter((r) => r.prefix && p.number >= (r.from ?? 0) && p.number <= (r.to ?? Infinity)) : [];
+      for (const { prefix } of lettersLeftOut) {
         const found = gateNodes(data, nav, z.id, `${prefix}${p!.number}`);
         assert.ok(found.some((n) => n.x === g.x && n.y === g.y), `gate ${prefix}${p!.number} isn't found, though ${z.name} has a gate ${g.label} on the map`);
       }
     }
   }
-  let apart = 0;
+  let tooFarOut = 0;
   for (const g of data.gates) {
     const named = gatesNamed(g.ref).map((p) => ({ p, zones: zonesForGate(nav, p) }));
-    if (!named.length || named.some((x) => x.zones.length !== 1) || REMOTE[data.code]?.test(g.ref)) continue;
+    if (!named.length || named.some((x) => x.zones.length !== 1) || GATES_IN_NO_ZONE[data.code]?.test(g.ref)) continue;
     const here = placeAt(data, nav, [g.x, g.y]);
     if (!here) {
-      apart++;
+      tooFarOut++;
       continue;
     }
-    const own = named.some(({ p, zones: [z] }) => {
+    const isInItsZone = named.some(({ p, zones: [z] }) => {
       const start = originGeometry(data, nav, { kind: "gate", zone: z.id, gate: p })?.start;
-      return here.zone === z.id || (start && isInZone(data, nav, start, here.zone));
+      const doZonesShareItsFloor = start && isInZone(data, nav, start, here.zone);
+      return here.zone === z.id || doZonesShareItsFloor;
     });
-    assert.ok(own, `at gate ${g.ref} (${g.t}) you're in zone ${here.zone}, not ${named.map((x) => x.zones[0].id).join(" or ")}`);
+    assert.ok(isInItsZone, `at gate ${g.ref} (${g.t}) you're in zone ${here.zone}, not ${named.map((x) => x.zones[0].id).join(" or ")}`);
   }
-  assert.ok(apart <= 3, `${apart} gates on the map aren't in any terminal`);
+  assert.ok(tooFarOut <= 3, `${tooFarOut} gates on the map aren't in any terminal`);
 }
 
 function checkBuildings(data: AirportMapData, nav: AirportNav, g: WalkGrid) {
@@ -225,10 +225,14 @@ function placesToStart(data: AirportMapData, nav: AirportNav): { origin: Origin;
   return places;
 }
 
+const PASSED_WITHIN_METERS = 30;
+const LOOK_EVERY_METERS = 2;
+
 function passedAt(line: Pt[], from: number, to: number, spots: { x: number; y: number }[]): number {
-  for (let at = from; at <= to; at += 2) {
+  const farthestSeen = Math.hypot(PASSED_WITHIN_METERS, LOOK_EVERY_METERS / 2);
+  for (let at = from; at <= to; at += LOOK_EVERY_METERS) {
     const p = pointAt(line, at);
-    if (spots.some((g) => dist(p, [g.x, g.y]) < Math.hypot(30, 1))) return at;
+    if (spots.some((g) => dist(p, [g.x, g.y]) < farthestSeen)) return at;
   }
   return Infinity;
 }
@@ -347,11 +351,11 @@ for (const code of maps) {
     }
 
     const walkLinks = new Set(nav.links.filter((l) => l.mode === "walk").map((l) => linkKey(l.a, l.b)));
-    const limits = walkwayLimits(nav);
+    const limits = namedWalkwayLimits(nav);
     const stations = nav.zones.flatMap((z) => trainStations(data, nav, z));
     /** Meters of a polyline over the buildings' real outlines, but for its runs out of (or into) the buildings at its ends. */
-    const overBuildings = (pts: Pt[], through: (p: Pt) => boolean) => {
-      const inside = pts.slice(1).flatMap((b, i) => along(pts[i], b).slice(1)).map((p) => inOutline(p) && !through(p));
+    const overBuildings = (pts: Pt[], canWalkThrough: (p: Pt) => boolean) => {
+      const inside = pts.slice(1).flatMap((b, i) => along(pts[i], b).slice(1)).map((p) => inOutline(p) && !canWalkThrough(p));
       const [lo, hi] = [inside.indexOf(false), inside.lastIndexOf(false)];
       return { over: lo < 0 ? 0 : 2 * inside.slice(lo, hi + 1).filter(Boolean).length, ends: 2 * (lo < 0 ? inside.length : lo + inside.length - 1 - hi) };
     };
@@ -366,8 +370,8 @@ for (const code of maps) {
         const geo = routeGeometry(data, nav, origin, route, l);
         slowest = Math.max(slowest, performance.now() - t0);
         const where = `${name} → ${l.id}`;
-        const out = route.zones.findIndex((z, i) => i + 1 < route.zones.length && !route.links.includes(linkKey(z, route.zones[i + 1])));
-        const isInHall = out >= 0 && sharePublicHall(nav, route.zones[out], route.zones[out + 1]);
+        const leavesFrom = route.zones.findIndex((z, i) => i + 1 < route.zones.length && !route.links.includes(linkKey(z, route.zones[i + 1])));
+        const isThroughHall = leavesFrom >= 0 && sharePublicHall(nav, route.zones[leavesFrom], route.zones[leavesFrom + 1]);
         for (const p of [geo.start, geo.end]) assert.ok(p && isWalkable(g, p), `${where}: end point ${p} is outside`);
         // The start is in the zone you said (at your gate, or its middle when the gate isn't on the map).
         if (origin.kind === "gate") assert.ok(isInZone(data, nav, geo.start!, origin.zone), `${where}: starts in ${zoneAt(data, nav, geo.start!)} at ${geo.start}`);
@@ -378,12 +382,12 @@ for (const code of maps) {
           if (s.mode === "train") {
             // Trains stop only at stations (a zone's middle, or one of its stations).
             for (const p of s.pts) assert.ok(stations.some((q) => dist(p, q) < 1), `${where}: the train stops at ${p.map(Math.round)}, not a station`);
-          } else if (s.mode === "landside" && isInHall) {
+          } else if (s.mode === "landside" && isThroughHall) {
             for (let k = 1; k < s.pts.length; k++) for (const p of along(s.pts[k - 1], s.pts[k])) assert.ok(isWalkable(g, p), `${where}: the walk outside security leaves the buildings at ${p.map(Math.round)}`);
             assert.ok(length(s.pts) >= 20, `${where}: the walk outside security is ${Math.round(length(s.pts))} m long`);
           } else {
-            const joined = route.zones.flatMap((id) => nav.zones.find((z) => z.id === id)?.landsideOf ?? []);
-            const { over, ends } = overBuildings(s.pts, (p) => joined.some((id) => isInZone(data, nav, p, id)));
+            const joinedTerminals = route.zones.flatMap((id) => nav.zones.find((z) => z.id === id)?.landsideOf ?? []);
+            const { over, ends } = overBuildings(s.pts, (p) => joinedTerminals.some((id) => isInZone(data, nav, p, id)));
             assert.ok(over <= 40 && ends <= 80, `${where}: the ${s.mode} runs ${over} m over buildings (${ends} m getting out and in)`);
             const [crossed, between] = [runwaysCrossed(data, s.pts), runwaysCrossed(data, [s.pts[0], s.pts[s.pts.length - 1]])];
             assert.ok(crossed <= between, `${where}: the ${s.mode} crosses runways ${crossed} times, not the ${between} it has to`);
