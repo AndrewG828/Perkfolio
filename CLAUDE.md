@@ -164,8 +164,8 @@ The repository's upsert only writes if the stored version equals `base`; the new
   the concourse overview count open lounges only ("5 of 5 open lounges · 1 closed", `openOfLabel`). `airport-geo.ts` has
   the point each airport's map files and "Use my location" are measured from (changing one means rebuilding that
   airport's map, a test checks, and moving what `map-fixes.ts` draws on it by hand) and `terminalOrder` where natural
-  sorting is wrong (ATL's T, A–F); add both for a new airport. The schematic terminal map spaces pins by the gate parsed
-  from `location` ("near gate B18").
+  sorting is wrong (ATL's T, A–F); add both for a new airport. The schematic concourse overview (`terminal-map.tsx`,
+  folded under the 3D map) spaces pins by the gate parsed from `location` ("near gate B18").
 - **Where you are:** `place-picker.tsx` takes a terminal, gate or place in the visitor's words ("T4", "gate b 32",
   "TBIT", "haven't cleared security at terminal 1", a lounge). `shared/lib/place-words.ts` reads the words (flight
   numbers, waits, group sizes and checkpoint numbers aren't gates; "22B" is gate B22; "5B" is Terminal 5, unless there's
