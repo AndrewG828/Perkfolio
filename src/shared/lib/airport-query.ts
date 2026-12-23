@@ -188,10 +188,11 @@ function hitsFor(tokens: readonly string[], airports: readonly Airport[]): Hit[]
   const cities = new Set(airports.map((a) => namesOf(a).cityWords.join(" ")));
   const hits = airports.flatMap((a) => hitFor(tokens, a, cities) ?? []);
   const topScore = Math.max(...hits.map((h) => h.score));
+  const isDestination = (h: Hit) => Number(/^(?:to|for)$/.test(tokens[Math.min(...h.used) - 1] ?? ""));
   const best = hits.filter((h) => h.score === topScore).sort((a, b) => Math.min(...a.used) - Math.min(...b.used) || a.rankInArea - b.rankInArea);
   const taken = new Set(best.flatMap((h) => h.used));
   const othersNamedInFull = hits.filter((h) => h.score < topScore && h.isNamedInFull && !h.used.some((i) => taken.has(i)));
-  return [...best, ...othersNamedInFull];
+  return [...best, ...othersNamedInFull].sort((a, b) => isDestination(a) - isDestination(b));
 }
 
 export function splitAirportQuery(text: string, airports: readonly Airport[]): AirportQuery[] {
