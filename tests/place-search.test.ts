@@ -325,6 +325,9 @@ test("the number of a flight, a wait, a checkpoint or the people with them isn't
   check("MCO", { "gates 1-59": ["1", "59"], "gate 5 or 100": ["5", "100"] });
   check("JFK", { "2 people at terminal 4": "@4", "me and 2 kids at T4": "@4", "3 bags, T4": "@4", "1h layover at T4": "@4", "T4 in 1.5 hours": "@4", "17.45 T4": "@4", "2h30 at T4": "@4", "3h at T4": "@4", "T4 at 5 pm": "@4", "3 of us at T4": "@4", "T4 with 2 colleagues": "@4" });
   check("JFK", { "t8 flight at 7": "@8", "t8 flight leaves at 9": "@8", "t8 we take off at 7": "@8", "t4 until 6": "@4", "family of 4 at t8": "@8", "party of 2 t8": "@8", "plus 1 at t4": "@4" });
+  check("JFK", { "t8 flight at 7 pm": "@8", "flight at 6.30 pm, gate b32": "B32" });
+  for (const time of ["6.30", "6:30", "10.45", "6.30pm"])
+    for (let typed = 1; typed <= time.length; typed++) check("JFK", { [`t4 flight at ${time.slice(0, typed)}`]: "@4" });
   check("YYZ", { "two of us in terminal 1": ["@1D", "@1E", "@1F"], "find us a lounge in terminal 1": ["@1D", "@1E", "@1F"], "terminal 1 us flights": "@1F", "a couple of us, terminal 1": ["@1D", "@1E", "@1F"], "both of us are at terminal 1": ["@1D", "@1E", "@1F"] });
   check("JFK", { "5 gates from B22": "B22", "door 3, T4": "@4", "T4 row B": "@4" });
   check("LAX", { "international terminal 3h": "@B", "terminal 4 3h": "@4" });

@@ -81,7 +81,7 @@ const HOURS_AND_MINUTES = /\b\d\d?h\d\d\b/;
 const LENGTH_OF_TIME = /\b\d+(?:\.\d+)?[\s-]*(?:more )?(?:min(?:ute)?s?|h(?:ou)?rs?|days?)\b(?! suites)/;
 const COMPANIONS = /\bwith \d+ [a-z]+/;
 const GROUP_SIZE = /\b(?:\d+|two|three|four|five|six|both|all|some|(?:a )?(?:couple|few)|rest) of us\b|\b(?:family|party|group) of \w+|\bplus \d+\b/;
-const HOUR_OF_FLIGHT = /\b(?:(?:flight|departs|departing|departure|leaves|leaving|takes? off|takeoff|boards)(?: is)? at|until|till) (?:1[0-2]|[1-9])\b(?!:)/;
+const HOUR_OF_FLIGHT = /\b(?:(?:flight|departs|departing|departure|leaves|leaving|takes? off|takeoff|boards)(?: is)? at|until|till) (?:1[0-2]|[1-9])\b(?:[:.]\d{0,2})?(?:\s*[ap]\.?m\b)?/;
 const TIMES_AND_COUNTS = new RegExp(
   [CLOCK_TIME, HOUR_OF_DAY, HOURS_AND_MINUTES, LENGTH_OF_TIME, COMPANIONS, GROUP_SIZE, HOUR_OF_FLIGHT].map((r) => r.source).join("|"),
   "gi",
