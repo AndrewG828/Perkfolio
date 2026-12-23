@@ -18,7 +18,7 @@ export interface MapRow {
 
 export interface MapRoute {
   zones: Set<string>;
-  links: Set<string>;
+  links: ReadonlySet<NavLink>;
   /** Where "You" is: row id and gate number (if known). */
   you?: { row: string; gate?: number; label: string };
   targetId?: string;
@@ -60,7 +60,6 @@ export function TerminalMap({
   visible,
   route,
   onPick,
-  linkKey,
 }: {
   rows: MapRow[];
   grants: Map<string, LoungeAccessGrant[]>;
@@ -70,7 +69,6 @@ export function TerminalMap({
   visible: (l: Lounge) => boolean;
   route?: MapRoute;
   onPick?: (l: Lounge) => void;
-  linkKey?: (a: string, b: string) => string;
 }) {
   return (
     <section className="panel p-5" aria-labelledby="terminal-map-title">
@@ -121,7 +119,7 @@ export function TerminalMap({
           const crowded = items.length >= 5;
           const next = row.next;
           const nextRow = rows[idx + 1];
-          const nextOnRoute = next?.link && linkKey && nextRow && route?.links.has(linkKey(row.id, nextRow.id));
+          const nextOnRoute = next?.link && route?.links.has(next.link);
           const Icon = next?.link ? LINK_ICON[next.link.mode] : null;
           return (
             <li key={row.id}>

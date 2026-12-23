@@ -4,7 +4,7 @@ import { gateName, gatesNamed, refCovers } from "./gate-refs";
 import { gateOf, loungesAt } from "./lounge-directory";
 import { closestOnSegment, distance, headOf, lengthOf, partOfLine, pointAlong, tailOf, type Pt } from "./map-geometry";
 import { projector } from "./osm-airport";
-import { linkKey, parseGate, routeTo, sharePublicHall, WALK_METERS_PER_MINUTE, zoneForLounge, type Origin, type ParsedGate, type Route } from "./wayfinding";
+import { joins, parseGate, routeTo, sharePublicHall, WALK_METERS_PER_MINUTE, zoneForLounge, type Origin, type ParsedGate, type Route } from "./wayfinding";
 import {
   cellAt,
   cellCenter,
@@ -2050,9 +2050,7 @@ function walkableRoute(ix: ZoneIndex, data: AirportMapData, nav: AirportNav, ori
   const markersOnly: RouteGeometry = { segments: [], start, end, startAt };
   const modes: SegmentMode[] = [];
   for (let i = 0; i < zs.length - 1; i++) {
-    const key = linkKey(route.zones[i], route.zones[i + 1]);
-    const link = route.links.includes(key) ? nav.links.find((l) => linkKey(l.a, l.b) === key) : undefined;
-    modes.push(link ? link.mode : "landside");
+    modes.push(route.links.find((l) => joins(l, route.zones[i], route.zones[i + 1]))?.mode ?? "landside");
   }
   const n = zs.length;
 
@@ -2334,9 +2332,7 @@ function gateFollowingRoute(data: AirportMapData, nav: AirportNav, origin: Origi
   const exit: (Stop | null)[] = zones.map(() => null);
   const modes: SegmentMode[] = [];
   for (let i = 0; i < n - 1; i++) {
-    const key = linkKey(route.zones[i], route.zones[i + 1]);
-    const link = route.links.includes(key) ? nav.links.find((l) => linkKey(l.a, l.b) === key) : undefined;
-    const mode: SegmentMode = link ? link.mode : "landside";
+    const mode: SegmentMode = route.links.find((l) => joins(l, route.zones[i], route.zones[i + 1]))?.mode ?? "landside";
     modes.push(mode);
     const cross = mode === "walk" ? crossing(data, nav, zones[i], zones[i + 1]) : null;
     exit[i] = cross ? cross[0] : hubStop(data, nav, zones[i]);

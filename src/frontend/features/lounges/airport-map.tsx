@@ -6,7 +6,7 @@ import type { Lounge } from "@/shared/data/types";
 import type { AirportNav } from "@/shared/data/airport-nav";
 import { loungeNetworks } from "@/shared/data/networks";
 import type { LoungeAccessGrant } from "@/shared/lib/lounge-access";
-import { isZoneBeforeSecurity, zoneForLounge, type Origin, type Route } from "@/shared/lib/wayfinding";
+import { isZoneBeforeSecurity, wayKey, zoneForLounge, type Origin, type Route } from "@/shared/lib/wayfinding";
 import {
   loungePoint,
   routeGeometry,
@@ -136,7 +136,7 @@ export default function AirportMap({ data, nav, lounges, grants, closed = () => 
   // The route's geometry (a search on the walkable grid), redone only when the route itself changes: keyed on what it
   // is, since the page builds new origin and route objects on every render (typing, wallet sync, filters).
   const originKey = origin ? JSON.stringify(origin) : "";
-  const routeKey = route ? `${route.zones.join(">")}|${route.links.join(",")}` : "";
+  const routeKey = route ? wayKey(route) : "";
   const geo = useMemo(
     () => (route && origin && target ? routeGeometry(data, nav, origin, route, target) : null),
     // eslint-disable-next-line react-hooks/exhaustive-deps
