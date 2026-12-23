@@ -12,11 +12,10 @@ export { build };
 const USAGE = `Usage: npm run maps:build -- <raw-dir> [CODE …] [--replace]
 An airport that already has a map keeps it, since its routes are tested against that outline; --replace builds it again.`;
 
-function withTerminalsTagged(code: string, elements: OsmElement[]): OsmElement[] {
-  const isFromOverture = elements.some((e) => e.tags?.building && e.tags.osm);
-  if (!isFromOverture) return elements;
-  return [...terminalBuildings(code, elements), ...elements.filter((e) => !e.tags?.building && e.tags?.aeroway !== "terminal")];
-}
+const withTerminalsTagged = (code: string, elements: OsmElement[]): OsmElement[] => [
+  ...terminalBuildings(code, elements),
+  ...elements.filter((e) => !e.tags?.building && e.tags?.aeroway !== "terminal"),
+];
 
 function main() {
   const args = process.argv.slice(2);

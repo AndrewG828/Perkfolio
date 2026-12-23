@@ -1,3 +1,5 @@
+import type { Pt } from "./airport-map";
+
 export type FlatXY = number[];
 type WidthThenCenterLine = FlatXY;
 type HeightThenOutline = FlatXY;
@@ -16,3 +18,9 @@ export interface AirportScene {
   planes: [noseX: number, noseY: number, headingDegrees: number, lengthMeters: number][];
   attribution: string;
 }
+
+export const unflat = (f: FlatXY, from = 0): Pt[] => {
+  const pts: Pt[] = [];
+  for (let i = from; i + 1 < f.length; i += 2) pts.push([f[i], f[i + 1]]);
+  return pts;
+};

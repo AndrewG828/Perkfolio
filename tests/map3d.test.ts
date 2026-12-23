@@ -4,7 +4,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { clampView, fitView, freeCenter, groundAt, metersPerPixel, mixView, project, raised, routeHeading, shortestTurn, viewProjection, wayView, type Frame, type View } from "../src/frontend/features/lounges/map3d/camera";
 import { MapEngine, type FrameInfo } from "../src/frontend/features/lounges/map3d/engine";
-import { airfieldMesh, alongRoute, beaconMesh, inRing, lengthOf, LINE_FLOATS, PALETTE, personMesh, planeMesh, routeMesh, shapesOf, terminalMesh, terminalShapes, trainMesh, unflat, VERTEX_BYTES, type MeshData } from "../src/frontend/features/lounges/map3d/geometry";
+import { airfieldMesh, alongRoute, beaconMesh, inRing, lengthOf, LINE_FLOATS, PALETTE, personMesh, planeMesh, routeMesh, shapesOf, terminalMesh, terminalShapes, trainMesh, VERTEX_BYTES, type MeshData } from "../src/frontend/features/lounges/map3d/geometry";
 import { attachGestures, dragTo, turnAt, zoomAt, type GestureHost } from "../src/frontend/features/lounges/map3d/gestures";
 import { placeMarks, placePopup, Space, TAKEN, type Marks, type PinSpec } from "../src/frontend/features/lounges/map3d/overlay";
 import { DISC_FS, DISC_VS, LINE_FS, LINE_VS, SHADOW_FS, SOLID_FS, SOLID_VS, UNIFORMS } from "../src/frontend/features/lounges/map3d/shaders";
@@ -12,7 +12,7 @@ import { shortZoneName, zoneLabels } from "../src/frontend/features/lounges/map-
 import { airportNav } from "../src/shared/data/airport-nav";
 import { lounges } from "../src/shared/data/lounges";
 import { loungePoint, type AirportMapData } from "../src/shared/lib/airport-map";
-import type { AirportScene } from "../src/shared/lib/airport-scene";
+import { unflat, type AirportScene } from "../src/shared/lib/airport-scene";
 
 const wide: Frame = { width: 820, height: 600, pad: { top: 92, right: 58, bottom: 58, left: 22 } };
 const phone: Frame = { width: 358, height: 420, pad: { top: 92, right: 50, bottom: 58, left: 12 } };

@@ -1,6 +1,6 @@
 import earcut from "earcut";
 import { bounds, type AirportMapData, type Pt, type SegmentMode } from "@/shared/lib/airport-map";
-import type { AirportScene, FlatXY } from "@/shared/lib/airport-scene";
+import { unflat, type AirportScene } from "@/shared/lib/airport-scene";
 import { terminalHoles, terminalRings } from "@/shared/lib/walkable";
 import { deg, rad } from "./camera";
 
@@ -103,12 +103,6 @@ function normal(a: V3, b: V3, c: V3): V3 {
   const l = Math.hypot(x, y, z) || 1;
   return [x / l, y / l, z / l];
 }
-
-export const unflat = (f: FlatXY, from = 0): Pt[] => {
-  const out: Pt[] = [];
-  for (let i = from; i + 1 < f.length; i += 2) out.push([f[i], f[i + 1]]);
-  return out;
-};
 
 const distance = (a: Pt, b: Pt) => Math.hypot(b[0] - a[0], b[1] - a[1]);
 const leftOf = ([dx, dy]: Pt): Pt => [dy, -dx];
