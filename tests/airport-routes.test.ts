@@ -257,7 +257,8 @@ function checkList(data: AirportMapData, nav: AirportNav, origin: Origin, name: 
       assert.ok(total - from < 15 || startsThere, `${where}: "${last.text}" starts ${Math.round(total - from)} m away, before ${zone}`);
     }
     if (!m.approx) return;
-    const area = `${m.lounge.terminal}, ${/\b(?:east|west|north|south) side\b/i.exec(m.lounge.location ?? "")?.[0] ?? "anywhere"}`;
+    const side = /\b(?:east|west|north|south) side\b/i.exec(m.lounge.location ?? "")?.[0] ?? "anywhere";
+    const area = `${m.lounge.terminal}, ${side}, ${m.lounge.beforeSecurity ? "before" : "past"} security`;
     const same = times.get(area) ?? m;
     assert.equal(m.exactMinutes, same.exactMinutes, `${where}: not as far as ${same.lounge.id}, whose spot in ${area} isn't known either`);
     times.set(area, same);

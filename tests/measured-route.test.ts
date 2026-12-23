@@ -2,13 +2,13 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { airportNav } from "../src/shared/data/airport-nav";
-import { gatePoint, gatesOnWay, isInZone, originGeometry, placeAt, routeGeometry, zoneMarkers, type AirportMapData } from "../src/shared/lib/airport-map";
+import { airportNav, type GateRule } from "../src/shared/data/airport-nav";
+import { gateNodes, gatePoint, gatesOnWay, isInZone, originGeometry, placeAt, routeGeometry, zoneMarkers, type AirportMapData } from "../src/shared/lib/airport-map";
 import { isClosed } from "../src/shared/lib/lounge-access";
-import { loungesAt } from "../src/shared/lib/lounge-directory";
+import { gateOf, loungesAt } from "../src/shared/lib/lounge-directory";
 import { distance, type Pt } from "../src/shared/lib/map-geometry";
 import { distanceAndTime, formatWalk, measureRoute, passing, pausesOf, rankMeasured, stretchOf, turnFor, type MeasuredRoute } from "../src/shared/lib/measured-route";
-import { landsideMode, parseGate, resolveOrigin, routeTo, type Origin } from "../src/shared/lib/wayfinding";
+import { landsideMode, parseGate, resolveOrigin, routeTo, type Origin, type ParsedGate } from "../src/shared/lib/wayfinding";
 import { withLounges } from "./lounge-data";
 
 const maps = new Map<string, AirportMapData>();
@@ -21,6 +21,7 @@ const at = (code: string, from: string): Origin => {
   assert.ok(r.ok, `${code} ${from}`);
   return r.origin;
 };
+const refersTo = (r: GateRule, g: ParsedGate) => r.prefix === g.prefix && g.number >= (r.from ?? 0) && g.number <= (r.to ?? 999);
 const ranked = (code: string, from: string, data = mapOf(code)): MeasuredRoute[] => {
   const origin = at(code, from);
   return rankMeasured(
@@ -104,6 +105,78 @@ test("the first step says which way to turn", () => {
     const lounge = loungesAt(code).find((l) => l.id === id);
     assert.ok(lounge, id);
     assert.match(measureRoute(mapOf(code), airportNav[code], at(code, gate), lounge)!.steps[0].text, says);
+  }
+});
+
+const firstStep = (code: string, from: string, id: string) => measureRoute(mapOf(code), airportNav[code], at(code, from), loungesAt(code).find((l) => l.id === id)!)!.steps[0];
+
+test("the turn is the one you take facing away from your gate's wall, on narrow piers and beside halls too", () => {
+  const turns: [string, string, string, string][] = [
+    ["IAD", "@Z:Z9", "united-club-iad-c", "Turn left out of gate Z9"],
+    ["PHL", "@F:F6", "chase-sapphire-phl-de", "Turn left out of gate F6"],
+    ["JFK", "@4B:B48", "centurion-jfk-t4", "Turn left out of gate B48"],
+    ["IAH", "@B:B45", "centurion-iah-d", "Turn left out of gate B45"],
+    ["IAH", "@B:B40", "centurion-iah-d", "Turn right out of gate B40"],
+    ["DEN", "@A:A29", "united-club-den-a", "Turn right out of gate A29"],
+    ["SJC", "@A:7", "pp-sjc-the-club-a", "Turn right out of gate 7"],
+    ["MCO", "@C:251", "plaza-premium-mco-c", "Turn left out of gate 251"],
+    ["JFK", "@8:39", "pp-jfk-minute-suites-t8", "Turn left out of gate 39"],
+    ["DCA", "@D:D36", "admirals-club-dca-e", "Go straight out of gate D36"],
+  ];
+  for (const [code, from, id, says] of turns) assert.ok(firstStep(code, from, id).text.startsWith(`${says} and `), `${code} ${from}: ${firstStep(code, from, id).text}`);
+});
+
+test("on a narrow pier, You stands by your own gate and not past the next ones", () => {
+  for (const [code, zone, label] of [["IAH", "B", "B53"], ["HNL", "G", "G9"], ["SAN", "2E", "20"], ["FRA", "C", "C11"], ["MSP", "A", "A12"], ["YYZ", "1D", "D12"]]) {
+    const [data, nav] = [mapOf(code), airportNav[code]];
+    const here = originGeometry(data, nav, at(code, `@${zone}:${label}`))!.start!;
+    const away = Math.min(...gateNodes(data, nav, zone, label).map((g) => distance([g.x, g.y], here)));
+    assert.ok(away < 40, `${code} ${label}: ${Math.round(away)} m away`);
+  }
+});
+
+test("a lounge before security costs no wait there from before security", () => {
+  for (const [code, from, id, minutes] of [["CUN", "landside:3", "pp-cun-the-lounge-t3", 1], ["HND", "landside:2", "pp-hnd-power-central-t2", 2]] as const) {
+    const lounge = loungesAt(code).find((l) => l.id === id);
+    assert.ok(lounge, id);
+    const m = measureRoute(mapOf(code), airportNav[code], at(code, from), lounge)!;
+    assert.equal(m.minutes, minutes, `${code} ${from}`);
+    assert.ok(m.steps.every((s) => s.kind !== "security"), `${code} ${from}`);
+  }
+});
+
+test("gates are only named on the way once you're among them", () => {
+  let checked = 0;
+  for (const code of ["SIN", "FRA", "MTY"]) {
+    for (const z of airportNav[code].zones) {
+      for (const l of loungesAt(code)) {
+        const m = measureRoute(mapOf(code), airportNav[code], at(code, `landside:${z.id}`), l);
+        if (!m || m.route.offLimits) continue;
+        const security = m.steps.findIndex((s) => s.kind === "security");
+        const before = security < 0 ? m.steps : m.steps.slice(0, security);
+        for (const s of before) assert.ok(!/^Past gate/.test(s.note ?? ""), `${code} ${z.id} → ${l.id}: ${s.note}`);
+        checked++;
+      }
+    }
+  }
+  assert.ok(checked > 50, `${checked}`);
+});
+
+test("the minutes between a big terminal's piers are about what the map measures", () => {
+  const median = (xs: number[]) => [...xs].sort((a, b) => a - b)[Math.floor(xs.length / 2)];
+  for (const [code, nav] of Object.entries(airportNav)) {
+    for (const z of nav.zones.filter((x) => x.minutesBetweenPiers)) {
+      const runOf = (label: string) => z.gates!.findIndex((r) => refersTo(r, parseGate(label)!));
+      const here = loungesAt(code).filter((l) => gateOf(l) && z.gates!.some((r) => refersTo(r, parseGate(gateOf(l)!)!)));
+      const walks = gatesOnWay(mapOf(code), nav, [z.id]).flatMap((g) =>
+        here.filter((l) => runOf(gateOf(l)!) !== runOf(g.label)).flatMap((l) => {
+          const m = measureRoute(mapOf(code), nav, at(code, `@${z.id}:${g.label}`), l);
+          return m && m.route.zones.length === 1 ? [m.exactMinutes] : [];
+        }),
+      );
+      assert.ok(walks.length, `${code} ${z.id}: no lounge on another pier`);
+      assert.ok(Math.abs(median(walks) - z.minutesBetweenPiers!) <= 1.5, `${code} ${z.id}: ${median(walks).toFixed(1)} min measured, ${z.minutesBetweenPiers} given`);
+    }
   }
 });
 

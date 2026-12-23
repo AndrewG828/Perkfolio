@@ -268,7 +268,7 @@ export default function AirportMap({ data, nav, lounges, grants, closed = () => 
       ? startGate && !gateMissing
         ? `${startGate.prefix ? "" : "Gate "}${startGate.label}`
         : zoneName(origin.zone)
-      : route && !route.clears
+      : route && route.steps[0]?.kind !== "security"
         ? "Before security"
         : `After ${route?.clears ?? "security"}`;
   const isOpen = (l: Lounge) => (grants.get(l.id)?.length ?? 0) > 0;

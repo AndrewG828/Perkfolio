@@ -4,6 +4,7 @@ import { gateOf } from "./lounge-directory";
 import { gatesNamed } from "./gate-refs";
 import { gateNodes, gatesOnWay, halfOf, isInZone, routeGeometry, routeToArea, spotKnown, type AirportMapData, type RouteGeometry, type SegmentMode } from "./airport-map";
 import { closestOnSegment, distance, lengthOf, partOfLine, pointAlong, type Pt } from "./map-geometry";
+import { doorOnConcourse, walkGrid, type WalkGrid } from "./walkable";
 import { inSentence, lowerFirst, parseGate, rankingTier, routeTo, WALK_METERS_PER_MINUTE, type Origin, type Route, type RouteStep, type StepKind } from "./wayfinding";
 
 type RouteStretch = [fromShare: number, toShare: number];
@@ -33,7 +34,9 @@ export interface MeasuredRoute {
 const STRAIGHT_ON_DEGREES = 35;
 const TURNING_BACK_DEGREES = 155;
 
-export function turnFor(facing: Pt, way: Pt): "left" | "right" | "straight" | null {
+type Turn = "left" | "right" | "straight";
+
+export function turnFor(facing: Pt, way: Pt): Turn | null {
   const degreesClockwise = (Math.atan2(facing[0] * way[1] - facing[1] * way[0], facing[0] * way[0] + facing[1] * way[1]) * 180) / Math.PI;
   if (Math.abs(degreesClockwise) < STRAIGHT_ON_DEGREES) return "straight";
   if (Math.abs(degreesClockwise) > TURNING_BACK_DEGREES) return null;
@@ -116,7 +119,7 @@ export function measureRoute(data: AirportMapData, nav: AirportNav, origin: Orig
   const geo = routeGeometry(data, nav, origin, route, lounge);
   const approx = !spotKnown(data, nav, lounge);
   if (route.offLimits) return { lounge, route, geo, steps: [], minutes: route.minutes, meters: null, exactMinutes: Infinity, approx };
-  let steps = measureSteps(data, nav, route, geo, gatesAtBothEnds(data, nav, origin, route, lounge));
+  let steps = measureSteps(data, nav, origin, route, geo, gatesAtBothEnds(data, nav, origin, route, lounge));
   const exactMinutes = steps && (approx ? minutesToArea(data, nav, origin, route, lounge) : totalMinutes(steps));
   if (!steps || exactMinutes === null) {
     const estimated = route.steps.map(({ kind, text, minutes, caution, by }) => ({ kind, text, minutes, caution, by }));
@@ -153,7 +156,14 @@ const isWalk = (mode: SegmentMode) => mode === "walk" || mode === "connector" ||
 const AT_ITS_DOOR_METERS = 25;
 const ZONE_ENTRY_STRIDE_METERS = 4;
 
-function measureSteps(data: AirportMapData, nav: AirportNav, route: Route, geo: RouteGeometry, atBothEnds: ReadonlySet<string>): TimedStep[] | null {
+function measureSteps(
+  data: AirportMapData,
+  nav: AirportNav,
+  origin: Origin,
+  route: Route,
+  geo: RouteGeometry,
+  atBothEnds: ReadonlySet<string>,
+): TimedStep[] | null {
   const segs = geo.segments;
   const atItsDoor = geo.start && geo.end && route.zones.length === 1 && distance(geo.start, geo.end) < AT_ITS_DOOR_METERS;
   if (!segs.length && !atItsDoor) return null;
@@ -163,6 +173,7 @@ function measureSteps(data: AirportMapData, nav: AirportNav, route: Route, geo: 
   const steps: TimedStep[] = [];
   let next = 0;
   let done = 0;
+  let isAmongGates = origin.kind !== "landside";
 
   const takeSegments = (fits: (mode: SegmentMode) => boolean, most = Infinity): { pts: Pt[]; from: number; length: number } => {
     const [pts, from]: [Pt[], number] = [[], done];
@@ -188,7 +199,7 @@ function measureSteps(data: AirportMapData, nav: AirportNav, route: Route, geo: 
         end = isZoneOnlyRunPast ? at : (entry ?? length);
       }
       const meters = end - at;
-      const note = pts.length > 1 && meters > 1 ? passing(gatesAlong(gates, partOfLine(pts, at, end), atBothEnds), atBothEnds) : undefined;
+      const note = isAmongGates && pts.length > 1 && meters > 1 ? passing(gatesAlong(gates, partOfLine(pts, at, end), atBothEnds), atBothEnds) : undefined;
       steps.push({ kind: s.kind, text: s.text, note, caution: s.caution, meters, exactMinutes: meters / WALK_METERS_PER_MINUTE, span: spanOf(from + at, from + end) });
       at = end;
     });
@@ -219,8 +230,11 @@ function measureSteps(data: AirportMapData, nav: AirportNav, route: Route, geo: 
     else if (s.kind === "exit") {
       addWalk([...pendingWalks, s]);
       pendingWalks = [];
-    } else if (s.kind === "security") steps.push({ kind: s.kind, text: s.text, caution: s.caution, exactMinutes: s.minutes });
-    else if (s.kind === "landside" && s.by === "walk") addTrip(s, takeSegments(isWalk).length);
+      isAmongGates = false;
+    } else if (s.kind === "security") {
+      steps.push({ kind: s.kind, text: s.text, caution: s.caution, exactMinutes: s.minutes });
+      isAmongGates = true;
+    } else if (s.kind === "landside" && s.by === "walk") addTrip(s, takeSegments(isWalk).length);
     else {
       addWalkToStop(s.by ?? s.kind);
       addTrip(s);
@@ -238,11 +252,11 @@ function minutesToArea(data: AirportMapData, nav: AirportNav, origin: Origin, ro
   if (!byOrigin) minutesToAreas.set(data, (byOrigin = new WeakMap()));
   let byArea = byOrigin.get(origin);
   if (!byArea) byOrigin.set(origin, (byArea = new Map()));
-  const key = [route.zones[route.zones.length - 1], lounge.terminal, halfOf(lounge)].join(" ");
+  const key = [route.zones[route.zones.length - 1], lounge.terminal, halfOf(lounge), Boolean(lounge.beforeSecurity)].join(" ");
   let minutes = byArea.get(key);
   if (minutes === undefined) {
     const area = routeToArea(data, nav, origin, route, lounge);
-    const steps = area && measureSteps(data, nav, route, area.geo, new Set());
+    const steps = area && measureSteps(data, nav, origin, route, area.geo, new Set());
     minutes = null;
     if (area && steps) {
       const metersToMiddle = steps[steps.length - 1].meters ?? 0;
@@ -282,6 +296,28 @@ const WALK_WORTH_A_TURN_METERS = 35;
 const GATE_BY_THE_START_METERS = 45;
 const FACING_UNCLEAR_METERS = 3;
 const LOOK_AHEAD_METERS = 30;
+const SOON_AFTER_THE_GATE_METERS = 120;
+const RIGHT_BY_METERS = 15;
+
+const from = (a: Pt, b: Pt): Pt => [b[0] - a[0], b[1] - a[1]];
+
+function directionLeaving(place: Pt, way: readonly Pt[], meters: number): Pt {
+  let [nearest, leaves] = [way[0], way[0]];
+  for (let at = 0; at <= Math.min(SOON_AFTER_THE_GATE_METERS, meters); at += 3) {
+    const p = pointAlong(way, at);
+    if (distance(p, place) < distance(nearest, place)) nearest = p;
+    if (distance(p, place) <= LOOK_AHEAD_METERS) leaves = pointAlong(way, Math.min(at + 3, meters));
+  }
+  return from(distance(nearest, place) <= RIGHT_BY_METERS ? nearest : place, leaves);
+}
+
+export function turnOutOfGate(grid: WalkGrid | null, gate: Pt, way: readonly Pt[], meters: number): Turn | null {
+  const door = grid && doorOnConcourse(grid, gate);
+  if (door) return turnFor(door.facing, directionLeaving(door.inside, way, meters));
+  const start = way[0];
+  if (distance(gate, start) <= FACING_UNCLEAR_METERS) return null;
+  return turnFor(from(gate, start), from(start, pointAlong(way, Math.min(LOOK_AHEAD_METERS, meters))));
+}
 
 function sayTurn(data: AirportMapData, nav: AirportNav, geo: RouteGeometry, zone: string, gate: string, step: TimedStep): TimedStep {
   const start = geo.start;
@@ -290,10 +326,9 @@ function sayTurn(data: AirportMapData, nav: AirportNav, geo: RouteGeometry, zone
     .map((g): Pt => [g.x, g.y])
     .filter((p) => distance(p, start) < GATE_BY_THE_START_METERS)
     .sort((a, b) => distance(a, start) - distance(b, start))[0];
-  if (!door || distance(door, start) <= FACING_UNCLEAR_METERS) return step;
-  const line = geo.segments.flatMap((s) => s.pts);
-  const ahead = pointAlong(line, Math.min(LOOK_AHEAD_METERS, step.meters));
-  const turn = turnFor([start[0] - door[0], start[1] - door[1]], [ahead[0] - start[0], ahead[1] - start[1]]);
+  if (!door) return step;
+  const way = [start, ...geo.segments.flatMap((s) => s.pts)];
+  const turn = turnOutOfGate(walkGrid(data), door, way, step.meters);
   if (!turn) return step;
   const out = turn === "straight" ? `Go straight out of gate ${gate}` : `Turn ${turn} out of gate ${gate}`;
   return { ...step, text: `${out} and ${inSentence(lowerFirst(step.text))}` };

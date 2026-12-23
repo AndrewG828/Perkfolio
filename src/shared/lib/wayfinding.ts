@@ -203,7 +203,8 @@ export function inSentence(location: string): string {
 function minutesBetweenGates(zone: NavZone, from: ParsedGate | null, to: ParsedGate | null): number {
   const covers = (r: GateRule, g: ParsedGate) =>
     (r.prefix === g.prefix || !g.prefix) && (r.from === undefined || g.number >= r.from) && (r.to === undefined || g.number <= r.to);
-  if (!from || !to || !zone.gates?.some((r) => covers(r, from) && covers(r, to))) return ZONE_WALK;
+  if (!from || !to) return ZONE_WALK;
+  if (!zone.gates?.some((r) => covers(r, from) && covers(r, to))) return zone.minutesBetweenPiers ?? ZONE_WALK;
   return Math.min(LONGEST_ZONE_WALK_MINUTES, Math.round(Math.abs(from.number - to.number) * 0.3) + 1);
 }
 
