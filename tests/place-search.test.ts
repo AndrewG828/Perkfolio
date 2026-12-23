@@ -320,20 +320,47 @@ test("terminals joined by a slash or an \"or\" are two places, and their numbers
 test("a time next to a place is only a time, also while it's being typed", () => {
   const times = [
     "flight at 6.30", "my flight is at 7 pm", "flight leaves at 6:30", "leaves at 6.30 p.m.", "departs at 18.30", "departs 10.45", "my 6.30pm flight", "boarding 6:30", "boarding at 7", "boarding in 20", "gate closes at 6",
-    "doors close at 6.15", "flight at 8 o'clock", "I fly at 7", "we leave at 9", "flight to london at 9", "flight to los angeles at 9", "until 10.45", "before 6:30", "before 6pm", "before 9ish", "departs 6:3", "arrived at 6:", "1h 20m layover", "1h20m", "2h layover", "90m connection",
+    "doors close at 6.15", "flight at 8 o'clock", "I fly at 7", "we leave at 9", "flight to london at 9", "flight to los angeles at 9", "until 10.45", "before 6:30", "before 6pm", "before 9ish", "departs 6:3", "1h 20m layover", "1h20m", "2h layover", "90m connection",
   ];
   const places: [string, string, string][] = [["JFK", "t4", "@4"], ["ATL", "concourse b", "@B"], ["ATL", "b18", "B18"], ["LHR", "t5", "@5"], ["DFW", "terminal d", "@D"], ["CDG", "2g", "@2G"]];
   for (const [code, place, value] of places) for (const time of times) check(code, { [`${place}, ${time}`]: value, [`${time} ${place}`]: value });
+  for (const time of ["arrived at 6:", "my 9:", "before 12:"]) for (const [code, place, value] of places) check(code, { [`${place}, ${time}`]: value });
   for (const time of ["6.30", "6:30", "10.45", "6.30pm"]) for (let n = 1; n <= time.length; n++) check("ATL", { [`concourse b flight at ${time.slice(0, n)}`]: "@B" });
-  for (const [code, place, value] of places) for (const leaving of ["flight from", "my flight leaves from", "flying out of", "departing", "flight to rome from"]) check(code, { [`${leaving} ${place} at 9`]: value, [`${leaving} ${place}, at 7`]: value });
+  for (const [code, place, value] of places) {
+    for (const leaving of ["flight from", "my flight leaves from", "flying out of", "departing", "flight to rome from", "flight to salt lake city from", "flight to boston"])
+      check(code, { [`${leaving} ${place} at 9`]: value, [`${leaving} ${place}, at 7`]: value, [`${leaving} ${place} at 9:15`]: value, [`${leaving} ${place} @ 9`]: value });
+    for (const flying of ["my flight at 9:15", "my flight at 9", "our connecting flight at 9", "next flight at 9:15", "boarding in 20 min", "we board at 9", "we fly at 9:15", "it leaves at 9:15", "my connection", "gate closes at 9"]) check(code, { [`${place} before ${flying}`]: value });
+  }
   check("ATL", { "departs b12": "B12", "leaving from b 12": "B12", "gate b12 closes at 6": "B12", "gate b6: united club": "B6", "concourse b at 7": "B7" });
   check("AUS", { "boarding at gate 7": "7" });
+});
+
+test("only the hour of a flight is left out, not what's said around it", () => {
+  checkLounge("DFW", /Centurion/, /^Terminal D/, ["centurion lounge, boarding in 20 min", "centurion lounge, my flight leaves in 45 minutes"]);
+  check("DFW", { "my flight boards in 30 min": [], "flight to london terminal d at 7": "@D" });
+  check("JFK", { "t8 flight in 45": "@8", "t8 flight to london in 2": "@8", "t8 flight at 9a": "@8", "t8 boarding 9:15p": "@8", "boarding @ 7 t8": "@8", "t8 before security, my flight is at 9": "landside:8" });
+  check("LHR", { "flight ba 117 at 9 from t5": "@5", "t5 ba117 at 9": "@5" });
+  check("ATL", { "flight at 9 boarding at 8 b18": "B18", "flight tomorrow morning at 9 b18": "B18", "flight from the b gates at 9": "@B", "flight from concourse t at 9": "@T" });
+  check("DEN", { "flight to aspen at 9 a concourse": "@A", "i'm at a concourse and we fly at 9": "@A" });
+  check("LAX", { "tom bradley, gate closes at 9": "@B", "delayed until 9:15 tom bradley": "@B" });
+});
+
+test("a number after a flight that's someone's gate stays one", () => {
+  const atGate12 = [
+    "flight delayed, sitting at 12", "anything close at 12?", "lounge close to me at 12", "my departure gate is at 12", "boarding at gate 12", "flying delta, at 12", "my flight was cancelled and i'm at 12",
+    "my flight leaves from gate 12 at 9", "boarding at 9 at gate 12", "leaving from 12 at 9",
+  ];
+  for (const said of atGate12) check("LGA", { [said]: "12" });
+  check("LGA", { "my flight landed at 22": "22", "flight boards at 45": "45", "flight 12 at 9 gate 45": "45", "gate 45 ish": "45", "around gate 45-ish": "45", "gate 45 am i close to a lounge": "45" });
 });
 
 test("a colon after a gate or a terminal isn't the start of a time", () => {
   check("LGA", { "gate 45:": "45", "gate 45: closest lounge": "45", "45: closest lounge": "45" });
   check("LHR", { "terminal 3:": "@3", "terminal 3: gate 12": "@3:12" });
-  check("JFK", { "t8 gate 12: admirals club": "12", "t8 gate 7:": "@8:7" });
+  check("JFK", { "t8 gate 12: admirals club": "12", "t8 gate 7:": "@8:7", "T 8: flight at 9": "@8", "term 8:": "@8" });
+  check("ATL", { "gate b 18: closest lounge": "B18", "b 18:": "B18", "gate b 12: at 6": "B12" });
+  check("LGA", { "gate no. 12: lounge": "12", "#45: lounge": "45", "12: lounge": "12" });
+  check("MCO", { "airside 4: closest lounge": "@4", "airside 4:": "@4" });
 });
 
 test("past security in a hall where people only check in, you're at one of its gates' areas, and the page asks which", () => {
@@ -364,6 +391,9 @@ test("the number of a flight, a wait, a checkpoint or the people with them isn't
   check("DEN", { "at B, 3h layover": "@B", "gate b, 3h": "@B", "B 3": "B3" });
   check("ORD", { "terminal 3 H": "@HK", "3H": "@HK" });
   check("LAX", { "T1.5": "@1" });
+  check("LAX", { "international terminal, 2 people": "@B", "international terminal 3 guests": "@B", "terminal 2, 2 people": "@2" });
+  check("NRT", { "satellite 4 gates": "@1" });
+  check("ATL", { "b 2 adults": "@B", "we are 4 at concourse b": "@B", "we're 4, concourse b": "@B", "concourse b, connection at 9": "@B" });
   check("LAX", { "2 hours before my flight at T4": "@4", "T4 before boarding": "@4", "T4 before security": "landside:4" });
   check("AUS", { "checkpoint 2": "landside:BJ" });
   check("SEA", { "checkpoint 3": "landside", "security 4": "landside" });
@@ -588,7 +618,7 @@ test("\"club\" alone is The Club, and words many lounges share go with a brand t
 test("a lounge's name with a terminal is that terminal, unless the lounge fits every word", () => {
   check("LAX", { "air canada maple leaf terminal 6": "@6" });
   check("JFK", { "air india maharaja terminal 4": "@4", "virgin atlantic": "@4A:A4" });
-  check("MEL", { "virgin australia": "@3" });
+  check("MEL", { "virgin australia": "@3", "virgn australia": "@3" });
   check("SYD", { "virgin australia": "@2" });
   checkLounge("YYZ", /Express/, /^Terminal 1/, ["maple leaf express", "express lounge"]);
   checkLounge("DEN", /Fly/, /^Concourse B/, ["united fly", "fly club"]);

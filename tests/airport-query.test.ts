@@ -142,8 +142,10 @@ test("the start of an airport's name needs a place there next to it, and an area
   check({ "denv b32": ["DEN B32", "DEN"], "wash hands": [], "nyc starbucks": ["JFK ?starbucks", "EWR ?starbucks", "LGA ?starbucks"] });
 });
 
-test("two airports are both listed: one typed by its code first, then the one more words name, then as typed", () => {
-  check({ "salt lake city to lax": ["LAX", "SLC"], "denver to salt lake city": ["SLC", "DEN"], "lax jfk": ["LAX", "JFK"], "jfk to lax": ["JFK", "LAX"] });
+test("two airports are both listed, the one you're flying to last; else one typed by its code first, then the one more words name, then as typed", () => {
+  check({ "salt lake city to lax": ["SLC", "LAX"], "denver to salt lake city": ["DEN", "SLC"], "lax jfk": ["LAX", "JFK"], "jfk to lax": ["JFK", "LAX"] });
+  check({ "flight to london from jfk at 9:15": ["JFK", "LHR"], "flight to miami from boston at 7:30": ["BOS", "MIA"], "fly to tokyo from lax at 11": ["LAX", "HND", "NRT"] });
+  check({ "flight to miami from atl concourse d at 6": ["ATL @D"], "dfw boarding in 20 min": ["DFW"], "flight leaves from jfk t8 at 9": ["JFK @8"] });
 });
 
 test("every airport the words name is offered, by its nicknames and with its name misspelled too", () => {
