@@ -323,7 +323,7 @@ export function GuestCostFinder({ cardIds, ready }: { cardIds: string[] | "all";
         <label htmlFor={`${id}-network`} className="mb-1.5 block text-xs font-semibold tracking-wide text-ink-3 uppercase">
           Lounge network
         </label>
-        <select id={`${id}-network`} className="input py-2" value={network} onChange={(e) => setPicked(e.target.value as LoungeNetwork)}>
+        <select id={`${id}-network`} className="input py-2 pointer-coarse:text-base" value={network} onChange={(e) => setPicked(e.target.value as LoungeNetwork)}>
           {all.map((n) => (
             <option key={n} value={n}>
               {loungeNetworks[n].label}
