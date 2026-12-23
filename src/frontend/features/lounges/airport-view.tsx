@@ -145,7 +145,7 @@ function Visit({ code, nav, photo }: AirportViewProps) {
   // Until the traveler gives a gate, show the route from security so directions are always visible.
   const origin = useMemo<Origin | null>(() => {
     if (!nav) return null;
-    if (spot) return originAt(nav, spot);
+    if (spot) return originAt(spot);
     return resolved?.ok ? resolved.origin : { kind: "landside" };
   }, [nav, resolved, spot]);
   const placeKnown = Boolean(spot || resolved?.ok);

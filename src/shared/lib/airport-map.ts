@@ -4,7 +4,7 @@ import { gateName, gatesNamed, refCovers } from "./gate-refs";
 import { gateOf, loungesAt } from "./lounge-directory";
 import { closestOnSegment, distance, headOf, lengthOf, partOfLine, pointAlong, tailOf, type Pt } from "./map-geometry";
 import { projector } from "./osm-airport";
-import { joins, parseGate, routeTo, sharePublicHall, WALK_METERS_PER_MINUTE, zoneForLounge, type Origin, type ParsedGate, type Route } from "./wayfinding";
+import { isBeforeSecurity, isConnected, joins, parseGate, routeTo, sharePublicHall, WALK_METERS_PER_MINUTE, zoneForLounge, type Origin, type ParsedGate, type Route } from "./wayfinding";
 import {
   cellAt,
   cellCenter,
@@ -343,10 +343,11 @@ interface ZoneIndex {
   /** The zones each zone has a walkway to (a bit per zone). */
   walkLinks: number[];
   sameFloorPlan: ZoneMask[];
-  sharedGateZones: Uint16Array;
+  sharedZones: Uint16Array;
   maxWalkwayMeters: Map<number, number>;
   /** Components each zone's cells are in. */
   comps: Set<number>[];
+  hallsWithoutGates: ReadonlySet<number>;
   /** Where two zones meet (key pairKey(a, b)). */
   doors: Map<number, Pt>;
   /** Fixed places to cross between zones or buildings the map doesn't join (one per pair, whatever the route). */
@@ -509,7 +510,7 @@ function* buildIndex(data: AirportMapData, nav: AirportNav): Generator<void, Zon
   // and none of its own (IAH's D7–D9, in Terminal C's outline), which go with the gate.
   const seeds: { cell: number; label: number }[] = [];
   gateCells.forEach((cells, k) => cells.forEach((cell) => seeds.push({ cell, label: k })));
-  const [byGateOf, sharedGateZones] = [new Uint16Array(n), new Uint16Array(n)];
+  const [byGateOf, sharedZones] = [new Uint16Array(n), new Uint16Array(n)];
   const near = Math.ceil(FOREIGN_GATE / g.cell);
   zoneGates.forEach((gates, k) =>
     gates.forEach(({ gt, cell }) => {
@@ -521,7 +522,7 @@ function* buildIndex(data: AirportMapData, nav: AirportNav): Generator<void, Zon
         for (let x = Math.max(0, c0 - R); x <= Math.min(g.cols - 1, c0 + R); x++) {
           const d2 = (x - c0) ** 2 + (y - r0) ** 2;
           if (d2 <= near * near) byGateOf[y * g.cols + x] |= bit(k);
-          if (isShared && d2 <= R * R) sharedGateZones[y * g.cols + x] |= sharing;
+          if (isShared && d2 <= R * R) sharedZones[y * g.cols + x] |= sharing;
         }
     }),
   );
@@ -626,9 +627,15 @@ function* buildIndex(data: AirportMapData, nav: AirportNav): Generator<void, Zon
 
   // How many of each zone's cells are in each component (building).
   const compCount = new Int32Array(zones.length * g.comps);
+  const hallsWithoutGates = new Set<number>();
+  const checkInHalls = zones.reduce((m, z, k) => (isBeforeSecurity(z) ? m | bit(k) : m), 0);
   for (let i = 0; i < n; i++) {
     const isInUnreachedBuilding = label[i] < 0 && inZone[i] > 0 && g.walk[i] > 0;
-    if (isInUnreachedBuilding) label[i] = firstZone(inZone[i]);
+    if (isInUnreachedBuilding) {
+      label[i] = firstZone(inZone[i]);
+      hallsWithoutGates.add(g.comp[i]);
+      sharedZones[i] |= inZone[i];
+    } else if (label[i] >= 0 && hasZone(checkInHalls, label[i])) sharedZones[i] |= inZone[i] & checkInHalls;
     if (label[i] >= 0) for (const k of zonesByLabel[label[i]]) compCount[k * g.comps + g.comp[i]]++;
   }
   const comps = zones.map((_, k) => new Set(Array.from({ length: g.comps }, (_, c) => c).filter((c) => compCount[k * g.comps + c] > 0)));
@@ -700,7 +707,7 @@ function* buildIndex(data: AirportMapData, nav: AirportNav): Generator<void, Zon
     own: inZone,
     walkLinks,
     sameFloorPlan,
-    sharedGateZones,
+    sharedZones,
     maxWalkwayMeters: new Map(
       nav.links.flatMap((l) => {
         const [a, b] = [byId.get(l.a), byId.get(l.b)];
@@ -709,6 +716,7 @@ function* buildIndex(data: AirportMapData, nav: AirportNav): Generator<void, Zon
       }),
     ),
     comps,
+    hallsWithoutGates,
     doors,
     crossings: new Map(),
     stations: new Map(),
@@ -736,7 +744,7 @@ function findDoors(g: WalkGrid, label: Int16Array, seedDist: Float32Array, from:
 }
 
 const isCellIn = (ix: ZoneIndex, k: number, cell: number) =>
-  ix.label[cell] >= 0 && (hasZone(ix.sameFloorPlan[k], ix.label[cell]) || hasZone(ix.sharedGateZones[cell], k));
+  ix.label[cell] >= 0 && (hasZone(ix.sameFloorPlan[k], ix.label[cell]) || hasZone(ix.sharedZones[cell], k));
 
 const LONGEST_JET_BRIDGE_METERS = 160;
 const BESIDE_A_GATE_METERS = 15;
@@ -912,11 +920,11 @@ function freeSpot(
 function pinByGate(ix: ZoneIndex, data: AirportMapData, k: number, gate: string): { p: Pt; k: number } | null {
   const p = gateSpot(ix, data, k, gate)?.p;
   if (!p) return null;
-  const { g, label, sharedGateZones } = ix;
+  const { g, label, sharedZones } = ix;
   const c = cellAt(g, p);
-  const isOnSharedStub = g.room[c] < 6 && sharedGateZones[c] > 0;
+  const isOnSharedStub = g.room[c] < 6 && sharedZones[c] > 0;
   if (!isOnSharedStub) return { p, k };
-  const concourse = nearestCell(g, p, 50, (i) => g.room[i] >= 6 && g.comp[i] === g.comp[c] && label[i] >= 0 && hasZone(sharedGateZones[c], label[i]));
+  const concourse = nearestCell(g, p, 50, (i) => g.room[i] >= 6 && g.comp[i] === g.comp[c] && label[i] >= 0 && hasZone(sharedZones[c], label[i]));
   return concourse < 0 ? { p, k } : { p: cellCenter(g, concourse), k: label[concourse] };
 }
 
@@ -1174,22 +1182,43 @@ export function isInZone(data: AirportMapData, nav: AirportNav, p: Pt, id: strin
 
 const AT_GATE_METERS = 35;
 
-export function placeAt(data: AirportMapData, nav: AirportNav, p: Pt, reachMeters = 45): { zone: string; gate: ParsedGate | null; at: Pt } | null {
+export interface AreaAtSpot {
+  zone: string;
+  gate: ParsedGate | null;
+}
+
+export interface PlaceOnMap extends AreaAtSpot {
+  at: Pt;
+  beforeSecurity: boolean;
+  orIn: AreaAtSpot[];
+}
+
+export function placeAt(data: AirportMapData, nav: AirportNav, p: Pt, reachMeters = 45): PlaceOnMap | null {
   const ix = zoneIndex(data, nav);
   const c = ix ? nearestCell(ix.g, p, reachMeters, (i) => ix.label[i] >= 0) : -1;
   if (!ix || c < 0) return null;
-  const k = ix.label[c];
-  const { zone } = ix.zones[k];
   const near = data.gates
     .map((g) => ({ g, d: Math.hypot(g.x - p[0], g.y - p[1]) }))
     .filter((x) => x.d < AT_GATE_METERS)
     .sort((a, b) => a.d - b.d);
-  for (const { g } of near) {
-    const gate = gateByRulesOrFirst(zone, g.ref);
-    const startAtGate = gate && gateSpot(ix, data, k, gate.label)?.p;
-    if (startAtGate && distance(startAtGate, p) < AT_GATE_METERS * 1.7) return { zone: zone.id, gate, at: p };
-  }
-  return { zone: zone.id, gate: null, at: p };
+  const areaOf = (k: number): AreaAtSpot => {
+    const { zone } = ix.zones[k];
+    for (const { g } of near) {
+      const gate = gateByRulesOrFirst(zone, g.ref);
+      const startAtGate = gate && gateSpot(ix, data, k, gate.label)?.p;
+      if (startAtGate && distance(startAtGate, p) < AT_GATE_METERS * 1.7) return { zone: zone.id, gate };
+    }
+    return { zone: zone.id, gate: null };
+  };
+  const { zone } = ix.zones[ix.label[c]];
+  const leadsElsewhere = (other: NavZone) => !isConnected(nav, zone.id, other.id) || zone.flights !== other.flights;
+  const othersOnThisFloor = [...ix.zones.keys()].filter((k) => isCellIn(ix, k, c) && leadsElsewhere(ix.zones[k].zone));
+  return {
+    ...areaOf(ix.label[c]),
+    at: p,
+    beforeSecurity: isBeforeSecurity(zone) || ix.hallsWithoutGates.has(ix.g.comp[c]),
+    orIn: othersOnThisFloor.map(areaOf),
+  };
 }
 
 export interface ZoneMarker {

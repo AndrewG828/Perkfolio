@@ -6,13 +6,14 @@ import { airportNav } from "../src/shared/data/airport-nav";
 import { findPlaces } from "../src/shared/lib/place-search";
 import { parseGate } from "../src/shared/lib/wayfinding";
 
-const spotFrom = (source: Spot["source"], gate = ""): Spot => ({ zone: "4B", gate: parseGate(gate), at: [0, 0], source });
+const spotFrom = (source: Spot["source"], gate = "", beforeSecurity = false): Spot => ({ zone: "4B", gate: parseGate(gate), at: [0, 0], beforeSecurity, source });
 
 test("the phone's location never goes in the address, unlike a gate or a terminal tapped on the map", () => {
   assert.equal(placeToShare(spotFrom("phone")), "");
   assert.equal(placeToShare(spotFrom("phone", "B22")), "");
   assert.equal(placeToShare(spotFrom("map", "B22")), "@4B:B22");
   assert.equal(placeToShare(spotFrom("map")), "@4B");
+  assert.equal(placeToShare(spotFrom("map", "", true)), "landside:4B");
 });
 
 test("the suggestions have room for every hall of Paris's Terminal 2", () => {

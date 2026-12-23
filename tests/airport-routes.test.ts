@@ -7,7 +7,7 @@ import { gatesNamed } from "../src/shared/lib/gate-refs";
 import { gateOf, loungesAt } from "../src/shared/lib/lounge-access";
 import { closestOnSegment, distance, lengthOf, pointAlong, type Pt } from "../src/shared/lib/map-geometry";
 import { measureRoute, rankMeasured, type MeasuredRoute } from "../src/shared/lib/measured-route";
-import { joins, rankingTier, parseGate, sharePublicHall, WALK_METERS_PER_MINUTE, zoneForLounge, zonesForGate, type Origin, type ParsedGate } from "../src/shared/lib/wayfinding";
+import { isBeforeSecurity, joins, rankingTier, parseGate, sharePublicHall, WALK_METERS_PER_MINUTE, zoneForLounge, zonesForGate, type Origin, type ParsedGate } from "../src/shared/lib/wayfinding";
 import { cellAt, cellCenter, isWalkable, rasterize, terminalHoles, terminalRings, visible, walkGrid, type WalkGrid } from "../src/shared/lib/walkable";
 import { gateNodes, gatePoint, gatesOnWay, isInZone, loungePoint, originGeometry, placeAt, prepareMapStep, trainStations, zoneAt, zoneMarkers, type AirportMapData, type RouteGeometry } from "../src/shared/lib/airport-map";
 
@@ -305,7 +305,10 @@ for (const code of maps) {
       const off = Math.min(...same.map((n) => distance(p, [n.x, n.y])));
       assert.ok(!same.length || off <= 60, `${l.id} is ${Math.round(off)} m from ${same[0]?.label}, the map's gate ${gate}`);
     }
-    for (const m of zoneMarkers(data, nav)) assert.ok(wellInside(m.p, 8, 20), `${m.zone.id} middle at ${m.p} is on a wall or outside`);
+    for (const m of zoneMarkers(data, nav)) {
+      assert.ok(wellInside(m.p, 8, 20), `${m.zone.id} middle at ${m.p} is on a wall or outside`);
+      assert.equal(placeAt(data, nav, m.p)?.beforeSecurity, isBeforeSecurity(m.zone), `which side of security the middle of ${m.zone.id} is on`);
+    }
 
     const origins: { origin: Origin; name: string; to: typeof lounges }[] = [{ origin: { kind: "landside" }, name: "security", to: lounges }];
     let turn = 0;

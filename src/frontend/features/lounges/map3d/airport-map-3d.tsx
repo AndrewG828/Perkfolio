@@ -16,7 +16,7 @@ import { isZoneBeforeSecurity, zoneForLounge, type Origin } from "@/shared/lib/w
 import type { LoungeWay } from "../lounge-ways";
 import { MapCredit } from "../map-credit";
 import { shortLoungeName, zoneLabels } from "../map-labels";
-import type { Spot } from "../use-location";
+import { spotsFor, type Spot } from "../use-location";
 import { clampView, fitView, freeCenter, groundAt, metersPerPixel, project, rad, wayView, type Frame, type View } from "./camera";
 import { MapEngine, type FrameInfo } from "./engine";
 import { alongRoute, type RouteMesh } from "./geometry";
@@ -169,7 +169,7 @@ export default function AirportMap3D(given: AirportMap3DProps) {
   const glCanvas = useRef<HTMLCanvasElement>(null);
   const textCanvas = useRef<HTMLCanvasElement>(null);
   const compass = useRef<HTMLSpanElement>(null);
-  const popupEl = useRef<HTMLButtonElement>(null);
+  const popupEl = useRef<HTMLDivElement>(null);
   const popupDot = useRef<HTMLSpanElement>(null);
   const cardEl = useRef<HTMLDivElement>(null);
   const sideEl = useRef<HTMLDivElement>(null);
@@ -191,7 +191,7 @@ export default function AirportMap3D(given: AirportMap3DProps) {
   const [full, setFull] = useState(false);
   const [playing, setPlaying] = useState(false);
   const [hint, setHint] = useState<string | null>(null);
-  const [popup, setPopup] = useState<{ spot: Spot; title: string } | null>(null);
+  const [popup, setPopup] = useState<{ at: Pt; spots: Spot[] } | null>(null);
 
   const pins = useMemo(
     () =>
@@ -276,7 +276,7 @@ export default function AirportMap3D(given: AirportMap3DProps) {
     );
     if (compass.current) compass.current.style.transform = `rotate(${(-view.heading).toFixed(1)}deg)`;
     if (now.popup && popupEl.current && popupDot.current) {
-      const tapped = project(view, f, ...now.popup.spot.at);
+      const tapped = project(view, f, ...now.popup.at);
       const at = placePopup(tapped, { w: popupEl.current.offsetWidth, h: popupEl.current.offsetHeight }, f, space);
       for (const el of [popupEl.current, popupDot.current]) el.style.visibility = at ? "visible" : "hidden";
       moveTo(popupDot.current, tapped.x, tapped.y);
@@ -462,7 +462,9 @@ export default function AirportMap3D(given: AirportMap3DProps) {
         const now = latest.current;
         const place = tapped && placeAt(now.data, now.nav, tapped, TAP_REACH_METERS);
         if (!place) return setPopup(null);
-        setPopup({ spot: { ...place, source: "map" }, title: place.gate ? `Gate ${place.gate.label}` : zoneName(now.nav, place.zone) });
+        const spots = spotsFor(place, "map");
+        const atGates = spots.filter((s) => s.gate);
+        setPopup({ at: place.at, spots: atGates.length ? atGates : spots });
       },
       onHint: (kind) => showHint(kind === "touch" ? "Use two fingers to move the map" : `Click the map, or hold ${/Mac|iPhone|iPad/.test(navigator.userAgent) ? "⌘" : "Ctrl"}, to zoom by scrolling`),
       fullScreen: () => latest.current.full,
@@ -620,17 +622,25 @@ export default function AirportMap3D(given: AirportMap3DProps) {
         {popup && (
           <>
             <span ref={popupDot} className="pointer-events-none invisible absolute -top-1.5 -left-1.5 z-[945] h-3 w-3 rounded-full border-2 border-white bg-navy shadow" aria-hidden />
-            <button
-              ref={popupEl}
-              type="button"
-              className="invisible absolute top-0 left-0 z-[950] flex max-w-[min(300px,80%)] cursor-pointer items-center gap-2 rounded-lg border-4 border-white bg-white px-2.5 py-1.5 text-sm font-semibold text-brand shadow-[var(--shadow-lift)] hover:bg-sky focus-visible:outline-2 focus-visible:outline-brand"
-              onClick={() => {
-                onStart(popup.spot);
-                setPopup(null);
-              }}
-            >
-              <Navigation className="h-4 w-4 shrink-0" aria-hidden /> <span className="truncate">I&apos;m here: {popup.title}</span>
-            </button>
+            <div ref={popupEl} className="invisible absolute top-0 left-0 z-[950] max-w-[min(300px,80%)] rounded-lg bg-white shadow-[var(--shadow-lift)]">
+              {popup.spots.length > 1 && <p className="px-3.5 pt-2.5 pb-0.5 text-[13px] leading-snug text-ink-2">I&apos;m here:</p>}
+              {popup.spots.map((spot) => (
+                <button
+                  key={spot.zone}
+                  type="button"
+                  className="flex w-full cursor-pointer items-center gap-2 rounded-lg border-4 border-white bg-white px-2.5 py-1.5 text-sm font-semibold text-brand hover:bg-sky focus-visible:outline-2 focus-visible:outline-brand"
+                  onClick={() => {
+                    onStart(spot);
+                    setPopup(null);
+                  }}
+                >
+                  <Navigation className="h-4 w-4 shrink-0" aria-hidden /> <span className="truncate">
+                    {popup.spots.length === 1 && "I'm here: "}
+                    {spot.gate ? `Gate ${spot.gate.label}` : zoneName(nav, spot.zone)}
+                  </span>
+                </button>
+              ))}
+            </div>
           </>
         )}
         <span className="pointer-events-none absolute inset-0 z-[960] ring-brand ring-inset group-focus-visible/stage:ring-3" aria-hidden />
