@@ -223,8 +223,9 @@ The repository's upsert only writes if the stored version equals `base`; the new
   `geometry.ts` makes the meshes, `camera.ts` has the view math, `overlay.ts` places pins and labels, `gestures.ts`
   handles input, `way-card.tsx` has the time and the steps), or the flat SVG one (`airport-map.tsx`) in a browser
   without WebGL2 or when the 3D code doesn't load. The way runs from the gate, the exact spot, or the middle of the
-  terminal (`zoneMiddle`) to the chosen lounge. Every lounge in view keeps its pin, clear of the line, You and the
-  controls, and its name where there's room. The wheel scrolls the page until the map is clicked (or with Ctrl/⌘); on a
+  terminal (`zoneMiddle`) to the chosen lounge. Every lounge whose spot
+  you can see (not off the map or under a card) has a pin, clear of the line, You, the controls and the other pins, and its
+  name where there's room. The wheel scrolls the page until the map is clicked (or with Ctrl/⌘); on a
   touchscreen two fingers move the map and one scrolls the page, except in full screen. Until the map is here, the list
   shows placeholders, for four seconds at most (`PATIENCE_MS`), then our own estimates.
 - **Map files:** each airport has two: its map (outlines, gates, runways: what routes are found on) and its scene
