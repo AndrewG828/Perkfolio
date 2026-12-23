@@ -320,12 +320,13 @@ test("terminals joined by a slash or an \"or\" are two places, and their numbers
 test("a time next to a place is only a time, also while it's being typed", () => {
   const times = [
     "flight at 6.30", "my flight is at 7 pm", "flight leaves at 6:30", "leaves at 6.30 p.m.", "departs at 18.30", "departs 10.45", "my 6.30pm flight", "boarding 6:30", "boarding at 7", "boarding in 20", "gate closes at 6",
-    "doors close at 6.15", "flight at 8 o'clock", "until 10.45", "before 6:30", "before 6pm", "before 9ish", "departs 6:3", "arrived at 6:", "1h 20m layover", "1h20m", "2h layover", "90m connection",
+    "doors close at 6.15", "flight at 8 o'clock", "I fly at 7", "we leave at 9", "flight to london at 9", "flight to los angeles at 9", "until 10.45", "before 6:30", "before 6pm", "before 9ish", "departs 6:3", "arrived at 6:", "1h 20m layover", "1h20m", "2h layover", "90m connection",
   ];
   const places: [string, string, string][] = [["JFK", "t4", "@4"], ["ATL", "concourse b", "@B"], ["ATL", "b18", "B18"], ["LHR", "t5", "@5"], ["DFW", "terminal d", "@D"], ["CDG", "2g", "@2G"]];
   for (const [code, place, value] of places) for (const time of times) check(code, { [`${place}, ${time}`]: value, [`${time} ${place}`]: value });
   for (const time of ["6.30", "6:30", "10.45", "6.30pm"]) for (let n = 1; n <= time.length; n++) check("ATL", { [`concourse b flight at ${time.slice(0, n)}`]: "@B" });
-  check("ATL", { "departs b12": "B12", "leaving from b 12": "B12", "gate b12 closes at 6": "B12", "gate b6: united club": "B6" });
+  for (const [code, place, value] of places) for (const leaving of ["flight from", "my flight leaves from", "flying out of", "departing", "flight to rome from"]) check(code, { [`${leaving} ${place} at 9`]: value, [`${leaving} ${place}, at 7`]: value });
+  check("ATL", { "departs b12": "B12", "leaving from b 12": "B12", "gate b12 closes at 6": "B12", "gate b6: united club": "B6", "concourse b at 7": "B7" });
   check("AUS", { "boarding at gate 7": "7" });
 });
 
@@ -565,6 +566,9 @@ test("a lounge that isn't at the airport isn't another one there", () => {
     ["China Southern lounge", /china southern/i],
     ["China Eastern lounge", /china eastern/i],
     ["Norse Atlantic", /norse/i],
+    ["South African Airways lounge", /south african/i],
+    ["United Express", /united/i],
+    ["Fly Dubai lounge", /fly ?dubai/i],
     ["Virgin Australia", /virgin australia/i],
   ];
   for (const [code, nav] of Object.entries(airportNav))
@@ -586,6 +590,8 @@ test("a lounge's name with a terminal is that terminal, unless the lounge fits e
   check("JFK", { "air india maharaja terminal 4": "@4", "virgin atlantic": "@4A:A4" });
   check("MEL", { "virgin australia": "@3" });
   check("SYD", { "virgin australia": "@2" });
+  checkLounge("YYZ", /Express/, /^Terminal 1/, ["maple leaf express", "express lounge"]);
+  checkLounge("DEN", /Fly/, /^Concourse B/, ["united fly", "fly club"]);
 });
 
 test("words nobody needs don't sink a place that's clear", () => {

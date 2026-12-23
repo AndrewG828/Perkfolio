@@ -74,6 +74,7 @@ const COMMON_THINGS = wordSet("bar pub restaurant cafe coffee shop store kiosk r
 const CONCOURSE_PARTS = wordSet("north south east west northern southern eastern western center central main end middle");
 const LOUNGE_WORDS = wordSet("lounge lounges club clubs theclub clubhouse suites amex centurion sapphire capital admirals aspire escape plaza");
 const OFTEN_MISSPELLED = wordSet("terminal concourse satellite security checkpoint arrivals baggage parking outside before through international domestic");
+const NOT_MISSPELLED = wordSet("african");
 
 const CLOCK_TIME = /\b(?:before )?\d{1,2}[:.]\d{2}(?:\s*[ap]\.?m)?\b/;
 const HALF_TYPED_TIME = /(?:^|\s)(?:before )?(?:[01]?\d|2[0-4]):\d?(?=\s|$)/;
@@ -84,8 +85,9 @@ const LENGTH_OF_TIME = /\b\d+(?:\.\d+)?[\s-]*(?:more )?(?:min(?:ute)?s?|h(?:ou)?
 const LAYOVER = /\b\d+ ?h ?\d+ ?m\b|\b\d+ ?[hm](?= (?:layover|connection|stopover|wait|delay)\b)/;
 const COMPANIONS = /\bwith \d+ [a-z]+/;
 const GROUP_SIZE = /\b(?:\d+|two|three|four|five|six|both|all|some|(?:a )?(?:couple|few)|rest) of us\b|\b(?:family|party|group) of \w+|\bplus \d+\b/;
-const LEAVING = "(?:(?:flight|gates?|doors?) )?(?:departs|departing|departure|leaves|leaving|takes? off|takeoff|boards|boarding|clos(?:es?|ing))";
-const HOUR_OF_FLIGHT = new RegExp(`\\b(?:(?:flight|${LEAVING})(?: is)? at|until|till) (?:1[0-2]|[1-9])\\b(?:[:.]\\d{0,2})?(?:\\s*(?:[ap]\\.?m|o\\W?clock|ish)\\b)?`);
+const LEAVING = "(?:(?:flight|gates?|doors?) )?(?:departs?|departing|departure|leaves?|leaving|fly|flies|flying|takes? off|takeoff|boards?|boarding|clos(?:es?|ing))";
+const HOUR_OF_FLIGHT = new RegExp(`\\b(?:(?:flight|${LEAVING})(?: is)?(?: to [a-z]+(?: [a-z]+){0,2})? at|until|till) (?:1[0-2]|[1-9])\\b(?:[:.]\\d{0,2})?(?:\\s*(?:[ap]\\.?m|o\\W?clock|ish)\\b)?`);
+const PLACE_THEN_HOUR_OF_FLIGHT = new RegExp(`(\\b(?:flight|${LEAVING})(?: (?:is|from|in|at|out of|to \\w+(?: \\w+)?))*(?: the)?(?: (?:gate|terminal|concourse|pier|satellite))? \\w{1,3}),? at (?:1[0-2]|[1-9])(?=\\W|$)`, "gi");
 const MINUTES_TO_FLIGHT = new RegExp(`\\b${LEAVING} in \\d+\\b`);
 const TIMES_AND_COUNTS = new RegExp(
   [CLOCK_TIME, HALF_TYPED_TIME, HOUR_OF_DAY, HOURS_AND_MINUTES, LENGTH_OF_TIME, LAYOVER, COMPANIONS, GROUP_SIZE, HOUR_OF_FLIGHT, MINUTES_TO_FLIGHT].map((r) => r.source).join("|"),
@@ -162,6 +164,7 @@ export const clean = (s: string) =>
   s
     .replace(COLON_AFTER_A_PLACE, "$1 ")
     .replace(TIMES_AND_COUNTS, " ")
+    .replace(PLACE_THEN_HOUR_OF_FLIGHT, "$1")
     .replace(FRENCH_AT, "$1at")
     .normalize("NFKD")
     .replace(ACCENTS, "")
@@ -179,7 +182,7 @@ const joinMultiWordNames = (s: string) =>
     .replace(/\bthe club\b/g, "theclub")
     .replace(/\bamerican express\b/g, "amex")
     .replace(/\bamerican eagle\b/g, "eagle")
-    .replace(/\b(?:china (?:eastern|southern)|norse atlantic|virgin australia)\b/g, (airline) => airline.replace(" ", ""))
+    .replace(/\b(?:china (?:eastern|southern)|virgin australia)\b/g, (airline) => airline.replace(" ", ""))
     .replace(/\bair lines?\b/g, "airlines")
     .replace(/\bmoving (?:side|walk)\w*\b/g, "walkway")
     .replace(/\b(?:pases?|passed) de abordar\b/g, "boarding")
@@ -241,7 +244,7 @@ function corrected(typed: string, next: string | undefined, here: AirportVocabul
   const word = SAME_AS.get(typed) ?? typed;
   const [placeWords, loungeWords] = [here.placeWords, here.loungeWords].map((words) => [...words].filter((w) => !/\d/.test(w)));
   const known = [...OFTEN_MISSPELLED, ...placeWords, ...loungeWords];
-  if (word.length < 3 || /\d/.test(word) || isFiller(word) || isTypeWord(word) || known.includes(word) || here.cities.has(word)) return word;
+  if (word.length < 3 || /\d/.test(word) || isFiller(word) || isTypeWord(word) || known.includes(word) || here.cities.has(word) || NOT_MISSPELLED.has(word)) return word;
   if (next === undefined) {
     const isHalfTyped = known.some((w) => w.startsWith(word));
     if (isHalfTyped) return word;
