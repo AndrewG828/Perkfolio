@@ -390,14 +390,15 @@ function gatesNumbersCouldBe(nav: AirportNav, typed: readonly Thing[]): PlaceMat
   return labels.flatMap((label) => nav.zones.flatMap((z) => gatesIn(nav, z, label, false).map((g) => gatePlace(nav, z, g, scoreOf(g)))));
 }
 
-const COMMON_IN_LOUNGES = new Set([...SAID_OF_MANY_LOUNGES, ...DESCRIBING, "air"]);
+const COMMON_IN_LOUNGES = new Set([...SAID_OF_MANY_LOUNGES, ...DESCRIBING, "air", "fly", "atlantic", "express"]);
+const ENOUGH_TO_NAME_A_LOUNGE = ["club", "atlantic", "express"];
 
 function knownThings(here: AirportVocabulary, things: readonly Thing[]): Thing[] {
   const isKnown = (t: Thing) => isInPlaceNames(here, t) || isInLoungeNames(here, t);
   const isCommon = (t: Thing) => t.kind === "word" && isOrStartsOneOf(COMMON_IN_LOUNGES, t);
   const saysWhoseLounge = things.some((t) => isInLoungeNames(here, t) && !isCommon(t));
-  const meansTheClub = things.every(isKnown) && things.some((t) => says(t, "club"));
-  return things.filter((t) => isKnown(t) && (isInPlaceNames(here, t) || saysWhoseLounge || meansTheClub || !isCommon(t)));
+  const namesALounge = things.every(isKnown) && things.some((t) => ENOUGH_TO_NAME_A_LOUNGE.some((word) => says(t, word)));
+  return things.filter((t) => isKnown(t) && (isInPlaceNames(here, t) || saysWhoseLounge || namesALounge || !isCommon(t)));
 }
 
 function placeThings(here: AirportVocabulary, things: readonly Thing[]): Thing[] {
