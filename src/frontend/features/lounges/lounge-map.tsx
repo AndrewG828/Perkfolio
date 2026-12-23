@@ -21,7 +21,7 @@ const NoMap = ({ tryAgain }: { tryAgain?: () => void }) => (
   <div className="grid h-full w-full place-items-center rounded-xl border border-line bg-canvas p-6 text-center">
     <div className="max-w-xs text-sm text-ink-2">
       <MapPinOff className="mx-auto mb-2 h-5 w-5 text-ink-3" aria-hidden />
-      <p role="status">The map couldn&apos;t load. The times and steps still work{tryAgain && ", from our estimates"}.</p>
+      <p role="status">The map couldn&apos;t load. The times and steps still work{tryAgain ? ", from our estimates." : ". Reload the page to try again."}</p>
       {tryAgain && (
         <button type="button" className="btn-secondary mt-3" onClick={tryAgain}>
           Try again
