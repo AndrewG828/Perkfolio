@@ -1,0 +1,267 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { airportNav } from "../src/shared/data/airport-nav";
+import { airports } from "../src/shared/data/lounges";
+import { airportsMatching, searchResults, splitAirportQuery, type AirportResult } from "../src/shared/lib/airport-query";
+import * as terminals from "../src/shared/lib/airport-places";
+import { loungeCountByAirport } from "../src/shared/lib/lounge-directory";
+
+const { placesAt } = terminals;
+const ours = airports.filter((a) => loungeCountByAirport[a.code]);
+
+const split = (text: string) => splitAirportQuery(text, airports).map((s) => `${s.airport.code}|${s.rest}`);
+
+function asRow({ airport, place, from }: AirportResult): string {
+  if (place) return `${airport.code} ${from}`;
+  const wordsItsPageAsksAbout = from;
+  return wordsItsPageAsksAbout ? `${airport.code} ?${wordsItsPageAsksAbout}` : airport.code;
+}
+const listed = (text: string) => searchResults(text, ours, terminals).map(asRow);
+
+type FirstRow = string;
+type FirstRows = string[];
+function check(cases: Record<string, FirstRow | FirstRows>) {
+  for (const [text, want] of Object.entries(cases)) {
+    const rows = listed(text);
+    const first = typeof want === "string" ? [want] : want;
+    const listsNothing = !first.length;
+    assert.deepEqual(listsNothing ? rows : rows.slice(0, first.length), first, `"${text}" lists ${rows.join(", ") || "nothing"}`);
+  }
+}
+
+test("the airport is found by its code, its city or its name, wherever it's typed", () => {
+  assert.deepEqual(split("JFK T4"), ["JFK|t4"]);
+  assert.deepEqual(split("terminal 4 jfk"), ["JFK|terminal 4"]);
+  assert.deepEqual(split("gate b32 at Denver"), ["DEN|gate b32 at"]);
+  assert.deepEqual(split("denv b32"), ["DEN|b32"]);
+  assert.deepEqual(split("o'hare c16"), ["ORD|c16"]);
+  assert.deepEqual(split("heathrow 5"), ["LHR|5"]);
+  assert.deepEqual(split("JFK"), ["JFK|"]);
+  assert.deepEqual(split("ATL Atlanta"), ["ATL|"]);
+  assert.deepEqual(split("San José B"), ["SJC|b"]);
+});
+
+test("a city's name isn't taken for another airport's code", () => {
+  assert.deepEqual(split("san francisco g"), ["SFO|g"]);
+  assert.deepEqual(split("san g2"), ["SAN|g2"]);
+  assert.deepEqual(split("las vegas t3"), ["LAS|t3"]);
+  assert.deepEqual(split("salt lake b"), ["SLC|b"]);
+  assert.deepEqual(split("la guardia"), ["LGA|"], "not LA, with \"guardia\" left over");
+});
+
+test("a number alone is a terminal at any of a city's airports before it's a gate at another", () => {
+  check({
+    "nyc 8": ["JFK @8"],
+    "nyc 8 terminal": ["JFK @8"],
+    "delta nyc 4": ["JFK @4"],
+    "ny 4b": ["JFK @4B"],
+    "ny 4": ["JFK @4"],
+    "bay area 2": ["SFO @2"],
+    "washington 2": ["DCA @NH"],
+    "nyc 31": ["JFK 31", "EWR A31", "LGA 31"],
+    "nyc gate 8": ["JFK @1:8", "JFK @8:8", "EWR A8"],
+  });
+});
+
+test("a city with several airports gives each of them; words that name none give nothing", () => {
+  assert.deepEqual(split("new york t4").sort(), ["JFK|t4", "LGA|t4"]);
+  assert.deepEqual(split("new t4"), []);
+  assert.deepEqual(split("international terminal"), []);
+  assert.deepEqual(split("T4"), []);
+  assert.deepEqual(split("  "), []);
+});
+
+test("plain airport searches work as before: by part of a name, with the exact code first", () => {
+  assert.equal(airportsMatching("den", airports)[0].code, "DEN");
+  assert.deepEqual(airportsMatching("new y", airports).map((a) => a.code).sort(), ["JFK", "LGA"]);
+  assert.equal(airportsMatching("san jose", airports)[0].code, "SJC");
+  assert.equal(airportsMatching("la", airports)[0].code, "LAX", "before Las Vegas and LaGuardia, which only start with it");
+  assert.deepEqual(airportsMatching("wash", airports).map((a) => a.code), ["DCA", "IAD", "BWI", "SEA"], "the city, then an airport's name and a state");
+  assert.deepEqual(airportsMatching("port", airports).map((a) => a.code), ["PDX"], "not every airport");
+  assert.deepEqual(airportsMatching("ng", airports), [], "two letters inside a word say nothing");
+  assert.deepEqual(airportsMatching("", airports), []);
+});
+
+test("what's left is read as a place at that airport", () => {
+  const first = (text: string) => {
+    const [s] = splitAirportQuery(text, airports);
+    return placesAt(s.airport.code, s.rest)[0]?.value;
+  };
+  assert.equal(first("denver gate b32"), "B32");
+  assert.equal(first("atl concourse e"), "@E");
+  assert.equal(first("heathrow t5"), "@5");
+  assert.equal(first("SFO international terminal G"), "@G");
+  assert.deepEqual(placesAt("JFK", "t4").slice(0, 3).map((p) => p.value), ["@4", "@4A", "@4B"]);
+  assert.deepEqual(placesAt("JFK", ""), []);
+  assert.deepEqual(placesAt("XXX", "t4"), []);
+});
+
+test("an airport's code settles it, and a terminal's name is its own airport's", () => {
+  check({
+    "LAX Tom Bradley International Terminal": "LAX @B",
+    "Tom Bradley International Terminal LAX": "LAX @B",
+    "Tom Bradley International Terminal": "LAX @B",
+    "LAX Tom Bradley International Terminal gate 148": "LAX 148",
+    TBIT: "LAX @B",
+    "Bradley International": ["BDL"],
+    "hartford bradley": ["BDL"],
+  });
+  assert.deepEqual(split("LAX Tom Bradley International Terminal").map((s) => s.slice(0, 3)), ["LAX"], "not Hartford's Bradley International");
+});
+
+test("\"international\" before a terminal is the terminal's, and otherwise the airport's", () => {
+  check({
+    "Atlanta international terminal": "ATL @F",
+    "LAX international terminal": "LAX @B",
+    "Los Angeles international terminal": "LAX @B",
+    "Boston international terminal": "BOS @E",
+    "boston international departures": "BOS @E",
+    "international boston": "BOS @E",
+    "Delhi international terminal": "DEL @3I",
+    "Mexico City international terminal": "MEX @1N",
+    "Mumbai international terminal": "BOM @2I",
+    "Tokyo international terminal": "HND @3",
+    "SFO international terminal G": "SFO @G",
+    "Miami international airport": ["MIA"],
+    "Denver International": ["DEN"],
+    "Chicago O'Hare International Airport T1": ["ORD @B", "ORD @C", "ORD"],
+  });
+});
+
+test("a word many cities share doesn't offer an airport, unless a place there goes with it", () => {
+  for (const elsewhere of ["San Antonio", "san juan", "fort lauderdale", "fort myers", "saint louis", "saint louis terminal 1", "saint thomas", "playa del carmen", "port of spain", "las palmas", "New Orleans", "jackson hole"])
+    assert.deepEqual(listed(elsewhere), [], elsewhere);
+  check({ "san t2": ["SAN @2E", "SAN @2W", "SAN"], "san diego": ["SAN"], "las t3": "LAS @E", "las southwest": ["LAS ?southwest"], "salt lake": ["SLC"], "fort worth": ["DFW"], san: "SAN" });
+});
+
+test("while the terminals load, there's no telling yet whether that word is a place there", () => {
+  assert.deepEqual(searchResults("san antonio", ours, null).map(asRow), ["SAN ?antonio"]);
+});
+
+test("the start of an airport's name needs a place there next to it, and an area's short name doesn't", () => {
+  check({ "denv b32": ["DEN B32", "DEN"], "wash hands": [], "nyc starbucks": ["JFK ?starbucks", "EWR ?starbucks", "LGA ?starbucks"] });
+});
+
+test("two airports are both listed, the one you're flying to last; else one typed by its code first, then the one more words name, then as typed", () => {
+  check({ "salt lake city to lax": ["SLC", "LAX"], "denver to salt lake city": ["DEN", "SLC"], "lax jfk": ["LAX", "JFK"], "jfk to lax": ["JFK", "LAX"] });
+  check({ "flight to london from jfk at 9:15": ["JFK", "LHR"], "flight to miami from boston at 7:30": ["BOS", "MIA"], "fly to tokyo from lax at 11": ["LAX", "HND", "NRT"] });
+  check({ "flight to miami from atl concourse d at 6": ["ATL @D"], "dfw boarding in 20 min": ["DFW"], "flight leaves from jfk t8 at 9": ["JFK @8"] });
+});
+
+test("every airport the words name is offered, by its nicknames and with its name misspelled too", () => {
+  check({
+    "New York Newark": "EWR",
+    "new york newark c74": ["EWR C74", "EWR"],
+    nyc: ["JFK", "EWR", "LGA"],
+    "nyc t4": "JFK @4",
+    "new york terminal b": "LGA @B",
+    "la guardia": ["LGA"],
+    "la guardia terminal b": ["LGA @B", "LGA"],
+    seatac: ["SEA"],
+    "sea-tac n gates": ["SEA @N", "SEA"],
+    "O'Hare T5": ["ORD @M", "ORD"],
+    philly: ["PHL"],
+    cdmx: ["MEX"],
+    "bombay t2": ["BOM @2D", "BOM @2I", "BOM"],
+    dc: ["DCA", "IAD", "BWI"],
+    "denver intl": ["DEN"],
+    "st paul": ["MSP"],
+    "ft worth": ["DFW"],
+    "o hare": ["ORD"],
+    "sea tac": ["SEA"],
+    "newyork t4": "JFK @4",
+    "pheonix t4": ["PHX @4", "PHX"],
+    "san fransisco g9": ["SFO G9", "SFO"],
+    "losangeles": ["LAX"],
+    "la gaurdia": ["LGA"],
+    ny: ["JFK", "LGA", "EWR"],
+    "ny t4": "JFK @4",
+  });
+});
+
+test("a city's state or country goes with it, and isn't asked about", () => {
+  check({
+    "Austin, TX": ["AUS"],
+    "denver colorado": ["DEN"],
+    "Portland, OR": ["PDX"],
+    "charlotte north carolina terminal b": ["CLT @B", "CLT"],
+    "seattle washington": ["SEA"],
+    "New York, NY": ["JFK", "LGA"],
+    "toronto canada": ["YYZ"],
+    "Paris, France": ["CDG"],
+    "paris france 2F": ["CDG @2F", "CDG"],
+    "melbourne australia": ["MEL"],
+    "monterrey mexico": ["MTY"],
+    "dubai united arab emirates": ["DXB"],
+    "Hong Kong SAR": ["HKG"],
+    "hong kong china east hall": ["HKG @East", "HKG"],
+    "London UK T5": "LHR @5",
+    texas: ["AUS", "DFW", "IAH"],
+    "Anchorage, Alaska": ["ANC"],
+  });
+  for (const elsewhere of ["buffalo ny", "san antonio texas", "fort myers florida"]) assert.deepEqual(listed(elsewhere), [], elsewhere);
+});
+
+test("an airline with a state's or a country's name isn't where the city is", () => {
+  assert.match(searchResults("anchorage alaska lounge", ours, terminals)[0].place?.title ?? "", /Alaska Lounge/);
+  check({ "tokyo japan airlines": ["HND ?japan airlines", "NRT ?japan airlines"] });
+});
+
+test("every airport goes with its country, and every U.S. one with a state", () => {
+  const states =
+    "Alabama Alaska Arizona Arkansas California Colorado Connecticut Delaware Florida Georgia Hawaii Idaho Illinois Indiana Iowa Kansas Kentucky Louisiana Maine Maryland Massachusetts Michigan Minnesota Mississippi Missouri Montana Nebraska Nevada New-Hampshire New-Jersey New-Mexico New-York North-Carolina North-Dakota Ohio Oklahoma Oregon Pennsylvania Rhode-Island South-Carolina South-Dakota Tennessee Texas Utah Vermont Virginia Washington West-Virginia Wisconsin Wyoming"
+      .split(" ")
+      .map((s) => s.replace("-", " "));
+  const goesWith = (code: string, city: string, region: string) => {
+    const withNothingLeftOver = `${code}|`;
+    return split(`${city}, ${region}`).includes(withNothingLeftOver);
+  };
+  for (const { code, city, country } of ours) {
+    assert.ok(goesWith(code, city, country), `"${city}, ${country}" gives ${split(`${city}, ${country}`).join(", ")}`);
+    if (country === "United States") assert.ok(states.some((s) => goesWith(code, city, s)), `${code} needs its state in STATES`);
+  }
+});
+
+test("the box lists the places typed before the airport, all that fit equally well, and leaves the rest to its page", () => {
+  check({
+    "I am at JFK terminal 4": "JFK @4",
+    "JFK, not through security yet, T4": ["JFK landside:4", "JFK"],
+    "B22 at JFK, by security": ["JFK B22", "JFK"],
+    "paris 2E": ["CDG @2EK", "CDG @2EL", "CDG @2EM", "CDG"],
+    "paris terminal 2": ["CDG @2A", "CDG @2C", "CDG @2B", "CDG @2D", "CDG @2F", "CDG @2EK", "CDG @2EL", "CDG @2EM", "CDG @2G", "CDG"],
+    "heathrow t5a": ["LHR @5", "LHR"],
+    "ewr c1": ["EWR @C1", "EWR"],
+    "sydney 1": ["SYD @1B", "SYD @1C", "SYD 1", "SYD"],
+    "layover in Denver": ["DEN"],
+    "connecting at JFK T4": "JFK @4",
+    "JFK foo": ["JFK ?foo"],
+    "denver xyz": ["DEN ?xyz"],
+    "terminal 4": [],
+    "": [],
+  });
+  const [top] = searchResults("jfk capital one lounge", ours, terminals);
+  assert.match(top.place?.title ?? "", /Capital One/);
+});
+
+test("the box lists only what fits, not the other places the airport's page offers when it isn't sure", () => {
+  check({ "seattle north": ["SEA @N", "SEA"], "JFK main terminal": ["JFK @4", "JFK"] });
+});
+
+test("of places that fit less well, one airport gets five in all and each of several three", () => {
+  check({
+    "jfk 4": ["JFK @4", "JFK @4A", "JFK @4B", "JFK @1:4", "JFK @8:4", "JFK"],
+    "new york 4": ["JFK @4", "JFK @4A", "JFK @4B", "JFK", "LGA"],
+  });
+});
+
+test("every airport is found by its code, its city and its own name, with a terminal too", () => {
+  for (const a of ours) {
+    for (const text of [a.code, a.code.toLowerCase(), a.city, `${a.city} airport`, `I'm at ${a.code}`]) {
+      const rows = searchResults(text, ours, terminals);
+      assert.ok(rows.some((r) => r.airport.code === a.code && !r.place), `"${text}" lists ${rows.map((r) => r.airport.code).join(", ") || "nothing"}`);
+    }
+    const [zone] = airportNav[a.code].zones;
+    const [top] = searchResults(`${a.code} ${zone.name}`, ours, terminals);
+    assert.equal(`${top?.airport.code} ${top?.place?.zone}`, `${a.code} ${zone.id}`, `"${a.code} ${zone.name}"`);
+  }
+});

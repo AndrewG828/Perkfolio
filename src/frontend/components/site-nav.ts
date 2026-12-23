@@ -138,6 +138,7 @@ export const FOOTER_COLUMNS: { title: string; links: NavLink[] }[] = [
       { href: "/about", label: "About our data" },
       { href: "/about#methodology", label: "Point valuations" },
       { href: "/about#points-data", label: "Points & miles sources" },
+      { href: "/about#maps", label: "Airport map data" },
       { href: "/about#photos", label: "Photo credits" },
       { href: "/about#disclaimer", label: "Disclaimer" },
     ],

@@ -1,24 +1,34 @@
 import type { Lounge } from "@/shared/data/types";
 import type { AirportNav, NavZone } from "@/shared/data/airport-nav";
+import { gateName, gatesNamed, refCovers } from "./gate-refs";
 import { gateOf, loungesAt } from "./lounge-directory";
-import { linkKey, navFor, parseGate, routeTo, zoneForLounge, type Origin, type Route } from "./wayfinding";
+import { closestOnSegment, distance, headOf, lengthOf, partOfLine, pointAlong, tailOf, type Pt } from "./map-geometry";
+import { projector } from "./osm-airport";
+import { isBeforeSecurity, isConnected, joins, parseGate, routeTo, sharePublicHall, WALK_METERS_PER_MINUTE, zoneForLounge, type Origin, type ParsedGate, type Route } from "./wayfinding";
 import {
   cellAt,
   cellCenter,
   cellPath,
   fixedGap,
   gapsBetween,
+  inPocket,
+  isByTheBuilding,
   hasWalkGrid,
   walkGridStep,
   wallCells,
+  NARROW_PASSAGE_ROOM,
   nearestCell,
+  nearestSeeds,
   nearestSeedsJob,
   nudgeCell,
   outOfArm,
   prepareSearch,
   rasterize,
   smoothCells,
+  snapPoint,
+  terminalHoles,
   terminalRings,
+  visible,
   walkGrid,
   type WalkGrid,
 } from "./walkable";
@@ -33,13 +43,13 @@ import {
 export interface AirportMapData {
   code: string;
   origin: [number, number];
-  terminals: { name: string | null; rings: [number, number][][] }[];
+  terminals: { name: string | null; rings: [number, number][][]; holes?: [number, number][][] }[];
+  area?: [minX: number, minY: number, maxX: number, maxY: number];
   runways: [number, number][][];
   gates: { ref: string; x: number; y: number; t: string | null }[];
   attribution: string;
 }
 
-export type Pt = [number, number];
 /**
  * "connector": a walk between buildings OSM doesn't connect (a tunnel or bridge that isn't mapped as a terminal).
  * "seam": a stretch of a walk over a gap between buildings OSM draws a few meters apart.
@@ -54,10 +64,17 @@ const norm = (s: string) =>
     .toLowerCase()
     .replace(/\([^)]*\)/g, "")
     .replace(/\b(concourse|terminal|gate|pier|satellite)s\b/g, "$1")
+    .replace(/\bbuilding\b/g, "")
+    .replace(/\bt(\d)\b/g, "terminal $1")
+    .replace(/\bflugsteig\b/g, "concourse")
     .replace(/[^a-z0-9]/g, "");
 
 /** The places one OSM building name stands for: "Concourse A & B" is Concourse A and Concourse B. */
 function nameParts(name: string): string[] {
+  const concourse = /^([A-Z]) (?:gates|concourse)$/i.exec(name.trim());
+  if (concourse) return [`Concourse ${concourse[1]}`];
+  const pier = /^([A-Z])[- ]pier$/i.exec(name.trim());
+  if (pier) return [`Pier ${pier[1]}`];
   const parts = name
     .split(/\s*(?:&|\/|\+|\band\b)\s*/i)
     .map((p) => p.trim())
@@ -77,6 +94,8 @@ function nearlyEqual(a: string, b: string): boolean {
   return s.slice(i) === t.slice(i + 1) || (s.length === t.length && s.slice(i + 1) === t.slice(i + 1));
 }
 
+const isPublicBuilding = (zone: NavZone) => zone.landsideOf !== undefined;
+
 const namesMatch = (z: string, t: string) =>
   z === t || z.startsWith(t) || t.startsWith(z) || (Math.min(t.length, z.length) >= 9 && (z.endsWith(t) || t.endsWith(z))) || nearlyEqual(z, t);
 
@@ -85,9 +104,9 @@ const namesMatch = (z: string, t: string) =>
  * named for just the concourse ("Concourse B" for "Terminal 1, Concourse B"), one with the airport's name in front
  * ("Washington-Dulles International Airport, Main Terminal"), and one named for several ("Concourse A & B").
  */
-function zoneHasTerminal(zone: NavZone, terminalName: string | null): boolean {
-  if (!terminalName) return false;
-  const names = [zone.name, ...(zone.terminals ?? [])].map(norm).filter(Boolean);
+function namedLike(zone: NavZone, terminalName: string): boolean {
+  const terminals = isPublicBuilding(zone) ? [] : (zone.terminals ?? []);
+  const names = [zone.name, ...terminals, ...(zone.alsoInBuildings ?? [])].map(norm).filter(Boolean);
   return nameParts(terminalName)
     .map(norm)
     .filter(Boolean)
@@ -96,57 +115,78 @@ function zoneHasTerminal(zone: NavZone, terminalName: string | null): boolean {
     .some((t) => names.some((z) => namesMatch(z, t)));
 }
 
+const namedCache = new WeakMap<AirportNav, Map<string, Set<string>>>();
+
+function zoneHasTerminal(nav: AirportNav, zone: NavZone, terminalName: string | null): boolean {
+  if (!terminalName) return false;
+  let byName = namedCache.get(nav);
+  if (!byName) namedCache.set(nav, (byName = new Map()));
+  let ids = byName.get(terminalName);
+  if (!ids) {
+    const afterComma = norm(/,([^,]+)$/.exec(terminalName)?.[1] ?? "");
+    const isCalledThat = (z: NavZone) => [z.name, ...(z.aliases ?? []), ...(z.terminals ?? [])].some((n) => norm(n) === afterComma);
+    const calledThat = afterComma ? nav.zones.filter(isCalledThat) : [];
+    ids = new Set((calledThat.length ? calledThat : nav.zones.filter((z) => namedLike(z, terminalName))).map((z) => z.id));
+    byName.set(terminalName, ids);
+  }
+  return ids.has(zone.id);
+}
+
 const centroid = (pts: Pt[]): Pt | null =>
   pts.length ? [pts.reduce((s, p) => s + p[0], 0) / pts.length, pts.reduce((s, p) => s + p[1], 0) / pts.length] : null;
 
-/** OSM gate refs can be "C15/C16", "E38A", "3AB" or "31A,B,C,D": read the first gate in them. */
-function looseGate(ref: string) {
-  const m = /^([A-Z]{0,2})-?(\d{1,3})/.exec(ref);
-  return m ? parseGate(`${m[1]}${m[2]}`) : null;
-}
+const inRules = (zone: NavZone, p: ParsedGate) =>
+  (zone.gates ?? []).some((r) => r.prefix === p.prefix && (r.from === undefined || p.number >= r.from) && (r.to === undefined || p.number <= r.to));
 
-/** True if an OSM gate ref covers this gate label ("C15/C16" covers C16; "E38A", "3AB" and "31A,B,C,D" cover theirs). */
-function refCovers(ref: string, label: string) {
-  return ref.split("/").some((part) => part === label || (part.startsWith(label) && /^[A-Z](?:,?[A-Z])*$/.test(part.slice(label.length))));
-}
+const gateByRules = (zone: NavZone, ref: string): ParsedGate | undefined => gatesNamed(ref).find((p) => inRules(zone, p));
+const gateByRulesOrFirst = (zone: NavZone, ref: string): ParsedGate | undefined => gateByRules(zone, ref) ?? gatesNamed(ref)[0];
 
 type MapGate = AirportMapData["gates"][number];
 
-/** True if the zone's gate rules cover an OSM gate ref ("B18" in Concourse B; "52A" in LAX Terminal 5's 50–59). */
-function coversGate(zone: NavZone, ref: string) {
-  const p = looseGate(ref);
-  return Boolean(p && (zone.gates ?? []).some((r) => r.prefix === p.prefix && (r.from === undefined || p.number >= r.from) && (r.to === undefined || p.number <= r.to)));
+const coversGate = (zone: NavZone, ref: string) => gateByRules(zone, ref) !== undefined;
+
+export function gatesOnWay(data: AirportMapData, nav: AirportNav, zones: readonly string[]): { label: string; x: number; y: number }[] {
+  const out = new Map<MapGate, { label: string; x: number; y: number }>();
+  for (const id of zones) {
+    const zone = nav.zones.find((z) => z.id === id);
+    if (!zone) continue;
+    for (const g of gatesInZone(data, nav, zone))
+      if (!out.has(g)) out.set(g, { label: gateByRulesOrFirst(zone, g.ref)?.label ?? gateName(g.ref), x: g.x, y: g.y });
+  }
+  return [...out.values()];
+}
+
+export function terminalGates(data: AirportMapData, nav: AirportNav): MapGate[] {
+  const inAZone = new Set(nav.zones.flatMap((z) => gatesInZone(data, nav, z)));
+  return inAZone.size ? data.gates.filter((g) => inAZone.has(g)) : data.gates;
 }
 
 const zoneGateCache = new WeakMap<AirportMapData, Map<string, MapGate[]>>();
 
-/**
- * The OSM gates in a zone: by its gate rules, and by the building OSM puts each gate in. A zone without gate rules
- * (Heathrow's terminals, where you can't start at a gate) has the gates in its own buildings that no other zone's
- * rules cover, so lounges there still go by their gates.
- */
-function gatesInZone(data: AirportMapData, zone: NavZone): MapGate[] {
+function gatesInZone(data: AirportMapData, nav: AirportNav, zone: NavZone): MapGate[] {
   let byZone = zoneGateCache.get(data);
   if (!byZone) zoneGateCache.set(data, (byZone = new Map()));
   const hit = byZone.get(zone.id);
   if (hit) return hit;
-  const others = (navFor(data.code)?.zones ?? []).filter((z) => z.id !== zone.id);
+  const others = nav.zones.filter((z) => z.id !== zone.id);
   if (!zone.gates?.length) {
-    const out = data.gates.filter((g) => zoneHasTerminal(zone, g.t) && !others.some((z) => coversGate(z, g.ref)));
+    const buildingsWithOthersGates = new Set(data.gates.filter((g) => others.some((z) => coversGate(z, g.ref))).map((g) => g.t));
+    const out = data.gates.filter((g) => zoneHasTerminal(nav, zone, g.t) && !buildingsWithOthersGates.has(g.t));
     byZone.set(zone.id, out);
     return out;
   }
-  // A gate drawn in a building another zone claims is that zone's if its number fits there too (JFK Terminal 1's
+  const rivals = (g: MapGate) => others.filter((z) => gatesNamed(g.ref).some((p) => inRules(zone, p) && inRules(z, p)));
+  // A gate drawn in a building only another zone claims is that zone's if its number fits there too (JFK Terminal 1's
   // gate 9 isn't Terminal 8's); otherwise it's this zone's wherever OSM drew it (IAH's D7–D9, in Terminal C's outline).
-  const mine = data.gates.filter((g) => coversGate(zone, g.ref) && !others.some((z) => coversGate(z, g.ref) && zoneHasTerminal(z, g.t)));
-  const inTerminal = mine.filter((g) => zoneHasTerminal(zone, g.t));
+  const mine = data.gates.filter((g) => coversGate(zone, g.ref) && (zoneHasTerminal(nav, zone, g.t) || !rivals(g).some((z) => zoneHasTerminal(nav, z, g.t))));
+  const inTerminal = mine.filter((g) => zoneHasTerminal(nav, zone, g.t));
   let out: MapGate[];
   if (inTerminal.length) {
     // Plus gates in buildings OSM names otherwise: numbered so only this zone fits (LAX's Midfield Satellite, gates
     // 201–210, for Tom Bradley), or continuing from the zone's own gates (ORD's E and F concourses off Terminal 2's
     // main building), but not a separate terminal with the same numbers (JFK Terminal 7's for Terminal 8).
-    const rest = mine.filter((g) => !zoneHasTerminal(zone, g.t));
-    out = [...inTerminal, ...rest.filter((g) => !others.some((z) => coversGate(z, g.ref)))];
+    const rest = mine.filter((g) => !zoneHasTerminal(nav, zone, g.t));
+    out = [...inTerminal, ...rest.filter((g) => !rivals(g).length)];
     for (let grew = true; grew; ) {
       grew = false;
       for (const g of rest)
@@ -155,7 +195,7 @@ function gatesInZone(data: AirportMapData, zone: NavZone): MapGate[] {
           grew = true;
         }
     }
-  } else if (data.terminals.some((t) => zoneHasTerminal(zone, t.name))) {
+  } else if (data.terminals.some((t) => zoneHasTerminal(nav, zone, t.name))) {
     // The zone's own building is mapped but none of its gates are (LAX T5 mid-rebuild): gates in another building
     // (LAX's remote Eagle terminal, gates 52A–I) aren't this zone's.
     out = mine.filter((g) => !g.t);
@@ -165,37 +205,34 @@ function gatesInZone(data: AirportMapData, zone: NavZone): MapGate[] {
 }
 
 /** The zone's hub gate: the gate nearest the middle of all its gates. */
-function hubGate(data: AirportMapData, zone: NavZone): MapGate | null {
-  const gates = gatesInZone(data, zone);
+function hubGate(data: AirportMapData, nav: AirportNav, zone: NavZone): MapGate | null {
+  const gates = gatesInZone(data, nav, zone);
   const c = centroid(gates.map((g) => [g.x, g.y]));
   if (!c) return null;
   return gates.reduce((a, b) => (Math.hypot(a.x - c[0], a.y - c[1]) <= Math.hypot(b.x - c[0], b.y - c[1]) ? a : b));
 }
 
 /** A rough middle for a zone without the walkable grid: its hub gate, else the middle of its terminal building. */
-function roughAnchor(data: AirportMapData, zone: NavZone): Pt | null {
-  const hub = hubGate(data, zone);
+function roughAnchor(data: AirportMapData, nav: AirportNav, zone: NavZone): Pt | null {
+  const hub = hubGate(data, nav, zone);
   if (hub) return [hub.x, hub.y];
-  const shapes = data.terminals.filter((t) => zoneHasTerminal(zone, t.name));
+  const shapes = data.terminals.filter((t) => zoneHasTerminal(nav, zone, t.name));
   return centroid(shapes.flatMap((s) => s.rings.flat()));
 }
 
 const gateLabel = (s: string) => s.toUpperCase().replace(/[^A-Z0-9]/g, "");
 
-/**
- * A gate's label as OSM tags it, where the two differ: Heathrow Terminal 4's gates 1–25 are tagged 401–425 (the
- * terminal's number in front), so "gate 10" there is 410. Only for a zone without gate rules, numbered with one digit,
- * whose gates on the map are numbered that way and don't include the label as it is.
- */
-function osmLabel(data: AirportMapData, zone: NavZone, label: string): string {
-  const p = parseGate(label);
-  if (!p || p.prefix || p.number >= 100 || zone.gates?.length || !/^\d$/.test(zone.id)) return label;
-  const own = gatesInZone(data, zone);
-  if (own.some((g) => refCovers(g.ref, p.label))) return label;
-  const hundreds = Number(zone.id) * 100;
-  const numbered = own.map((g) => looseGate(g.ref)).filter((q) => q && !q.prefix);
-  const inBlock = numbered.filter((q) => q!.number >= hundreds && q!.number < hundreds + 100);
-  return numbered.length && inBlock.length >= numbered.length / 2 ? String(hundreds + p.number) : label;
+function numberedNear(data: AirportMapData, nav: AirportNav, zone: NavZone, p: ParsedGate, maxNumbersAway: number): { n: number; g: MapGate }[] {
+  const near = gatesInZone(data, nav, zone).flatMap((g) =>
+    gatesNamed(g.ref)
+      .filter((q) => Math.abs(q.number - p.number) <= maxNumbersAway)
+      .map((q) => ({ n: q.number, letter: q.prefix, g })),
+  );
+  const withItsLetter = near.filter((x) => x.letter === p.prefix);
+  if (withItsLetter.length) return withItsLetter;
+  const letters = new Set(near.map((x) => x.letter));
+  const isLetterLeftOut = letters.size === 1 && (!p.prefix || letters.has(""));
+  return isLetterLeftOut ? near : [];
 }
 
 /**
@@ -203,64 +240,89 @@ function osmLabel(data: AirportMapData, zone: NavZone, label: string): string {
  * (untagged, or in a building no zone claims), so they're this gate only if they're in the zone's area. Same-numbered
  * gates in another zone's terminal (JFK Terminal 1's gate 9 for Terminal 8) are neither.
  */
-function gateCandidates(data: AirportMapData, zone: NavZone, label: string) {
+function gateCandidates(data: AirportMapData, nav: AirportNav, zone: NavZone, label: string) {
   const ref = gateLabel(label);
   const same = data.gates.filter((g) => refCovers(g.ref, ref));
-  const mine = new Set(gatesInZone(data, zone));
-  const zones = navFor(data.code)?.zones ?? [zone];
+  const mine = new Set(gatesInZone(data, nav, zone));
+  const own = same.filter((g) => mine.has(g));
+  const p = parseGate(label);
   return {
-    own: same.filter((g) => mine.has(g)),
-    loose: same.filter((g) => !mine.has(g) && !zones.some((z) => zoneHasTerminal(z, g.t))),
+    own: own.length || !p ? own : numberedNear(data, nav, zone, p, 0).map((x) => x.g),
+    loose: same.filter((g) => !mine.has(g) && !nav.zones.some((z) => zoneHasTerminal(nav, z, g.t))),
   };
 }
 
-/**
- * Where a gate OSM doesn't have probably is: between the zone's gates numbered just below and above it (B20 between
- * B19 and B21), or next to the nearest one when only one side is close (CLT A20 next to A21). Gates numbered like it,
- * odd or even, come first: they're on its side of the concourse where the sides alternate (JFK Terminal 8's gate 9 is
- * with 7, not across from 10). Null when no gate within a few numbers is mapped (IAH B12, when only B40 and up are).
- */
-function estimateGate(data: AirportMapData, zone: NavZone, label: string): Pt | null {
+export function gateNodes(data: AirportMapData, nav: AirportNav, zoneId: string, label: string): AirportMapData["gates"] {
+  const zone = nav.zones.find((z) => z.id === zoneId);
+  if (!zone) return [];
+  const { own, loose } = gateCandidates(data, nav, zone, label);
+  return own.length ? own : loose;
+}
+
+interface NearbyGate {
+  numberOffset: number;
+  p: Pt;
+}
+
+function betweenNumbers(gates: NearbyGate[]): Pt | null {
+  const below = Math.max(...gates.filter((x) => x.numberOffset < 0).map((x) => x.numberOffset));
+  const above = Math.min(...gates.filter((x) => x.numberOffset > 0).map((x) => x.numberOffset));
+  // The closest pair of nodes with those numbers (a gate can have several).
+  let best: [Pt, Pt] | null = null;
+  for (const a of gates.filter((x) => x.numberOffset === below))
+    for (const b of gates.filter((x) => x.numberOffset === above)) if (!best || distance(a.p, b.p) < distance(best[0], best[1])) best = [a.p, b.p];
+  const areOnOnePier = best && distance(best[0], best[1]) <= 70 * (above - below);
+  if (!best || !areOnOnePier) return null;
+  const [[ax, ay], [bx, by]] = best;
+  const t = -below / (above - below);
+  return [ax + (bx - ax) * t, ay + (by - ay) * t];
+}
+
+function besideNearestNumber(gates: NearbyGate[]): Pt | null {
+  const nearest = Math.min(...gates.map((x) => Math.abs(x.numberOffset)));
+  return centroid(gates.filter((x) => Math.abs(x.numberOffset) === nearest).map((x) => x.p));
+}
+
+const MAX_NUMBERS_AWAY = 5;
+
+function gateGuesses(data: AirportMapData, nav: AirportNav, zone: NavZone, label: string): Pt[] {
   const p = parseGate(label);
-  if (!p) return null;
-  const all = gatesInZone(data, zone).flatMap((g) => {
-    const q = looseGate(g.ref);
-    return q && q.prefix === p.prefix && q.number !== p.number ? [{ n: q.number, pt: [g.x, g.y] as Pt }] : [];
-  });
-  const sameSide = all.filter((x) => (x.n - p.number) % 2 === 0 && Math.abs(x.n - p.number) <= 4);
-  const numbered = sameSide.length ? all.filter((x) => (x.n - p.number) % 2 === 0) : all;
-  const below = numbered.filter((x) => x.n < p.number && p.number - x.n <= 4);
-  const above = numbered.filter((x) => x.n > p.number && x.n - p.number <= 4);
-  const lo = below.length ? Math.max(...below.map((x) => x.n)) : null;
-  const hi = above.length ? Math.min(...above.map((x) => x.n)) : null;
-  const at = (n: number) => numbered.filter((x) => x.n === n).map((x) => x.pt);
-  if (lo !== null && hi !== null) {
-    // The closest pair of nodes with those numbers (a gate can have several), if they're on the same pier.
-    let best: [Pt, Pt] | null = null;
-    for (const a of at(lo)) for (const b of at(hi)) if (!best || dist(a, b) < dist(best[0], best[1])) best = [a, b];
-    if (best && dist(best[0], best[1]) <= 70 * (hi - lo)) {
-      const t = (p.number - lo) / (hi - lo);
-      return [best[0][0] + (best[1][0] - best[0][0]) * t, best[0][1] + (best[1][1] - best[0][1]) * t];
-    }
+  if (!p) return [];
+  const near: NearbyGate[] = numberedNear(data, nav, zone, p, MAX_NUMBERS_AWAY).map(({ n, g }) => ({ numberOffset: n - p.number, p: [g.x, g.y] }));
+  const sameSide = near.filter((x) => x.numberOffset % 2 === 0);
+  const nextDoor = sameSide.filter((x) => Math.abs(x.numberOffset) === 2);
+  const guess = betweenNumbers(sameSide) ?? besideNearestNumber(nextDoor) ?? betweenNumbers(near) ?? besideNearestNumber(near);
+  const closestNumbersFirst = [...near].sort((a, b) => Math.abs(a.numberOffset) - Math.abs(b.numberOffset)).map((x) => x.p);
+  return guess ? [guess, ...closestNumbersFirst] : [];
+}
+
+const FEW_GATES_APART_METERS = 120;
+
+function betweenItsNeighbors(data: AirportMapData, nav: AirportNav, zone: NavZone, label: string): Pt[] {
+  const p = parseGate(label);
+  if (!p) return [];
+  const neighbors = (numberOffset: number) => numberedNear(data, nav, zone, p, 2).filter(({ n }) => n - p.number === numberOffset).map(({ g }): Pt => [g.x, g.y]);
+  for (const apart of [2, 1]) {
+    const pairs = neighbors(-apart).flatMap((a) => neighbors(apart).map((b) => [a, b] as const));
+    const [closest] = pairs.sort((x, y) => distance(...x) - distance(...y));
+    if (closest && distance(...closest) <= FEW_GATES_APART_METERS) return [[(closest[0][0] + closest[1][0]) / 2, (closest[0][1] + closest[1][1]) / 2]];
   }
-  const near = [lo, hi].filter((n): n is number => n !== null && Math.abs(n - p.number) <= 2).sort((a, b) => Math.abs(a - p.number) - Math.abs(b - p.number))[0];
-  return near === undefined ? null : centroid(at(near));
+  return [];
 }
 
 /** Where a specific gate is (e.g. "B18" in zone B): the zone's OSM gate, else an estimate from its neighbours. */
-export function gatePoint(data: AirportMapData, zone: NavZone, name: string): Pt | null {
-  const label = osmLabel(data, zone, name);
-  const { own, loose } = gateCandidates(data, zone, label);
-  const anchor = roughAnchor(data, zone);
+export function gatePoint(data: AirportMapData, nav: AirportNav, zone: NavZone, label: string): Pt | null {
+  const { own, loose } = gateCandidates(data, nav, zone, label);
+  const anchor = roughAnchor(data, nav, zone);
   const nearest = (gates: MapGate[]) =>
-    gates.length ? gates.reduce((a, b) => (!anchor || dist([a.x, a.y], anchor) <= dist([b.x, b.y], anchor) ? a : b)) : null;
+    gates.length ? gates.reduce((a, b) => (!anchor || distance([a.x, a.y], anchor) <= distance([b.x, b.y], anchor) ? a : b)) : null;
   const g = nearest(own);
   if (g) return [g.x, g.y];
-  const est = estimateGate(data, zone, label);
-  if (est) return est;
+  const [guess] = gateGuesses(data, nav, zone, label);
+  if (guess) return guess;
   // Untagged, or in a building no zone claims: only if it's near the zone's other gates.
   const l = nearest(loose);
-  return l && (!anchor || dist([l.x, l.y], anchor) < 400) ? [l.x, l.y] : null;
+  return l && (!anchor || distance([l.x, l.y], anchor) < 400) ? [l.x, l.y] : null;
 }
 
 // --- Zones on the walkable grid ---------------------------------------------------------------------------------
@@ -268,11 +330,11 @@ export function gatePoint(data: AirportMapData, zone: NavZone, name: string): Pt
 interface ZoneInfo {
   zone: NavZone;
   /**
-   * The middle of the zone, inside the building: where its train stops (but for a zone with several stations, see
-   * zoneStations), its name goes and lounges without a gate sit. For a concourse, a roomy spot near the middle of its
-   * part of the building (the core where ATL's and DEN's trains stop; mid-arc on DFW's curved terminals); for a zone
-   * without gates (a main hall or atrium), a roomy spot on the side of the zones it connects to, a little away from
-   * other zones' gates.
+   * The hub of the zone, inside the building: where its train stops (but for a zone with several stations, see
+   * zoneStations), you come in from security and lounges without a gate sit. For a concourse, a roomy spot near the
+   * middle of its part of the building (the core where ATL's and DEN's trains stop; mid-arc on DFW's curved terminals);
+   * for a zone without gates (a main hall or atrium), a roomy spot on the side of the zones it connects to, a little
+   * away from other zones' gates.
    */
   anchor: Pt | null;
 }
@@ -284,6 +346,7 @@ interface Crossing {
 }
 
 interface ZoneIndex {
+  nav: AirportNav;
   g: WalkGrid;
   zones: ZoneInfo[];
   byId: Map<string, number>;
@@ -293,17 +356,23 @@ interface ZoneIndex {
   own: Uint16Array;
   /** The zones each zone has a walkway to (a bit per zone). */
   walkLinks: number[];
+  sameFloorPlan: ZoneMask[];
+  sharedZones: Uint16Array;
+  maxWalkwayMeters: Map<number, number>;
   /** Components each zone's cells are in. */
   comps: Set<number>[];
+  hallsWithoutGates: ReadonlySet<number>;
   /** Where two zones meet (key pairKey(a, b)). */
   doors: Map<number, Pt>;
   /** Fixed places to cross between zones or buildings the map doesn't join (one per pair, whatever the route). */
   crossings: Map<string, Crossing | null>;
   /** Stations of the zones with several (see zoneStations), by zone index. */
   stations: Map<number, Pt[]>;
+  middles: Map<number, Pt | null>;
+  legs: Map<string, Piece[] | null>;
   /** Each zone's outer walls (see facades). */
   facades?: Facade[];
-  placements?: Map<string, Pt>;
+  placements?: Map<string, Placement>;
   placementJob?: Generator<void, void>;
   markers?: ZoneMarker[];
   markerJob?: Generator<void, void>;
@@ -311,14 +380,23 @@ interface ZoneIndex {
   pending?: (() => void)[];
 }
 
-const MAX_ZONES = 16;
-/** Longest walkway the map draws where OSM has none (LAX's Midfield Satellite tunnel is about 280 m on the map). */
+export const MAX_ZONES = 16;
+type ZoneMask = number;
+/**
+ * Longest walkway the map draws where OSM has none, unless airport-nav.ts names one there (LAX's Midfield Satellite
+ * tunnel is about 280 m on the map).
+ */
 const MAX_CONNECTOR = 300;
-/** A gate drawn in another zone's building takes the cells within this many meters of it (see buildIndex). */
+/** A gate takes the cells of another zone's building within this many meters of it (see buildIndex). */
 const FOREIGN_GATE = 20;
-const bit = (k: number) => 1 << k;
+const SHARED_GATE_METERS = 45;
+const ENOUGH_GATES = 4;
+const MIN_SHARE_OF_BUILDINGS_GATES = 0.2;
+const STACKED_GATE_METERS = 30;
+const bit = (k: number): ZoneMask => 1 << k;
+const hasZone = (mask: ZoneMask, k: number) => ((mask >> k) & 1) === 1;
+const firstZone = (mask: ZoneMask) => 31 - Math.clz32(mask & -mask);
 const pairKey = (a: number, b: number) => Math.min(a, b) * MAX_ZONES + Math.max(a, b);
-const dist = (a: Pt, b: Pt) => Math.sqrt((a[0] - b[0]) ** 2 + (a[1] - b[1]) ** 2);
 
 const indexCache = new WeakMap<AirportMapData, WeakMap<AirportNav, ZoneIndex | null>>();
 const indexJobs = new WeakMap<AirportMapData, WeakMap<AirportNav, Generator<void, ZoneIndex | null>>>();
@@ -371,7 +449,7 @@ function bestNear(g: WalkGrid, from: number, radius: number, ok: (cell: number) 
  */
 function meanDistances(g: WalkGrid, cells: number[], pts: Pt[]): Float64Array {
   const spread: Pt[] = [];
-  for (const p of pts) if (!spread.some((q) => dist(p, q) < 40)) spread.push(p);
+  for (const p of pts) if (!spread.some((q) => distance(p, q) < 40)) spread.push(p);
   const step = Math.max(1, Math.ceil(spread.length / 24));
   const sample = spread.filter((_, i) => i % step === 0);
   const out = new Float64Array(cells.length);
@@ -386,7 +464,6 @@ function meanDistances(g: WalkGrid, cells: number[], pts: Pt[]): Float64Array {
   }
   return out;
 }
-
 
 const minOf = (xs: ArrayLike<number>) => {
   let m = Infinity;
@@ -405,17 +482,34 @@ function* buildIndex(data: AirportMapData, nav: AirportNav): Generator<void, Zon
   // Which zones' buildings cover each cell (a bit per zone).
   const inZone = new Uint16Array(n);
   const rings = terminalRings(data);
+  const holes = terminalHoles(data);
+  const gatesOf = zones.map((z) => gatesInZone(data, nav, z));
+  const hasEnoughGates = (k: number) => gatesOf[k].length >= ENOUGH_GATES;
+  const terminalsOf: number[][] = zones.map(() => []);
   data.terminals.forEach((t, ti) => {
-    const mask = zones.reduce((m, z, k) => (zoneHasTerminal(z, t.name) ? m | bit(k) : m), 0);
-    if (mask) rasterize(g, rings[ti], inZone, mask);
+    const here = gatesOf.map((gates) => gates.filter((gt) => gt.t === t.name).length);
+    const all = here.reduce((s, x) => s + x, 0);
+    const areItsGatesElsewhere = (k: number) => all > 0 && !here[k] && hasEnoughGates(k);
+    const isNamedFor = zones.map((z, k) => zoneHasTerminal(nav, z, t.name) && !areItsGatesElsewhere(k));
+    if (!isNamedFor.includes(true)) return;
+    const hasShareOfGates = (k: number) => here[k] >= ENOUGH_GATES && here[k] >= MIN_SHARE_OF_BUILDINGS_GATES * all;
+    const mask = zones.reduce((m, _, k) => (isNamedFor[k] || hasShareOfGates(k) ? m | bit(k) : m), 0);
+    terminalsOf.forEach((ts, k) => hasZone(mask, k) && ts.push(ti));
+    rasterize(g, rings[ti], inZone, mask, holes[ti]);
   });
+  const shareRightBy = (a: number, b: number) =>
+    gatesOf[a].filter((p) => gatesOf[b].some((q) => Math.hypot(p.x - q.x, p.y - q.y) < STACKED_GATE_METERS)).length / gatesOf[a].length;
+  const isAboveOrBelow = (a: number, b: number) => Math.max(shareRightBy(a, b), shareRightBy(b, a)) >= 0.5;
+  const cantBeToldApart = (a: number, b: number) => {
+    const isMissingGates = Boolean(zones[a].gates?.length && zones[b].gates?.length) && !(gatesOf[a].length && gatesOf[b].length);
+    return isMissingGates && terminalsOf[a].length > 0 && String(terminalsOf[a]) === String(terminalsOf[b]);
+  };
+  const shareFloorPlan = (a: number, b: number) => (hasEnoughGates(a) && hasEnoughGates(b) ? isAboveOrBelow(a, b) : cantBeToldApart(a, b));
+  const sameFloorPlan = zones.map((_, a) => zones.reduce((m, _z, b) => (a !== b && shareFloorPlan(a, b) ? m | bit(b) : m), bit(a)));
+  const zonesByLabel = zones.map((_, l) => zones.flatMap((_z, k) => (hasZone(sameFloorPlan[k], l) ? [k] : [])));
   yield;
   // Gates, moved onto the building when OSM puts them out at the aircraft stand.
-  const zoneGates = zones.map((z) =>
-    gatesInZone(data, z)
-      .map((gt) => ({ gt, cell: nearestCell(g, [gt.x, gt.y], 60) }))
-      .filter((x) => x.cell >= 0),
-  );
+  const zoneGates = gatesOf.map((gates) => gates.map((gt) => ({ gt, cell: nearestCell(g, [gt.x, gt.y], 60) })).filter((x) => x.cell >= 0));
   const gateCells = zoneGates.map((zg) => zg.map((x) => x.cell));
   const allGates = gateCells.flat();
   let gateDist: Float32Array | null = null;
@@ -427,24 +521,33 @@ function* buildIndex(data: AirportMapData, nav: AirportNav): Generator<void, Zon
 
   yield;
   // Seeds: each zone's gates, and the cells only its own buildings cover, but for those right by another zone's gate
-  // drawn in that building (IAH's D7–D9, in Terminal C's outline), which go with the gate.
+  // and none of its own (IAH's D7–D9, in Terminal C's outline), which go with the gate.
   const seeds: { cell: number; label: number }[] = [];
   gateCells.forEach((cells, k) => cells.forEach((cell) => seeds.push({ cell, label: k })));
-  const byForeignGate = new Uint8Array(n);
-  const R = Math.ceil(FOREIGN_GATE / g.cell);
-  gateCells.forEach((cells, k) =>
-    cells.forEach((cell) => {
-      if (!inZone[cell] || inZone[cell] & bit(k)) return;
+  const [byGateOf, sharedZones] = [new Uint16Array(n), new Uint16Array(n)];
+  const near = Math.ceil(FOREIGN_GATE / g.cell);
+  zoneGates.forEach((gates, k) =>
+    gates.forEach(({ gt, cell }) => {
+      const sharing = gatesOf.reduce((m, all, j) => (all.includes(gt) ? m | bit(j) : m), 0);
+      const isShared = sharing !== bit(k);
+      const R = isShared ? Math.ceil(SHARED_GATE_METERS / g.cell) : near;
       const [c0, r0] = [cell % g.cols, Math.floor(cell / g.cols)];
       for (let y = Math.max(0, r0 - R); y <= Math.min(g.rows - 1, r0 + R); y++)
-        for (let x = Math.max(0, c0 - R); x <= Math.min(g.cols - 1, c0 + R); x++) if ((x - c0) ** 2 + (y - r0) ** 2 <= R * R) byForeignGate[y * g.cols + x] = 1;
+        for (let x = Math.max(0, c0 - R); x <= Math.min(g.cols - 1, c0 + R); x++) {
+          const d2 = (x - c0) ** 2 + (y - r0) ** 2;
+          if (d2 <= near * near) byGateOf[y * g.cols + x] |= bit(k);
+          if (isShared && d2 <= R * R) sharedZones[y * g.cols + x] |= sharing;
+        }
     }),
   );
   const own: number[][] = zones.map(() => []);
   for (let i = 0; i < n; i++) {
     const m = inZone[i];
     if (!m || !g.walk[i]) continue;
-    if ((m & (m - 1)) === 0 && !byForeignGate[i]) seeds.push({ cell: i, label: 31 - Math.clz32(m) });
+    const first = firstZone(m);
+    const isOnOneFloorPlan = (m & ~sameFloorPlan[first]) === 0;
+    const isOnlyByOthersGates = byGateOf[i] !== 0 && (byGateOf[i] & m) === 0;
+    if (isOnOneFloorPlan && !isOnlyByOthersGates && !isPublicBuilding(zones[first])) seeds.push({ cell: i, label: first });
     for (let k = 0; k < zones.length; k++) if (m & bit(k)) own[k].push(i);
   }
   /** Zones joined to zone k by any link (walkway, train, bus) that have gates on the map. */
@@ -455,23 +558,25 @@ function* buildIndex(data: AirportMapData, nav: AirportNav): Generator<void, Zon
       .filter((x): x is { mode: typeof x.mode; j: number } => x.j !== undefined && gateCells[x.j].length > 0);
 
   /**
-   * A gate-less zone's middle (a main hall, an atrium), in its own buildings. Between the gated zones it opens onto
-   * by walkway when there are two or more (JFK T4's main hall is between Concourses A and B, not the AirTrain
-   * building at the end of the same outline); else on the side facing the zones it links to (IAD's AeroTrain leaves
-   * the main terminal on its south side, DEN's trains the north end of Jeppesen); else the roomiest spot near the
-   * middle of its buildings. Always a little away from other zones' gates.
+   * A gate-less zone's middle (a main hall, an atrium), in its own buildings if any are named for it. Between the
+   * gated zones it opens onto by walkway when there are two or more (JFK T4's main hall is between Concourses A and B,
+   * not the AirTrain building at the end of the same outline); else on the side facing the zones it links to (IAD's
+   * AeroTrain leaves the main terminal on its south side, DEN's trains the north end of Jeppesen); else the roomiest
+   * spot near the middle of its buildings. Always a little away from other zones' gates.
    */
   const gatelessAnchor = function* (k: number): Generator<void, Pt | null> {
     const z = zones[k];
-    const cells = own[k];
+    const isMissingItsGates = Boolean(z.gates?.length);
+    const links = isMissingItsGates ? [] : linkedTo(k);
+    const walkLinked = [...new Set(links.filter((x) => x.mode === "walk").map((x) => x.j))];
+    const isInNamelessHall = !own[k].length && walkLinked.length >= 2;
+    const cells = isInNamelessHall ? Array.from({ length: n }, (_, i) => i).filter((i) => g.walk[i] === 1) : own[k];
     if (!cells.length) {
       // No building on the map: the middle of whatever is named like it, if that's near anything.
-      const rough = roughAnchor(data, z);
+      const rough = roughAnchor(data, nav, z);
       const c = rough ? nearestCell(g, rough, 300) : -1;
       return c >= 0 ? cellCenter(g, nudgeCell(g, c, 30, 20)) : null;
     }
-    const links = linkedTo(k);
-    const walkLinked = [...new Set(links.filter((x) => x.mode === "walk").map((x) => x.j))];
     const gd = yield* distToGates();
     const gateTerm = (i: number) => (gd ? 0.3 * Math.max(0, 60 - gd[i]) : 0);
     let score: ((i: number, x: number) => number) | null = null;
@@ -515,25 +620,49 @@ function* buildIndex(data: AirportMapData, nav: AirportNav): Generator<void, Zon
     return cellCenter(g, best);
   };
   yield;
+  const gatedOnFloorPlan = zones.map((_, k) => (gateCells[k].length ? k : zones.findIndex((_z, j) => gateCells[j].length > 0 && hasZone(sameFloorPlan[k], j))));
   const anchors: (Pt | null)[] = [];
   for (let k = 0; k < zones.length; k++) {
-    anchors.push(gateCells[k].length ? null : yield* gatelessAnchor(k));
+    anchors.push(gatedOnFloorPlan[k] >= 0 ? null : yield* gatelessAnchor(k));
     if (anchors[k]) yield;
   }
-  anchors.forEach((a, k) => a && seeds.push({ cell: cellAt(g, a), label: k }));
+  anchors.forEach((a, k) => a && !isPublicBuilding(zones[k]) && seeds.push({ cell: cellAt(g, a), label: k }));
   const { label, dist: seedDist } = yield* nearestSeedsJob(g, seeds);
+  const around = [-1, 0, 1].flatMap((dy) => [-1, 0, 1].map((dx) => dy * g.cols + dx));
+  zones.forEach((z, k) => {
+    if (!isPublicBuilding(z)) return;
+    for (const i of own[k])
+      for (const step of around) {
+        const isItsOuterWall = g.walk[i + step] > 0 && !inZone[i + step];
+        if (step === 0 || isItsOuterWall) [label[i + step], seedDist[i + step]] = [k, 0];
+      }
+  });
   yield;
 
   // How many of each zone's cells are in each component (building).
   const compCount = new Int32Array(zones.length * g.comps);
-  for (let i = 0; i < n; i++) if (label[i] >= 0) compCount[label[i] * g.comps + g.comp[i]]++;
+  const hallsWithoutGates = new Set<number>();
+  const checkInHalls = zones.reduce((m, z, k) => (isBeforeSecurity(z) ? m | bit(k) : m), 0);
+  for (let i = 0; i < n; i++) {
+    const isInUnreachedBuilding = label[i] < 0 && inZone[i] > 0 && g.walk[i] > 0;
+    if (isInUnreachedBuilding) {
+      label[i] = firstZone(inZone[i]);
+      hallsWithoutGates.add(g.comp[i]);
+      sharedZones[i] |= inZone[i];
+    } else if (label[i] >= 0 && hasZone(checkInHalls, label[i])) sharedZones[i] |= inZone[i] & checkInHalls;
+    if (label[i] >= 0) for (const k of zonesByLabel[label[i]]) compCount[k * g.comps + g.comp[i]]++;
+  }
   const comps = zones.map((_, k) => new Set(Array.from({ length: g.comps }, (_, c) => c).filter((c) => compCount[k * g.comps + c] > 0)));
   yield;
 
   // Gated zones' middles, in the zone's main building (the biggest one with its gates: JFK's Terminal 1, not the
   // gate-less New Terminal One next door). Candidates every other row and column.
   const candidates: number[][] = zones.map(() => []);
-  for (let r = 0; r < g.rows; r += 2) for (let c = 0; c < g.cols; c += 2) if (label[r * g.cols + c] >= 0) candidates[label[r * g.cols + c]].push(r * g.cols + c);
+  for (let r = 0; r < g.rows; r += 2)
+    for (let c = 0; c < g.cols; c += 2) {
+      const i = r * g.cols + c;
+      if (label[i] >= 0) for (const k of zonesByLabel[label[i]]) candidates[k].push(i);
+    }
   yield;
   for (let k = 0; k < zones.length; k++) {
     if (anchors[k] || !zoneGates[k].length) continue;
@@ -557,9 +686,10 @@ function* buildIndex(data: AirportMapData, nav: AirportNav): Generator<void, Zon
       const v = Math.min(g.clear[i], 45) - 0.5 * (mean[x] - least) - 2 * Math.max(0, 12 - g.room[i]);
       if (v > bestScore) [best, bestScore] = [i, v];
     });
-    anchors[k] = cellCenter(g, nudgeCell(g, best, 6, 25, (i) => label[i] === k));
+    anchors[k] = cellCenter(g, nudgeCell(g, best, 6, 25, (i) => label[i] >= 0 && zonesByLabel[label[i]].includes(k)));
     yield;
   }
+  gatedOnFloorPlan.forEach((j, k) => j >= 0 && (anchors[k] = anchors[j]));
 
   // Doors: where two zones' cells touch, at the point nearest both zones' seeds (the narrowest gap between them),
   // moved to the roomiest spot of the passage nearby.
@@ -583,16 +713,29 @@ function* buildIndex(data: AirportMapData, nav: AirportNav): Generator<void, Zon
     }, 0),
   );
   return {
+    nav,
     g,
     zones: zones.map((zone, k) => ({ zone, anchor: anchors[k] })),
     byId,
     label,
     own: inZone,
     walkLinks,
+    sameFloorPlan,
+    sharedZones,
+    maxWalkwayMeters: new Map(
+      nav.links.flatMap((l) => {
+        const [a, b] = [byId.get(l.a), byId.get(l.b)];
+        const isNamedWalkway = l.mode === "walk" && l.via;
+        return isNamedWalkway && a !== undefined && b !== undefined ? [[pairKey(a, b), Math.max(MAX_CONNECTOR, l.minutes * WALK_METERS_PER_MINUTE)] as const] : [];
+      }),
+    ),
     comps,
+    hallsWithoutGates,
     doors,
     crossings: new Map(),
     stations: new Map(),
+    middles: new Map(),
+    legs: new Map(),
   };
 }
 
@@ -614,34 +757,59 @@ function findDoors(g: WalkGrid, label: Int16Array, seedDist: Float32Array, from:
   }
 }
 
+const isCellIn = (ix: ZoneIndex, k: number, cell: number) =>
+  ix.label[cell] >= 0 && (hasZone(ix.sameFloorPlan[k], ix.label[cell]) || hasZone(ix.sharedZones[cell], k));
+
+const LONGEST_JET_BRIDGE_METERS = 160;
+const BESIDE_A_GATE_METERS = 15;
+const NEARLY_THERE_METERS = 12;
+const NEARLY_AS_NEAR_METERS = 6;
+
+function outOfPocket(g: WalkGrid, from: number, gate: Pt, otherGates: readonly Pt[], inZone: (cell: number) => boolean): number {
+  const roomiest = (accept: (cell: number) => boolean) =>
+    outOfArm(g, from, { want: 6, share: 1, radius: LONGEST_JET_BRIDGE_METERS, reach: LONGEST_JET_BRIDGE_METERS, accept });
+  const end = roomiest(inZone);
+  const isOnTheWay = (p: Pt) => distance(p, gate) > NEARLY_THERE_METERS && distance(p, cellCenter(g, end)) > NEARLY_THERE_METERS;
+  const wayOut = (cellPath(g, from, end) ?? []).map((i) => cellCenter(g, i)).filter(isOnTheWay);
+  const isPier = wayOut.some((p) => otherGates.some((other) => distance(p, other) < BESIDE_A_GATE_METERS));
+  if (!isPier || !isByTheBuilding(g, gate)) return end;
+  const isByThisGate = (i: number) => {
+    const p = cellCenter(g, i);
+    return inZone(i) && otherGates.every((other) => distance(p, other) > distance(p, gate) - NEARLY_AS_NEAR_METERS);
+  };
+  const byThisGate = roomiest(isByThisGate);
+  return g.room[byThisGate] >= NARROW_PASSAGE_ROOM ? byThisGate : end;
+}
+
 /**
  * Where a gate is, moved inside its concourse (off the facade or the apron, toward the middle): the zone's OSM gate,
  * an untagged one in the zone's area, else an estimate from the gates either side (`exact` false). Null when the
  * gate isn't on the map or what we found isn't in the zone (a remote stand, a same-numbered gate elsewhere).
  */
-function gateSpot(ix: ZoneIndex, data: AirportMapData, k: number, name: string): { p: Pt; exact: boolean } | null {
+function gateSpot(ix: ZoneIndex, data: AirportMapData, k: number, label: string, guesses = gateGuesses(data, ix.nav, ix.zones[k].zone, label)): { p: Pt; exact: boolean } | null {
   const { g } = ix;
   const zone = ix.zones[k].zone;
-  const label = osmLabel(data, zone, name);
-  const inZone = (i: number) => ix.label[i] === k;
+  const inZone = (i: number) => isCellIn(ix, k, i);
   const snap = (p: Pt, radius: number): Pt | null => {
     let c = nearestCell(g, p, radius, inZone);
     if (c < 0) return null;
     // Off a sliver OSM draws as part of the terminal (nowhere within 12 m is 6 m wide, like Heathrow T5's): into the
     // nearest roomy spot of the building, if it's not much further.
     if (bestNear(g, c, 12, (i) => g.room[i] >= 3, () => 0) < 0) {
-      const roomy = nearestCell(g, p, Math.min(radius, dist(p, cellCenter(g, c)) + 60), (i) => inZone(i) && g.room[i] >= 6);
+      const roomy = nearestCell(g, p, Math.min(radius, distance(p, cellCenter(g, c)) + 60), (i) => inZone(i) && g.room[i] >= 6);
       if (roomy >= 0) c = roomy;
     }
     // Out of a jet bridge or a gate's stub (JFK's B31), into the concourse it comes off.
     c = outOfArm(g, c, { accept: inZone });
+    if (inPocket(g, c)) c = outOfPocket(g, c, p, otherGates, inZone);
     // Well inside the concourse (about 9 m from the real wall where it's that wide), on the gate's side of it.
     return cellCenter(g, nudgeCell(g, c, 30, PIN_ROOM, inZone, g.room));
   };
-  const { own, loose } = gateCandidates(data, zone, label);
+  const { own, loose } = gateCandidates(data, ix.nav, zone, label);
+  const otherGates = data.gates.filter((o) => !own.includes(o) && !loose.includes(o) && !refCovers(o.ref, label)).map((o): Pt => [o.x, o.y]);
   // A gate with several nodes (JFK's A6): the one nearest the zone's middle first.
   const anchor = ix.zones[k].anchor;
-  const byMiddle = (gates: MapGate[]) => (anchor ? [...gates].sort((a, b) => dist([a.x, a.y], anchor) - dist([b.x, b.y], anchor)) : gates);
+  const byMiddle = (gates: MapGate[]) => (anchor ? [...gates].sort((a, b) => distance([a.x, a.y], anchor) - distance([b.x, b.y], anchor)) : gates);
   for (const [gates, radius] of [
     [own, 120],
     [loose, 80],
@@ -651,9 +819,62 @@ function gateSpot(ix: ZoneIndex, data: AirportMapData, k: number, name: string):
       if (p) return { p, exact: true };
     }
   }
-  const est = estimateGate(data, zone, label);
-  const p = est && snap(est, 80);
-  return p ? { p, exact: false } : null;
+  for (const guess of guesses) {
+    const p = snap(guess, 80);
+    if (p) return { p, exact: false };
+  }
+  return null;
+}
+
+const MIN_GATES_FOR_MIDDLE = 4;
+const MIN_GATE_SPAN_METERS = 120;
+const MAX_METERS_PER_GATE = 75;
+
+function zoneMiddle(ix: ZoneIndex, data: AirportMapData, k: number): Pt | null {
+  let middle = ix.middles.get(k);
+  if (middle === undefined) ix.middles.set(k, (middle = halfwayAmongGates(ix, data, k) ?? ix.zones[k].anchor));
+  return middle;
+}
+
+function halfwayAmongGates(ix: ZoneIndex, data: AirportMapData, k: number): Pt | null {
+  const { g } = ix;
+  const { zone, anchor: hub } = ix.zones[k];
+  if (!hub || !zone.gates?.length) return null;
+  const comp = g.comp[cellAt(g, hub)];
+  const inZone = (c: number) => isCellIn(ix, k, c) && g.comp[c] === comp;
+  const cellOfGate = new Map<string, number>();
+  for (const gt of gatesInZone(data, ix.nav, zone)) {
+    const name = gateName(gt.ref);
+    if (cellOfGate.has(name)) continue;
+    const c = nearestCell(g, [gt.x, gt.y], 60, inZone);
+    if (c >= 0) cellOfGate.set(name, c);
+  }
+  const gates = [...cellOfGate.values()];
+  if (gates.length < MIN_GATES_FOR_MIDDLE) return null;
+  const isAtHub = (p: Pt) => distance(p, hub) < 60;
+  if (isAtHub(centroid(gates.map((i) => cellCenter(g, i)))!)) return null;
+  const farthestGate = (from: number): { cell: number; meters: number } => {
+    const d = nearestSeeds(g, [{ cell: from, label: 0 }]).dist;
+    const cell = gates.reduce((a, b) => (d[b] > d[a] ? b : a));
+    return { cell, meters: d[cell] };
+  };
+  const oneEnd = farthestGate(cellAt(g, hub));
+  const otherEnd = farthestGate(oneEnd.cell);
+  const span = otherEnd.meters;
+  const areGatesMissing = span > MAX_METERS_PER_GATE * gates.length;
+  const isHubCentral = oneEnd.meters <= 0.66 * span;
+  if (span < MIN_GATE_SPAN_METERS || areGatesMissing || isHubCentral) return null;
+  const path = cellPath(g, oneEnd.cell, otherEnd.cell, zonePenalty(ix, bit(k)))?.filter(inZone).map((i) => cellCenter(g, i));
+  if (!path?.length) return null;
+  const alongPath = gates
+    .map((i) => {
+      const p = cellCenter(g, i);
+      return path.reduce((best, q, x) => (distance(q, p) < distance(path[best], p) ? x : best), 0);
+    })
+    .sort((a, b) => a - b);
+  const median = (alongPath[Math.floor((alongPath.length - 1) / 2)] + alongPath[Math.floor(alongPath.length / 2)]) / 2;
+  const halfway = path[Math.round(median)];
+  return isAtHub(halfway) ? null : cellCenter(g, nudgeCell(g, cellAt(g, halfway), 25, 15, inZone, g.room));
 }
 
 /** Room (m) a gate's pin (and the You marker at a gate) gets from the real wall, where the building is that wide. */
@@ -694,9 +915,9 @@ function freeSpot(
       from,
       140,
       (i) => {
-        if (g.comp[i] !== g.comp[from] || ix.label[i] !== k || g.room[i] < Math.min(6, g.room[from])) return false;
+        if (g.comp[i] !== g.comp[from] || !isCellIn(ix, k, i) || g.room[i] < Math.min(6, g.room[from])) return false;
         const q = cellCenter(g, i);
-        return placed.every((o) => dist(o, q) >= spacing) && middles.every((m) => dist(m, q) >= Math.min(spacing, clearance));
+        return placed.every((o) => distance(o, q) >= spacing) && middles.every((m) => distance(m, q) >= Math.min(spacing, clearance));
       },
       (i, d) => {
         const q = cellCenter(g, i);
@@ -710,24 +931,97 @@ function freeSpot(
   return p;
 }
 
-/**
- * What a lounge without a gate says it's by, when that's on the map: another lounge already placed ("next to the Chase
- * Sapphire Lounge", "Beside The Club ATL") or the door between two zones ("between Concourses D and E", "connecting
- * Terminals 2 and 3"). Null when it says neither.
- */
-function landmark(ix: ZoneIndex, l: Lounge, others: Lounge[], placed: Map<string, Pt>): Pt | null {
-  const text = l.location ?? "";
-  const between = /\b(?:between|connecting) (?:Concourses?|Terminals?) ([A-Z0-9]{1,2}) and ([A-Z0-9]{1,2})\b/i.exec(text);
-  if (between) {
-    const [a, b] = [ix.byId.get(between[1].toUpperCase()), ix.byId.get(between[2].toUpperCase())];
-    const door = a !== undefined && b !== undefined ? ix.doors.get(pairKey(a, b)) : undefined;
+function pinByGate(ix: ZoneIndex, data: AirportMapData, k: number, gate: string): { p: Pt; k: number } | null {
+  const p = gateSpot(ix, data, k, gate)?.p;
+  if (!p) return null;
+  const { g, label, sharedZones } = ix;
+  const c = cellAt(g, p);
+  const isOnSharedStub = g.room[c] < 6 && sharedZones[c] > 0;
+  if (!isOnSharedStub) return { p, k };
+  const concourse = nearestCell(g, p, 50, (i) => g.room[i] >= 6 && g.comp[i] === g.comp[c] && label[i] >= 0 && hasZone(sharedZones[c], label[i]));
+  return concourse < 0 ? { p, k } : { p: cellCenter(g, concourse), k: label[concourse] };
+}
+
+function directionTo(from: Pt, to: Pt | null): Pt | null {
+  const d = to ? distance(from, to) : 0;
+  return to && d > 1 ? [(to[0] - from[0]) / d, (to[1] - from[1]) / d] : null;
+}
+
+function ownSpot(l: Lounge): Pt | null {
+  return l.spot ? projector(l.airportCode)({ lat: l.spot[0], lon: l.spot[1] }) : null;
+}
+
+function ownSpotIndoors(ix: ZoneIndex, k: number, l: Lounge): Pt | null {
+  const p = ownSpot(l);
+  if (!p) return null;
+  const roomy = (i: number) => isCellIn(ix, k, i) && ix.g.room[i] >= PIN_ROOM - 3;
+  const c = cellAt(ix.g, p);
+  return c >= 0 && roomy(c) ? p : (snapPoint(ix.g, p, { radius: 20, nudge: 0, accept: roomy }) ?? p);
+}
+
+interface Placement {
+  p: Pt;
+  known: boolean;
+}
+
+function zonesCalled(ix: ZoneIndex, name: string): number[] {
+  const k = ix.byId.get(name);
+  if (k !== undefined) return [k];
+  return ix.zones.flatMap(({ zone }, j) => (zone.gates?.some((r) => r.prefix === name) ? [j] : []));
+}
+
+function betweenZones(ix: ZoneIndex, k: number, a: string, b: string): Pt | null {
+  const pairs = zonesCalled(ix, a).flatMap((i) => zonesCalled(ix, b).map((j) => [i, j]));
+  for (const [i, j] of pairs) {
+    const door = ix.doors.get(pairKey(i, j));
     if (door) return door;
   }
-  const next = /\b(?:next to|beside)(?: the)? ([^,;.]+)/i.exec(text);
+  for (const [i, j] of pairs) {
+    const [toA, toB] = [ix.doors.get(pairKey(i, k)), ix.doors.get(pairKey(j, k))];
+    if (toA && toB) return snapPoint(ix.g, [(toA[0] + toB[0]) / 2, (toA[1] + toB[1]) / 2], { accept: (c) => isCellIn(ix, k, c) });
+  }
+  return null;
+}
+
+function wayInto(ix: ZoneIndex, k: number, name: string): Pt | null {
+  const zone = ix.byId.get(name);
+  if (zone === undefined) return null;
+  const isLoungeInIt = hasZone(ix.sameFloorPlan[k], zone);
+  if (!isLoungeInIt) return ix.doors.get(pairKey(zone, k)) ?? null;
+  const joined = [...ix.zones.keys()].filter((j) => hasZone(ix.walkLinks[zone], j) && ix.doors.has(pairKey(j, zone)));
+  const comingFrom = joined.find((j) => ix.zones[j].zone.checkpoint) ?? joined[0];
+  return comingFrom === undefined ? null : ix.doors.get(pairKey(comingFrom, zone))!;
+}
+
+const LANDMARKS: { says: RegExp; at: (ix: ZoneIndex, k: number, a: string, b: string) => Pt | null }[] = [
+  { says: /\b(?:between|connecting|corner of) (?:concourses|terminals|piers) ([A-Z0-9]{1,2}) and ([A-Z0-9]{1,2})\b/i, at: betweenZones },
+  { says: /\b([A-Z0-9]{1,2})[/–-]([A-Z0-9]{1,2}) connector\b/i, at: betweenZones },
+  { says: /\b(?:entrance to|start of|before|by) (?:concourse|terminal|pier) ([A-Z0-9]{1,2})\b/i, at: wayInto },
+  { says: /\b(?:center|center core|central core) of (?:the )?concourse\b|\bbetween the [A-Z] and [A-Z] gates\b/i, at: (ix, k) => ix.zones[k].anchor },
+];
+
+function landmark(ix: ZoneIndex, k: number, l: Lounge): { p: Pt; vagueness: number } | null {
+  for (const [vagueness, { says, at }] of LANDMARKS.entries()) {
+    const m = says.exec(l.location ?? "");
+    const p = m && at(ix, k, (m[1] ?? "").toUpperCase(), (m[2] ?? "").toUpperCase());
+    if (p) return { p, vagueness };
+  }
+  return null;
+}
+
+function areaOf(ix: ZoneIndex, k: number, l: Lounge): { zones: number[]; middle: Pt | null } {
+  const twoNamed = /^(?:terminals|concourses) ([A-Z0-9]{1,2})\/([A-Z0-9]{1,2})$/i.exec(l.terminal);
+  const whereTheyMeet = twoNamed && betweenZones(ix, k, twoNamed[1], twoNamed[2]);
+  if (!whereTheyMeet) return { zones: [k], middle: ix.zones[k].anchor };
+  return { zones: [...zonesCalled(ix, twoNamed[1]), ...zonesCalled(ix, twoNamed[2])], middle: whereTheyMeet };
+}
+
+function neighbor(l: Lounge, sameZoneFirst: Lounge[], placed: Map<string, Placement>): Placement | null {
+  const next = /\b(?:next to|beside)(?: the)? ([^,;.]+)/i.exec(l.location ?? "");
   if (!next) return null;
   const plain = (name: string) => name.trim().toLowerCase().replace(/^the\s+/, "");
   const name = plain(next[1]);
-  const other = others.find((o) => o.id !== l.id && placed.has(o.id) && (name.startsWith(plain(o.name)) || plain(o.name).startsWith(name)));
+  const other = sameZoneFirst.find((o) => o.id !== l.id && placed.has(o.id) && (name.startsWith(plain(o.name)) || plain(o.name).startsWith(name)));
   return other ? placed.get(other.id)! : null;
 }
 
@@ -741,11 +1035,26 @@ function sideOf(l: Lounge): Pt | null {
   return ({ east: [1, 0], west: [-1, 0], north: [0, -1], south: [0, 1] } as Record<string, Pt>)[m[1].toLowerCase()];
 }
 
+type PlacedBy = "spot" | "gate" | "landmark" | "zone";
+const MOST_EXACT_FIRST: PlacedBy[] = ["spot", "gate", "landmark", "zone"];
+
+function locate(ix: ZoneIndex, data: AirportMapData, k: number, l: Lounge): { k: number; at: Pt; by: PlacedBy; vagueness: number } | null {
+  const spot = ownSpotIndoors(ix, k, l);
+  if (spot) return { k, at: spot, by: "spot", vagueness: 0 };
+  const gate = gateOf(l);
+  const pin = gate ? pinByGate(ix, data, k, gate) : null;
+  if (pin) return { k: pin.k, at: pin.p, by: "gate", vagueness: 0 };
+  const named = landmark(ix, k, l);
+  if (named) return { k, at: named.p, by: "landmark", vagueness: named.vagueness };
+  const { middle } = areaOf(ix, k, l);
+  return middle && { k, at: middle, by: "zone", vagueness: 0 };
+}
+
 /**
- * Every lounge at the airport placed on the map: by its gate (or where its gate probably is), else next to its zone's
- * middle (leaving the middle itself for the You marker, and off the train lines), never two on one spot.
+ * Every lounge at the airport placed on the map: where its data says it is (see locate), else next to its zone's hub
+ * (leaving the hub itself for the You marker, and off the train lines), never two on one spot.
  */
-function placements(ix: ZoneIndex, data: AirportMapData, nav: AirportNav): Map<string, Pt> {
+function placements(ix: ZoneIndex, data: AirportMapData, nav: AirportNav): Map<string, Placement> {
   if (!ix.placements) {
     ix.placementJob ??= placementsJob(ix, data, nav);
     while (!ix.placementJob.next().done);
@@ -755,23 +1064,32 @@ function placements(ix: ZoneIndex, data: AirportMapData, nav: AirportNav): Map<s
 
 /** Works out the placements in pieces (a few lounges at a time), setting ix.placements once done. */
 function* placementsJob(ix: ZoneIndex, data: AirportMapData, nav: AirportNav): Generator<void, void> {
-  const out = new Map<string, Pt>();
-  const all: { l: Lounge; k: number; at: Pt | null; gated: boolean }[] = [];
-  for (const l of loungesAt(data.code)) {
-    const zone = zoneForLounge(nav, l);
-    const k = zone ? (ix.byId.get(zone.id) ?? -1) : -1;
-    const gate = gateOf(l);
-    const spot = k >= 0 && gate ? gateSpot(ix, data, k, gate) : null;
-    all.push({ l, k, at: spot?.p ?? (k >= 0 ? ix.zones[k].anchor : null), gated: spot !== null });
-    if (all.length % 4 === 0) yield;
+  const out = new Map<string, Placement>();
+  const items: (NonNullable<ReturnType<typeof locate>> & { l: Lounge })[] = [];
+  const all = loungesAt(data.code);
+  for (let x = 0; x < all.length; x++) {
+    if (x % 4 === 3) yield;
+    const l = all[x];
+    const k = ix.byId.get(zoneForLounge(nav, l)?.id ?? "");
+    const place = k === undefined ? null : locate(ix, data, k, l);
+    if (place) items.push({ l, ...place });
   }
-  const items = all
-    .filter((x): x is typeof x & { at: Pt } => x.at !== null)
-    // Lounges by a gate keep their spot; the rest make room around them, those by another lounge after it.
-    .sort((a, b) => Number(b.gated) - Number(a.gated) || Number(byLounge(a.l)) - Number(byLounge(b.l)) || a.l.id.localeCompare(b.l.id));
-  const lounges = items.map((x) => x.l);
+  // Lounges by a gate keep their spot; the rest make room around them, those by another lounge after it.
+  items.sort(
+    (a, b) =>
+      MOST_EXACT_FIRST.indexOf(a.by) - MOST_EXACT_FIRST.indexOf(b.by) ||
+      a.vagueness - b.vagueness ||
+      Number(byLounge(a.l)) - Number(byLounge(b.l)) ||
+      a.l.id.localeCompare(b.l.id),
+  );
   const placed: Pt[] = [];
-  const middles = ix.zones.flatMap((z) => (z.anchor ? [z.anchor] : []));
+  const middles: Pt[] = [];
+  for (let k = 0; k < ix.zones.length; k++) {
+    const [hub, mid] = [ix.zones[k].anchor, zoneMiddle(ix, data, k)];
+    if (hub) middles.push(hub);
+    if (mid && mid !== hub) middles.push(mid);
+    yield;
+  }
   // Lines to keep pins without a gate off: the trains into the zone, and the walks across it between its middle and
   // the doors to the zones next to it (JFK T4's hall, between Concourses A and B), so a route doesn't run over them.
   const rides = (k: number): [Pt, Pt][] => {
@@ -788,32 +1106,39 @@ function* placementsJob(ix: ZoneIndex, data: AirportMapData, nav: AirportNav): G
     const walks = [...doors.map((d) => [mid, d] as [Pt, Pt]), ...doors.flatMap((d, x) => doors.slice(x + 1).map((e) => [d, e] as [Pt, Pt]))];
     return [...trains, ...walks];
   };
-  for (const item of items) {
-    const { l, k, gated } = item;
-    // A lounge without a gate goes by what its location says it's next to, if that's on the map (close by it), else
-    // by the zone's middle.
-    const near = gated ? null : landmark(ix, l, lounges, out);
-    const at = near ?? item.at;
+  const sameZoneFirst = (k: number) => [...items.filter((x) => x.k === k), ...items].map((x) => x.l);
+  for (const { l, k, by, at: spot } of items) {
+    const nextTo = by === "zone" ? neighbor(l, sameZoneFirst(k), out) : null;
+    const at = nextTo?.p ?? spot;
+    const isExact = by === "spot" || by === "gate";
     // A lounge by a gate stays there, just off the zone's middle (where the You marker goes) if it's right on it.
-    const crowded = placed.some((q) => dist(q, at) < 15) || middles.some((m) => dist(m, at) < (gated ? 15 : MIDDLE_CLEARANCE)) || ix.label[cellAt(ix.g, at)] !== k;
-    const opts = gated ? { clearance: 20 } : near ? { clearance: 20, spacings: [20, 12], pull: 0.6 } : { rides: rides(k), side: sideOf(l) };
+    const crowded =
+      placed.some((q) => distance(q, at) < 15) || middles.some((m) => distance(m, at) < (isExact ? 15 : MIDDLE_CLEARANCE)) || !isCellIn(ix, k, cellAt(ix.g, at));
+    const staysClose = by === "spot" || by === "landmark" || nextTo !== null;
+    const toGate = by === "gate" ? directionTo(at, gatePoint(data, nav, ix.zones[k].zone, gateOf(l)!)) : null;
+    const opts =
+      by === "gate"
+        ? { clearance: 20, spacings: [30, 20, 12], pull: 0.3, side: toGate }
+        : staysClose
+          ? { clearance: 20, spacings: [20, 12], pull: 0.6 }
+          : { rides: rides(k), side: sideOf(l) };
     const p = crowded ? freeSpot(ix, at, k, placed, middles, opts) : at;
     placed.push(p);
-    out.set(l.id, p);
+    out.set(l.id, { p, known: by !== "zone" || (nextTo?.known ?? false) });
     if (crowded) yield;
   }
   ix.placements = out;
 }
 
-/** The middle of a zone (see ZoneInfo.anchor); inside the building when the map has buildings. */
+/** The hub of a zone (see ZoneInfo.anchor); inside the building when the map has buildings. */
 export function zoneAnchor(data: AirportMapData, nav: AirportNav, zone: NavZone): Pt | null {
   const ix = zoneIndex(data, nav);
   const k = ix?.byId.get(zone.id);
-  return ix && k !== undefined ? ix.zones[k].anchor : roughAnchor(data, zone);
+  return ix && k !== undefined ? ix.zones[k].anchor : roughAnchor(data, nav, zone);
 }
 
 /**
- * Where zone k's train stops: its middle; for a zone with several stations (DFW's terminals, two each), points spread
+ * Where zone k's train stops: its hub; for a zone with several stations (DFW's terminals, two each), points spread
  * along its gates instead: (i + ½)/n of the way along the walk between its lowest- and highest-numbered gates, moved
  * to a roomy spot nearby. Worked out once (prepareMapStep does it ahead of the first route).
  */
@@ -824,12 +1149,12 @@ function zoneStations(ix: ZoneIndex, data: AirportMapData, k: number): Pt[] {
   if (n < 2) return [anchor];
   const hit = ix.stations.get(k);
   if (hit) return hit;
-  const { g, label } = ix;
+  const { g } = ix;
   const comp = g.comp[cellAt(g, anchor)];
-  const inZone = (c: number) => label[c] === k && g.comp[c] === comp;
-  const gates = gatesInZone(data, zone)
+  const inZone = (c: number) => isCellIn(ix, k, c) && g.comp[c] === comp;
+  const gates = gatesInZone(data, ix.nav, zone)
     .flatMap((gt) => {
-      const p = looseGate(gt.ref);
+      const p = gateByRulesOrFirst(zone, gt.ref);
       const c = nearestCell(g, [gt.x, gt.y], 60, inZone);
       return p && c >= 0 ? [{ n: p.number, c }] : [];
     })
@@ -838,19 +1163,19 @@ function zoneStations(ix: ZoneIndex, data: AirportMapData, k: number): Pt[] {
   const path = gates.length >= 2 ? cellPath(g, gates[0].c, gates[gates.length - 1].c, zonePenalty(ix, bit(k))) : null;
   if (path && path.length > 1) {
     const pts = path.map((c) => cellCenter(g, c));
-    const len = pathLength(pts);
-    out = Array.from({ length: n }, (_, i) => cellCenter(g, nudgeCell(g, cellAt(g, pointAt(pts, ((i + 0.5) / n) * len)), 30, 12, inZone, g.room)));
+    const len = lengthOf(pts);
+    out = Array.from({ length: n }, (_, i) => cellCenter(g, nudgeCell(g, cellAt(g, pointAlong(pts, ((i + 0.5) / n) * len)), 30, 12, inZone, g.room)));
   }
   ix.stations.set(k, out);
   return out;
 }
 
-/** Where trains stop in a zone (its middle, or its stations; see zoneStations); empty if it isn't on the map. */
+/** Where trains stop in a zone (its hub, or its stations; see zoneStations); empty if it isn't on the map. */
 export function trainStations(data: AirportMapData, nav: AirportNav, zone: NavZone): Pt[] {
   const ix = zoneIndex(data, nav);
   const k = ix?.byId.get(zone.id);
   if (!ix || k === undefined) {
-    const a = roughAnchor(data, zone);
+    const a = roughAnchor(data, nav, zone);
     return a ? [a] : [];
   }
   return zoneStations(ix, data, k);
@@ -863,9 +1188,56 @@ export function zoneAt(data: AirportMapData, nav: AirportNav, p: Pt): string | n
   return ix && i >= 0 && ix.label[i] >= 0 ? ix.zones[ix.label[i]].zone.id : null;
 }
 
+export function isInZone(data: AirportMapData, nav: AirportNav, p: Pt, id: string): boolean {
+  const ix = zoneIndex(data, nav);
+  const [i, k] = [ix ? cellAt(ix.g, p) : -1, ix?.byId.get(id)];
+  return Boolean(ix && i >= 0 && k !== undefined && isCellIn(ix, k, i));
+}
+
+const AT_GATE_METERS = 35;
+const SAME_STAND_METERS = 25;
+
+export interface AreaAtSpot {
+  zone: string;
+  gate: ParsedGate | null;
+}
+
+export interface PlaceOnMap extends AreaAtSpot {
+  at: Pt;
+  beforeSecurity: boolean;
+  orIn: AreaAtSpot[];
+}
+
+export function placeAt(data: AirportMapData, nav: AirportNav, p: Pt, reachMeters = 45): PlaceOnMap | null {
+  const ix = zoneIndex(data, nav);
+  const c = ix ? nearestCell(ix.g, p, reachMeters, (i) => ix.label[i] >= 0) : -1;
+  if (!ix || c < 0) return null;
+  const { zone } = ix.zones[ix.label[c]];
+  const leadsElsewhere = (other: NavZone) => !isConnected(nav, zone.id, other.id) || zone.flights !== other.flights;
+  const othersOnThisFloor = [...ix.zones.keys()].filter((k) => isCellIn(ix, k, c) && leadsElsewhere(ix.zones[k].zone));
+  const areasHere = [ix.label[c], ...othersOnThisFloor];
+  const asGateOf = (k: number, ref: string): ParsedGate | null => {
+    const isSomeonesHere = areasHere.some((other) => coversGate(ix.zones[other].zone, ref));
+    const gate = (isSomeonesHere ? gateByRules : gateByRulesOrFirst)(ix.zones[k].zone, ref);
+    const start = gate && gateSpot(ix, data, k, gate.label)?.p;
+    return start && distance(start, p) < AT_GATE_METERS * 1.7 ? gate : null;
+  };
+  const near = data.gates
+    .map((g) => ({ ref: g.ref, at: [g.x, g.y] as Pt }))
+    .filter((g) => distance(g.at, p) < AT_GATE_METERS)
+    .sort((a, b) => distance(a.at, p) - distance(b.at, p))
+    .map((g) => ({ at: g.at, inAreas: areasHere.map((k) => asGateOf(k, g.ref)) }))
+    .filter((g) => g.inAreas.some(Boolean));
+  const atThisStand = near.filter((g) => distance(g.at, near[0].at) < SAME_STAND_METERS);
+  const [area, ...orIn] = areasHere.map((k, i): AreaAtSpot => ({
+    zone: ix.zones[k].zone.id,
+    gate: atThisStand.map((g) => g.inAreas[i]).find(Boolean) ?? null,
+  }));
+  return { ...area, at: p, beforeSecurity: isBeforeSecurity(zone) || ix.hallsWithoutGates.has(ix.g.comp[c]), orIn };
+}
+
 export interface ZoneMarker {
   zone: NavZone;
-  /** The zone's middle (see ZoneInfo.anchor). */
   p: Pt;
   /** A few other roomy spots in the zone, 70 m+ apart, for its name when the middle is busy with pins or the route. */
   alt: Pt[];
@@ -874,23 +1246,23 @@ export interface ZoneMarker {
 /** Zone names and where to write them on the map. */
 export function zoneMarkers(data: AirportMapData, nav: AirportNav): ZoneMarker[] {
   const ix = zoneIndex(data, nav);
-  if (!ix) return nav.zones.flatMap((zone) => (roughAnchor(data, zone) ? [{ zone, p: roughAnchor(data, zone)!, alt: [] }] : []));
+  if (!ix) return nav.zones.flatMap((zone) => (roughAnchor(data, nav, zone) ? [{ zone, p: roughAnchor(data, nav, zone)!, alt: [] }] : []));
   if (!ix.markers) {
-    ix.markerJob ??= markersJob(ix);
+    ix.markerJob ??= markersJob(ix, data);
     while (!ix.markerJob.next().done);
   }
   return ix.markers!;
 }
 
 /** Works out the zone markers in pieces (a zone at a time), setting ix.markers once done. */
-function* markersJob(ix: ZoneIndex): Generator<void, void> {
+function* markersJob(ix: ZoneIndex, data: AirportMapData): Generator<void, void> {
   const cells = markerCells(ix);
   yield;
   const out: ZoneMarker[] = [];
   for (let k = 0; k < ix.zones.length; k++) {
-    const { zone, anchor } = ix.zones[k];
-    if (!anchor) continue;
-    out.push({ zone, p: anchor, alt: markerAlts(ix, cells[k], anchor) });
+    const p = zoneMiddle(ix, data, k);
+    if (!p) continue;
+    out.push({ zone: ix.zones[k].zone, p, alt: markerAlts(ix, cells[k], p) });
     yield;
   }
   ix.markers = out;
@@ -923,13 +1295,13 @@ function markerAlts(ix: ZoneIndex, cells: number[], anchor: Pt): Pt[] {
   for (const i of cells) {
     if (g.comp[i] !== comp) continue;
     const p = cellCenter(g, i);
-    if (dist(p, anchor) <= 350) near.push({ p, room: Math.min(g.clear[i], 15) - 0.01 * dist(p, anchor) });
+    if (distance(p, anchor) <= 350) near.push({ p, room: Math.min(g.clear[i], 15) - 0.01 * distance(p, anchor) });
   }
   const chosen: Pt[] = [anchor];
   for (let t = 0; t < 5; t++) {
     let best: Pt | null = null;
     let bestScore = -Infinity;
-    for (const { p, room } of near) if (room > bestScore && !chosen.some((q) => dist(q, p) < 70)) [best, bestScore] = [p, room];
+    for (const { p, room } of near) if (room > bestScore && !chosen.some((q) => distance(q, p) < 70)) [best, bestScore] = [p, room];
     if (!best) break;
     chosen.push(best);
   }
@@ -938,11 +1310,18 @@ function markerAlts(ix: ZoneIndex, cells: number[], anchor: Pt): Pt[] {
 
 export function loungePoint(data: AirportMapData, nav: AirportNav, l: Lounge): Pt | null {
   const ix = zoneIndex(data, nav);
-  if (ix) return placements(ix, data, nav).get(l.id) ?? null;
+  if (ix) return placements(ix, data, nav).get(l.id)?.p ?? null;
   const zone = zoneForLounge(nav, l);
   if (!zone) return null;
   const gate = gateOf(l);
-  return (gate && gatePoint(data, zone, gate)) || roughAnchor(data, zone);
+  return ownSpot(l) ?? ((gate && gatePoint(data, nav, zone, gate)) || roughAnchor(data, nav, zone));
+}
+
+export function spotKnown(data: AirportMapData, nav: AirportNav, l: Lounge): boolean {
+  const ix = zoneIndex(data, nav);
+  if (ix) return placements(ix, data, nav).get(l.id)?.known ?? false;
+  const [zone, gate] = [zoneForLounge(nav, l), gateOf(l)];
+  return zone !== null && (ownSpot(l) !== null || (gate !== null && gatePoint(data, nav, zone, gate) !== null));
 }
 
 /**
@@ -976,7 +1355,7 @@ export function prepareMapStep(data: AirportMapData, nav: AirportNav): boolean {
     return false;
   }
   if (!ix.markers) {
-    ix.markerJob ??= markersJob(ix);
+    ix.markerJob ??= markersJob(ix, data);
     ix.markerJob.next();
     return false;
   }
@@ -998,7 +1377,7 @@ export function prepareMapStep(data: AirportMapData, nav: AirportNav): boolean {
     // asks for its own.
     const lounge = loungesAt(data.code)[0];
     const route = lounge && routeTo(nav, { kind: "landside" }, lounge);
-    if (route) tasks.push(() => walkableRoute(ix, data, nav, { kind: "landside" }, route, lounge));
+    if (route) tasks.push(() => walkableRoute(ix, data, nav, { kind: "landside" }, route, loungePoint(data, nav, lounge)));
     ix.pending = tasks;
     return false;
   }
@@ -1020,11 +1399,7 @@ export interface RouteGeometry {
   segments: { mode: SegmentMode; pts: Pt[] }[];
   start: Pt | null;
   end: Pt | null;
-  /**
-   * For a start at a gate: "gate" when the map has it, "near-gate" when it's placed from the gates either side, and
-   * "zone" when it isn't on the map (the start is then the zone's middle, so label it with the zone, not the gate).
-   */
-  startAt: "gate" | "near-gate" | "zone";
+  startAt: "gate" | "near-gate" | "zone" | "spot";
 }
 
 interface Piece {
@@ -1035,7 +1410,7 @@ interface Piece {
 /** Meters walked inside the buildings from a point to a cell (Infinity if the buildings don't connect them). */
 function walkLength(g: WalkGrid, from: Pt, to: number): number {
   const cells = cellPath(g, cellAt(g, from), to);
-  return cells ? pathLength(cells.map((c) => cellCenter(g, c))) : Infinity;
+  return cells ? lengthOf(cells.map((c) => cellCenter(g, c))) : Infinity;
 }
 
 /**
@@ -1047,19 +1422,36 @@ function zoneCrossing(ix: ZoneIndex, a: number, b: number): Crossing | null {
   const [lo, hi] = a < b ? [a, b] : [b, a];
   const key = `z${lo}-${hi}`;
   if (!ix.crossings.has(key)) {
-    const { g, label } = ix;
+    const { label } = ix;
     const [ma, mb] = [ix.zones[lo].anchor, ix.zones[hi].anchor];
-    const gap = ix.comps[lo].size && ix.comps[hi].size
-      ? fixedGap(g, gapsBetween(g, (c) => label[c] === lo, (c) => label[c] === hi), (pa, pb) => 0.15 * ((ma ? dist(pa, ma) : 0) + (mb ? dist(pb, mb) : 0)))
-      : null;
-    ix.crossings.set(key, gap ? short(inward(ix, gap)) : null);
+    const farFromHubs = (pa: Pt, pb: Pt) => 0.15 * ((ma ? distance(pa, ma) : 0) + (mb ? distance(pb, mb) : 0));
+    const longest = ix.maxWalkwayMeters.get(pairKey(lo, hi));
+    const areBothOnMap = ix.comps[lo].size > 0 && ix.comps[hi].size > 0;
+    ix.crossings.set(key, areBothOnMap ? narrowestCrossing(ix, (c) => label[c] === lo, (c) => label[c] === hi, longest, farFromHubs) : null);
   }
   const c = ix.crossings.get(key)!;
   return c && a > b ? { a: c.b, b: c.a, d: c.d } : c;
 }
 
-/** A crossing if it's no longer than MAX_CONNECTOR (a missing building isn't bridged by a walkway across the apron). */
-const short = (c: Crossing): Crossing | null => (dist(c.a, c.b) <= MAX_CONNECTOR ? c : null);
+const CONCOURSE_ROOM = 5;
+
+function narrowestCrossing(
+  ix: ZoneIndex,
+  inA: (cell: number) => boolean,
+  inB: (cell: number) => boolean,
+  longest = MAX_CONNECTOR,
+  extra?: (a: Pt, b: Pt) => number,
+): Crossing | null {
+  const { g } = ix;
+  const narrowest = (minRoom: number): Crossing | null => {
+    const gap = fixedGap(g, gapsBetween(g, inA, inB, Math.max(400, longest), minRoom), extra);
+    const c = gap && inward(ix, gap);
+    return c && distance(c.a, c.b) <= longest ? c : null;
+  };
+  const anywhere = narrowest(0);
+  const isFromJetBridge = anywhere && [anywhere.a, anywhere.b].some((p) => g.room[cellAt(g, p)] < 4);
+  return isFromJetBridge ? (narrowest(CONCOURSE_ROOM) ?? anywhere) : anywhere;
+}
 
 /**
  * How a walk between two walk-linked zones that don't touch on the map is drawn, the same for every route: at their
@@ -1103,8 +1495,7 @@ function buildingCrossing(ix: ZoneIndex, ca: number, cb: number, mask: number): 
   if (!ix.crossings.has(key)) {
     const { g, label } = ix;
     const member = (comp: number) => (c: number) => g.comp[c] === comp && label[c] >= 0 && ((mask >> label[c]) & 1) === 1;
-    const gap = fixedGap(g, gapsBetween(g, member(lo), member(hi)));
-    ix.crossings.set(key, gap ? short(inward(ix, gap)) : null);
+    ix.crossings.set(key, narrowestCrossing(ix, member(lo), member(hi)));
   }
   const c = ix.crossings.get(key)!;
   return c && ca > cb ? { a: c.b, b: c.a, d: c.d } : c;
@@ -1126,13 +1517,14 @@ function crossingFor(ix: ZoneIndex, a: number, b: number, mask: number): Crossin
 }
 
 /** A cost multiplier that discourages cells of zones outside `allowed` (a bit mask), or none. */
-const zonePenalty = (ix: ZoneIndex, allowed: number | null) =>
-  allowed === null
-    ? undefined
-    : (c: number) => {
-        const l = ix.label[c];
-        return l < 0 || (allowed >> l) & 1 ? 1 : 4;
-      };
+const zonePenalty = (ix: ZoneIndex, allowed: ZoneMask | null) => {
+  if (allowed === null) return undefined;
+  const allowedLabels = ix.sameFloorPlan.reduce((m, zones, k) => (hasZone(allowed, k) ? m | zones : m), allowed);
+  return (c: number) => {
+    const l = ix.label[c];
+    return l < 0 || hasZone(allowedLabels, l) ? 1 : 4;
+  };
+};
 
 /** The door or crossing a walk through zones `zs` leaves its first zone by, or null if there's none (one zone). */
 function firstWaypoint(ix: ZoneIndex, zs: number[]): Pt | null {
@@ -1145,6 +1537,93 @@ function lastWaypoint(ix: ZoneIndex, zs: number[]): Pt | null {
   return n < 2 ? null : (ix.doors.get(pairKey(zs[n - 2], zs[n - 1])) ?? linkCrossing(ix, zs[n - 2], zs[n - 1])?.b ?? null);
 }
 
+function walkLeg(ix: ZoneIndex, zs: number[], from: Pt, to: Pt): Piece[] | null {
+  const key = `${zs} ${from} ${to}`;
+  let leg = ix.legs.get(key);
+  if (leg === undefined) ix.legs.set(key, (leg = walkByDoors(ix, zs, from, to)));
+  return leg;
+}
+
+const AROUND_DOOR_CELLS = [50, 25, 12];
+
+function withoutDoorDetours(ix: ZoneIndex, zs: number[], cells: number[]): number[] {
+  const doors = zs.slice(1).flatMap((b, i) => {
+    const door = ix.doors.get(pairKey(zs[i], b));
+    return door ? [cellAt(ix.g, door)] : [];
+  });
+  if (!doors.some((door) => cells.includes(door))) return cells;
+  let out = straightAcross(ix, zs, cells) ?? cells;
+  for (const reach of AROUND_DOOR_CELLS)
+    for (const door of doors) {
+      const at = out.indexOf(door);
+      if (at < 0) continue;
+      const [from, to] = [Math.max(0, at - reach), Math.min(out.length - 1, at + reach)];
+      const across = straightAcross(ix, zs, out.slice(from, to + 1));
+      if (across) out = [...out.slice(0, from), ...across, ...out.slice(to + 1)];
+    }
+  return out;
+}
+
+const MAX_SHARE_OF_WAY_BY_DOOR = 0.85;
+const OPEN_FLOOR_ROOM = 6;
+
+function straightAcross(ix: ZoneIndex, zs: number[], byDoor: number[]): number[] | null {
+  const { g } = ix;
+  const [a, b] = [byDoor[0], byDoor[byDoor.length - 1]];
+  const metersWalked = (cells: number[]) => lengthOf(smoothCells(g, cells));
+  const longest = MAX_SHARE_OF_WAY_BY_DOOR * metersWalked(byDoor);
+  if (distance(cellCenter(g, a), cellCenter(g, b)) > longest) return null;
+  const inside = (c: number) => zs.some((z) => isCellIn(ix, z, c));
+  const cells = cellPath(g, a, b, zonePenalty(ix, zs.reduce((m, z) => m | bit(z), 0)));
+  if (!cells?.every(inside) || metersWalked(cells) > longest) return null;
+  const isOpenOrWhereBuildingsTouch = (i: number) => cells.slice(Math.max(0, i - 2), i + 3).some((c) => g.room[c] >= OPEN_FLOOR_ROOM);
+  const line = byDoor.map((c) => cellCenter(g, c));
+  const isOnWayByDoor = (p: Pt) => line.some((q) => distance(p, q) <= OPEN_FLOOR_ROOM);
+  return cells.every((c, i) => isOpenOrWhereBuildingsTouch(i) || isOnWayByDoor(cellCenter(g, c))) ? cells : null;
+}
+
+function withoutHooks(g: WalkGrid, line: Pt[], accept?: (cell: number) => boolean): Pt[] {
+  if (line.length < 3) return line;
+  const out = [line[0]];
+  for (let k = 1; k < line.length - 1; k++) {
+    const [a, b, c] = [out[out.length - 1], line[k], line[k + 1]];
+    const turnsBack = (a[0] - b[0]) * (c[0] - b[0]) + (a[1] - b[1]) * (c[1] - b[1]) > 0;
+    if (!turnsBack || !visible(g, a, c, OPEN_FLOOR_ROOM, accept, g.room)) out.push(b);
+  }
+  return [...out, line[line.length - 1]];
+}
+
+const SHORTCUT_STRETCHES_METERS = [240, 120, 60, 30];
+const MAX_STRAIGHT_SHARE_OF_DETOUR = 0.85;
+const LOOK_FOR_DETOURS_EVERY_METERS = 6;
+
+function withShortcuts(g: WalkGrid, line: Pt[], accept?: (cell: number) => boolean): Pt[] {
+  const isInRoom = (c: number) => g.room[c] > 0 && (!accept || accept(c));
+  const isOpenBetween = (a: Pt, b: Pt) => visible(g, a, b, OPEN_FLOOR_ROOM + g.cell, isInRoom);
+  let out = line;
+  for (const stretch of SHORTCUT_STRETCHES_METERS)
+    for (let at = worstDetour(out, stretch, isOpenBetween); at !== null; at = worstDetour(out, stretch, isOpenBetween))
+      out = straightened(out, at, stretch);
+  return out;
+}
+
+function worstDetour(line: Pt[], stretch: number, isOpenBetween: (a: Pt, b: Pt) => boolean): number | null {
+  const lastStart = lengthOf(line) - stretch;
+  let worst: number | null = null;
+  let shortest = MAX_STRAIGHT_SHARE_OF_DETOUR * stretch;
+  for (let at = 0; at <= lastStart; at += LOOK_FOR_DETOURS_EVERY_METERS) {
+    const [a, b] = [pointAlong(line, at), pointAlong(line, at + stretch)];
+    const straight = distance(a, b);
+    if (straight < shortest && isOpenBetween(a, b)) [worst, shortest] = [at, straight];
+  }
+  return worst;
+}
+
+function straightened(line: Pt[], from: number, stretch: number): Pt[] {
+  const rest = tailOf(line, lengthOf(line) - from - stretch);
+  return [...headOf(line, from), ...rest].filter((p, i, all) => !i || distance(p, all[i - 1]) > 0.01);
+}
+
 /**
  * One walk through a run of zones joined by walkways (zone indexes in order), from a point to a point: through the
  * doors where consecutive zones meet, each stretch kept to its two zones, then smoothed into a polyline down the
@@ -1152,7 +1631,7 @@ function lastWaypoint(ix: ZoneIndex, zs: number[]): Pt | null {
  * or through the buildings, whichever linkCrossing decided for the pair. A connector only ever joins zones of this
  * walk; where the buildings don't connect a stretch any other way, there's no walk (null).
  */
-function walkLeg(ix: ZoneIndex, zs: number[], from: Pt, to: Pt): Piece[] | null {
+function walkByDoors(ix: ZoneIndex, zs: number[], from: Pt, to: Pt): Piece[] | null {
   const { g } = ix;
   type Sub = { from: Pt; to: Pt; allowed: number | null; connector?: boolean };
   const subs: Sub[] = [];
@@ -1191,7 +1670,8 @@ function walkLeg(ix: ZoneIndex, zs: number[], from: Pt, to: Pt): Piece[] | null 
       let ok = legMask;
       for (const c of run) if (ix.label[c] >= 0) ok |= bit(ix.label[c]);
       const accept = runFree ? undefined : (c: number) => ix.label[c] < 0 || ((ok >> ix.label[c]) & 1) === 1;
-      pieces.push({ pts: smoothCells(g, run, runFrom, end, accept), connector: false });
+      const line = smoothCells(g, withoutDoorDetours(ix, zs, run), runFrom, end, accept);
+      pieces.push({ pts: withShortcuts(g, withoutHooks(g, line, accept), accept), connector: false });
     }
     run = [];
     runFree = false;
@@ -1281,11 +1761,14 @@ function toRunway(runways: Pt[][], p: Pt): number {
   return m;
 }
 
+const HALL_RADIUS_METERS = 220;
+
 /**
  * Where a bus might leave zone k for `toward` (or arrive from it): the zone's outer walls nearest `toward`, on the
  * airfield's side (toward the runways); for a trip outside security, where you'd go out to the roads: the outer walls
- * by the zone's middle (its main hall), on the roads' side (away from the runways) and toward `toward`. Each faces
- * `toward` and is a little inside; the best few, 60 m+ apart, best first, with what each costs over the best.
+ * by the zone's hub (its main hall), on the roads' side (away from the runways) and toward `toward`, plus a couple
+ * across the hall, sometimes the side the roads are on (JFK's Terminal 4). Each faces `toward` and is a little inside;
+ * the best few, 60 m+ apart, with what each costs over the best.
  */
 function busStops(ix: ZoneIndex, runways: Pt[][], area: "airside" | "landside", k: number, toward: Pt): { p: Pt; extra: number }[] {
   const { g } = ix;
@@ -1294,24 +1777,52 @@ function busStops(ix: ZoneIndex, runways: Pt[][], area: "airside" | "landside", 
   if (!anchor) return [];
   if (!f.cells.length) return [{ p: anchor, extra: 0 }];
   const cost = new Float64Array(f.cells.length);
+  const fromHub = new Float64Array(f.cells.length);
   for (let x = 0; x < f.cells.length; x++) {
     const [dx, dy] = [toward[0] - f.x[x], toward[1] - f.y[x]];
     const side = runways.length ? 0.5 * f.runway[x] : 0;
     // Facing `toward` (the outside is on its side), so the ride doesn't set off across the building.
     const away = f.ox[x] * dx + f.oy[x] * dy < 0 ? 200 : 0;
     const there = Math.sqrt(dx * dx + dy * dy);
-    cost[x] = (area === "airside" ? there + side : Math.hypot(f.x[x] - anchor[0], f.y[x] - anchor[1]) + 0.25 * there - side) + away;
+    fromHub[x] = Math.hypot(f.x[x] - anchor[0], f.y[x] - anchor[1]);
+    cost[x] = (area === "airside" ? there + side : fromHub[x] + 0.25 * there - side) + away;
   }
-  const order = Array.from(cost.keys()).sort((a, b) => cost[a] - cost[b]);
+  const least = minOf(cost);
   const out: { p: Pt; extra: number; at: Pt }[] = [];
-  for (const x of order) {
-    if (out.length >= 3) break;
-    const at: Pt = [f.x[x], f.y[x]];
-    if (out.some((o) => dist(o.at, at) < 60)) continue;
-    out.push({ at, p: cellCenter(g, nudgeCell(g, f.cells[x], 20, 8, (c) => ix.label[c] === k, g.room)), extra: cost[x] - cost[order[0]] });
-  }
+  const addStops = (upTo: number, rank: (x: number) => number) => {
+    const order = Array.from(cost.keys()).sort((a, b) => rank(a) - rank(b));
+    for (const x of order) {
+      if (out.length >= upTo || rank(x) === Infinity) break;
+      const at: Pt = [f.x[x], f.y[x]];
+      if (out.some((o) => distance(o.at, at) < 60)) continue;
+      out.push({ at, p: cellCenter(g, nudgeCell(g, f.cells[x], 20, 8, (c) => ix.label[c] === k, g.room)), extra: cost[x] - least });
+    }
+  };
+  addStops(3, (x) => cost[x]);
+  const acrossHall = (x: number) => (fromHub[x] < HALL_RADIUS_METERS ? cost[x] - 0.7 * fromHub[x] : Infinity);
+  if (area === "landside") addStops(5, acrossHall);
   return out.map(({ p, extra }) => ({ p, extra }));
 }
+
+function runwayCrossings(runways: Pt[][], pts: Pt[]): number {
+  const side = (p: Pt, a: Pt, b: Pt) => Math.sign((b[0] - a[0]) * (p[1] - a[1]) - (b[1] - a[1]) * (p[0] - a[0]));
+  let count = 0;
+  for (const r of runways) {
+    const [oneEnd, otherEnd] = [r[0], r[r.length - 1]];
+    for (let i = 1; i < pts.length; i++) {
+      const [a, b] = [pts[i - 1], pts[i]];
+      if (side(a, oneEnd, otherEnd) !== side(b, oneEnd, otherEnd) && side(oneEnd, a, b) !== side(otherEnd, a, b)) count++;
+    }
+  }
+  return count;
+}
+
+const RUNWAY_CROSSING_COST = 500;
+const BOWS = [0.2, 0.3, 0.45, 0.7, 1];
+const NEARLY_STRAIGHT_BOWS = [0.1, 0.05, 0.02];
+const DETOUR_COST_OF_FLATTEST_BOW = 0.016;
+const POOR_ARC_OVER_BUILDINGS_METERS = 40;
+const POOR_ARC_DETOUR = 1.6;
 
 /**
  * A ride drawn as a gentle arc (buses and trips outside security), so it reads as a ride rather than a walk across
@@ -1321,9 +1832,18 @@ function busStops(ix: ZoneIndex, runways: Pt[][], area: "airside" | "landside", 
  * one that goes on to `to`). An airside bus bows toward the runways, a trip outside security away from them (to the
  * landside roads), where that's no worse. Returns the arc and its score (lower is better).
  */
-function arc(ix: ZoneIndex, runways: Pt[][], area: "airside" | "landside", a: Pt, b: Pt, from: Pt | null = null, to: Pt | null = null): { pts: Pt[]; score: number } {
+function arc(
+  ix: ZoneIndex,
+  runways: Pt[][],
+  area: "airside" | "landside",
+  nearlyStraight: "freely" | "if need be" | "never",
+  a: Pt,
+  b: Pt,
+  from: Pt | null,
+  to: Pt | null,
+): { pts: Pt[]; score: number } {
   const { g } = ix;
-  const len = dist(a, b);
+  const len = distance(a, b);
   if (len < 1) return { pts: [a, b], score: 0 };
   const [nx, ny] = [-(b[1] - a[1]) / len, (b[0] - a[0]) / len];
   // The airfield's side of the line from a to b: toward the nearest runway.
@@ -1334,7 +1854,7 @@ function arc(ix: ZoneIndex, runways: Pt[][], area: "airside" | "landside", a: Pt
       const [dx, dy] = [r[i][0] - r[i - 1][0], r[i][1] - r[i - 1][1]];
       const t = Math.max(0, Math.min(1, ((mid[0] - r[i - 1][0]) * dx + (mid[1] - r[i - 1][1]) * dy) / (dx * dx + dy * dy || 1)));
       const q: Pt = [r[i - 1][0] + t * dx, r[i - 1][1] + t * dy];
-      if (!near || dist(mid, q) < dist(mid, near)) near = q;
+      if (!near || distance(mid, q) < distance(mid, near)) near = q;
     }
   const airfield = near ? Math.sign((near[0] - mid[0]) * nx + (near[1] - mid[1]) * ny) : 0;
   const n = Math.max(24, Math.ceil(len / 12));
@@ -1354,14 +1874,14 @@ function arc(ix: ZoneIndex, runways: Pt[][], area: "airside" | "landside", a: Pt
   /** Meters of the curve over buildings, but for its first and last 30 m on the way out of (or into) its own. */
   const over = (pts: Pt[]) => {
     const inside = pts.map(building);
-    const free = (30 * n) / Math.max(pathLength(pts), 1);
+    const free = (30 * n) / Math.max(lengthOf(pts), 1);
     let lo = 0;
     while (lo < inside.length && lo <= free && inside[lo] >= 0 && inside[lo] === ends[0]) lo++;
     let hi = inside.length - 1;
     while (hi >= lo && inside.length - 1 - hi <= free && inside[hi] >= 0 && inside[hi] === ends[1]) hi--;
     let m = 0;
     for (let i = lo; i <= hi; i++) if (inside[i] >= 0) m++;
-    return (m * pathLength(pts)) / n;
+    return (m * lengthOf(pts)) / n;
   };
   /** Degrees a route turns at p, coming from q and going on to r (0 straight on, 180 straight back). */
   const turn = (q: Pt, p: Pt, r: Pt) => {
@@ -1370,24 +1890,25 @@ function arc(ix: ZoneIndex, runways: Pt[][], area: "airside" | "landside", a: Pt
     const lv = Math.hypot(v[0], v[1]);
     return lu < 5 || lv < 1 ? 0 : (Math.acos(Math.max(-1, Math.min(1, (u[0] * v[0] + u[1] * v[1]) / (lu * lv)))) * 180) / Math.PI;
   };
+  const unavoidable = runwayCrossings(runways, [a, b]);
   let best: Pt[] = [a, b];
   let bestScore = Infinity;
-  for (const share of [0.2, 0.3, 0.45, 0.7, 1]) {
+  const isPoor = () => over(best) > POOR_ARC_OVER_BUILDINGS_METERS || lengthOf(best) > POOR_ARC_DETOUR * len;
+  for (const share of [...BOWS, ...NEARLY_STRAIGHT_BOWS]) {
+    if (NEARLY_STRAIGHT_BOWS.includes(share) && !(nearlyStraight === "freely" || (nearlyStraight === "if need be" && isPoor()))) break;
     for (const side of [1, -1]) {
       const pts = curve(side, Math.min(share * len, 1500 * share));
-      // Rounder arcs only to keep off buildings: each meter of detour costs as much as 0.075 m over a building; a
-      // sharp turn back at either end as much as 18 m; the wrong side of the terminals (a bus over the landside
-      // roads, a trip outside security over the airfield) as much as 30 m.
-      const back = (from ? Math.max(0, turn(from, a, pts[2]) - 60) : 0) + (to ? Math.max(0, turn(pts[n - 2], b, to) - 60) : 0);
-      const wrongSide = airfield !== 0 && side === (area === "airside" ? -airfield : airfield) ? 60 : 0;
-      const score = 2 * over(pts) + 0.15 * (pathLength(pts) - len) + 0.3 * back + wrongSide;
+      const sharpTurnCost = (deg: number) => 0.3 * Math.max(0, deg - 60) + 3 * Math.max(0, deg - 120);
+      const turnsCost = (from ? sharpTurnCost(turn(from, a, pts[2])) : 0) + (to ? sharpTurnCost(turn(pts[n - 2], b, to)) : 0);
+      const wrongSideCost = airfield !== 0 && side === (area === "airside" ? -airfield : airfield) ? 60 : 0;
+      const nearlyStraightCost = NEARLY_STRAIGHT_BOWS.includes(share) ? 15 + DETOUR_COST_OF_FLATTEST_BOW * len : 0;
+      let score = 3 * over(pts) + 0.15 * (lengthOf(pts) - len) + turnsCost + wrongSideCost + nearlyStraightCost;
+      if (score < bestScore) score += RUNWAY_CROSSING_COST * Math.max(0, runwayCrossings(runways, pts) - unavoidable);
       if (score < bestScore) [best, bestScore] = [pts, score];
     }
   }
   return { pts: best, score: bestScore };
 }
-
-const pathLength = (pts: Pt[]) => pts.slice(1).reduce((s, p, i) => s + dist(pts[i], p), 0);
 
 /** A walk to or from a ride keeps at least this long where it can (m), so the stop shows clear of the pin or You. */
 const MIN_ACCESS = 45;
@@ -1407,32 +1928,52 @@ function boardAt(ix: ZoneIndex, pts: Pt[], zones: number[], toward: Pt): { pts: 
   const stay = { pts, zone: zones[0] };
   if (c0 < 0 || pts.length < 2) return stay;
   const comp = g.comp[c0];
-  const atStop = dist(pts[0], toward);
+  const atStop = distance(pts[0], toward);
   // Points along the ride (every 2 m) where you could get on: in those zones' building, clear of its walls, and past
   // `toward` (the ride heads on away from it, or across: within 100° of straight on).
-  const cands: { i: number; p: Pt; d: number; zone: number }[] = [];
+  const cands: { i: number; p: Pt; d: number; zone: number; isPastAGap: boolean }[] = [];
+  let hasLeftTheBuilding = false;
   for (let i = 1; i < pts.length; i++) {
     const [a, b] = [pts[i - 1], pts[i]];
-    const len = dist(a, b);
+    const len = distance(a, b);
     const m = Math.max(1, Math.ceil(len / 2));
     for (let x = 1; x <= m; x++) {
       const p: Pt = [a[0] + ((b[0] - a[0]) * x) / m, a[1] + ((b[1] - a[1]) * x) / m];
       const c = cellAt(g, p);
+      if (c < 0 || !g.walk[c]) hasLeftTheBuilding = true;
       if (c < 0 || !g.walk[c] || !zones.includes(label[c]) || g.comp[c] !== comp || g.room[c] < 4) continue;
-      const d = dist(p, toward);
+      const d = distance(p, toward);
       const ahead = len ? ((p[0] - toward[0]) * (b[0] - a[0]) + (p[1] - toward[1]) * (b[1] - a[1])) / len : 0;
-      if (d <= atStop - 5 && ahead >= -0.17 * d) cands.push({ i, p, d, zone: label[c] });
+      if (d <= atStop - 5 && ahead >= -0.17 * d) cands.push({ i, p, d, zone: label[c], isPastAGap: hasLeftTheBuilding });
     }
   }
   // Nearest at least MIN_ACCESS away; else the furthest of those a few steps away; else, when the stop is far, where
   // the ride passes (it starts right where you are).
   const floor = Math.min(MIN_ACCESS, atStop);
-  const pick =
-    cands.filter((x) => x.d >= floor).sort((a, b) => a.d - b.d)[0] ??
-    cands.filter((x) => x.d >= 10).sort((a, b) => b.d - a.d)[0] ??
-    (atStop > 60 ? [...cands].sort((a, b) => b.d - a.d)[0] : undefined);
+  const bestOf = (spots: typeof cands) =>
+    spots.filter((x) => x.d >= floor).sort((a, b) => a.d - b.d)[0] ??
+    spots.filter((x) => x.d >= 10).sort((a, b) => b.d - a.d)[0] ??
+    (atStop > 60 ? [...spots].sort((a, b) => b.d - a.d)[0] : undefined);
+  let pick = bestOf(cands);
+  const isFurtherOnFoot = pick?.isPastAGap && walkBetween(g, pick.p, toward) > walkBetween(g, pts[0], toward);
+  if (isFurtherOnFoot) pick = bestOf(cands.filter((x) => !x.isPastAGap));
   return pick ? { pts: [pick.p, ...pts.slice(pick.i)], zone: pick.zone } : stay;
 }
+
+const JUST_INSIDE_METERS = 15;
+
+function rideFromDoor(ix: ZoneIndex, ride: Pt[], k: number): Pt[] {
+  if (!isPublicBuilding(ix.zones[k].zone)) return ride;
+  const isInside = (s: number) => ix.label[cellAt(ix.g, pointAlong(ride, s))] === k;
+  let toDoor = 0;
+  while (isInside(toDoor + 2)) toDoor += 2;
+  return toDoor > 2 * JUST_INSIDE_METERS ? tailOf(ride, lengthOf(ride) - toDoor + JUST_INSIDE_METERS) : ride;
+}
+
+const walkBetween = (g: WalkGrid, p: Pt, q: Pt) => {
+  const meters = walkLength(g, p, cellAt(g, q));
+  return Number.isFinite(meters) ? meters : 3 * distance(p, q);
+};
 
 /**
  * The stations a train from zone j to zone k stops at, for the walks either side (in from `from`, on to `to`): each
@@ -1441,52 +1982,18 @@ function boardAt(ix: ZoneIndex, pts: Pt[], zones: number[], toward: Pt): { pts: 
 function pickStations(ix: ZoneIndex, data: AirportMapData, j: number, k: number, from: Pt, to: Pt): [Pt, Pt] {
   const [a, b] = [zoneStations(ix, data, j), zoneStations(ix, data, k)];
   if (a.length < 2 && b.length < 2) return [a[0], b[0]];
-  const walk = (p: Pt, q: Pt) => {
-    const w = walkLength(ix.g, p, cellAt(ix.g, q));
-    return Number.isFinite(w) ? w : 3 * dist(p, q);
-  };
-  const wa = a.map((s) => (a.length > 1 ? walk(from, s) : 0));
-  const wb = b.map((s) => (b.length > 1 ? walk(to, s) : 0));
+  const wa = a.map((s) => (a.length > 1 ? walkBetween(ix.g, from, s) : 0));
+  const wb = b.map((s) => (b.length > 1 ? walkBetween(ix.g, to, s) : 0));
   let best: [Pt, Pt] = [a[0], b[0]];
   let least = Infinity;
   a.forEach((p, x) =>
     b.forEach((q, y) => {
       // Riding further costs a little, so of two stations about as far from the lounge, the train stops at the nearer.
-      const cost = wa[x] + wb[y] + 0.05 * dist(p, q);
+      const cost = wa[x] + wb[y] + 0.05 * distance(p, q);
       if (cost < least) [best, least] = [[p, q], cost];
     }),
   );
   return best;
-}
-
-/** The point `s` meters along a polyline. */
-function pointAt(pts: Pt[], s: number): Pt {
-  let done = 0;
-  for (let i = 1; i < pts.length; i++) {
-    const len = dist(pts[i - 1], pts[i]);
-    if (done + len >= s && len > 0) {
-      const t = (s - done) / len;
-      return [pts[i - 1][0] + (pts[i][0] - pts[i - 1][0]) * t, pts[i - 1][1] + (pts[i][1] - pts[i - 1][1]) * t];
-    }
-    done += len;
-  }
-  return pts[pts.length - 1];
-}
-
-/** The part of a polyline up to `s` meters along it. */
-function headOf(pts: Pt[], s: number): Pt[] {
-  const out: Pt[] = [pts[0]];
-  let done = 0;
-  for (let i = 1; i < pts.length; i++) {
-    const len = dist(pts[i - 1], pts[i]);
-    if (done + len >= s) {
-      out.push(pointAt([pts[i - 1], pts[i]], s - done));
-      return out;
-    }
-    out.push(pts[i]);
-    done += len;
-  }
-  return out;
 }
 
 /**
@@ -1495,15 +2002,12 @@ function headOf(pts: Pt[], s: number): Pt[] {
  */
 function meetsLine(g: WalkGrid, walk: Pt[], line: Pt[], minAlong: number, maxAlong: number, backward: boolean): { s: number; q: Pt; seg: number } | null {
   const hit = (s: number) => {
-    const p = pointAt(walk, s);
+    const p = pointAlong(walk, s);
     for (let j = 1; j < line.length; j++) {
       const [a, b] = [line[j - 1], line[j]];
-      const [dx, dy] = [b[0] - a[0], b[1] - a[1]];
-      const len2 = dx * dx + dy * dy;
-      const t = len2 ? Math.max(0, Math.min(1, ((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / len2)) : 0;
-      const q: Pt = [a[0] + t * dx, a[1] + t * dy];
+      const { point: q, distance: away } = closestOnSegment(p, a, b);
       const c = cellAt(g, q);
-      if (dist(p, q) < 12 && c >= 0 && g.walk[c] && g.room[c] >= 2) return { s, q, seg: j - 1 };
+      if (away < 12 && c >= 0 && g.walk[c] && g.room[c] >= 2) return { s, q, seg: j - 1 };
     }
     return null;
   };
@@ -1527,15 +2031,15 @@ function meetsLine(g: WalkGrid, walk: Pt[], line: Pt[], minAlong: number, maxAlo
  * alongside it, the ride ends where the walk last leaves it. Leaves at least MIN_ACCESS of each walk, so the stop still
  * shows apart from the You marker and the pin. Trains keep to their stations.
  */
-function untangle(g: WalkGrid, segments: RouteGeometry["segments"]) {
+function untangle(g: WalkGrid, segments: RouteGeometry["segments"], keepsItsStop: (p: Pt) => boolean) {
   for (let r = 0; r < segments.length; r++) {
     const ride = segments[r];
     if (ride.mode !== "bus" && ride.mode !== "landside") continue;
     // The first or last 200 m of the arc.
     const startLine = headOf(ride.pts, 200);
     const prev = segments[r - 1];
-    if (prev?.mode === "walk") {
-      const len = pathLength(prev.pts);
+    if (prev?.mode === "walk" && !keepsItsStop(ride.pts[0])) {
+      const len = lengthOf(prev.pts);
       const m = meetsLine(g, prev.pts, startLine, Math.min(MIN_ACCESS, len), len - 15, false);
       if (m && m.seg + 1 < ride.pts.length) {
         prev.pts = [...headOf(prev.pts, m.s), m.q];
@@ -1545,80 +2049,69 @@ function untangle(g: WalkGrid, segments: RouteGeometry["segments"]) {
     const back = [...ride.pts].reverse();
     const endLine = headOf(back, 200);
     const next = segments[r + 1];
-    if (next?.mode === "walk") {
-      const len = pathLength(next.pts);
+    if (next?.mode === "walk" && !keepsItsStop(back[0])) {
+      const len = lengthOf(next.pts);
       const m = meetsLine(g, next.pts, endLine, 15, len - Math.min(MIN_ACCESS, len), true);
       if (m && m.seg + 1 < back.length) {
-        next.pts = [m.q, ...[...headOf([...next.pts].reverse(), len - m.s)].reverse()];
+        next.pts = [m.q, ...tailOf(next.pts, len - m.s)];
         ride.pts = [...back.slice(m.seg + 1)].reverse().concat([m.q]);
       }
     }
   }
 }
 
-/**
- * Where you leave the secure area from zone k: a zone with a checkpoint (where the exits are) that's a walk away, the
- * nearest by the nav's minutes (JFK's Terminal 4 main hall, from either concourse). The zones on the way there, k
- * first; just [k] when k has a checkpoint itself or none is a walk away.
- */
-function exitPath(ix: ZoneIndex, nav: AirportNav, k: number): number[] {
-  if (ix.zones[k].zone.checkpoint) return [k];
-  const cost = new Map<number, number>([[k, 0]]);
-  const prev = new Map<number, number>();
-  const todo = new Set([k]);
-  while (todo.size) {
-    const cur = [...todo].reduce((x, y) => (cost.get(x)! <= cost.get(y)! ? x : y));
-    todo.delete(cur);
-    if (ix.zones[cur].zone.checkpoint) {
-      const path = [cur];
-      for (let z = cur; z !== k; ) path.unshift((z = prev.get(z)!));
-      return path;
-    }
-    for (const l of nav.links) {
-      if (l.mode !== "walk" || (l.a !== ix.zones[cur].zone.id && l.b !== ix.zones[cur].zone.id)) continue;
-      const next = ix.byId.get(l.a === ix.zones[cur].zone.id ? l.b : l.a);
-      if (next === undefined) continue;
-      const c = cost.get(cur)! + l.minutes;
-      if (c < (cost.get(next) ?? Infinity)) {
-        cost.set(next, c);
-        prev.set(next, cur);
-        todo.add(next);
-      }
-    }
-  }
-  return [k];
+function indoorTrip(ix: ZoneIndex, a: number, b: number, from: Pt, to: Pt): Pt[] | null {
+  const { g, label } = ix;
+  const security = isPublicBuilding(ix.zones[a].zone) ? ix.zones[b].anchor : null;
+  const [s, t] = [nearestCell(g, from, 60), nearestCell(g, security ?? to, 60)];
+  const cells = s < 0 || t < 0 ? null : cellPath(g, s, t);
+  if (!cells || cells.length < 3) return null;
+  const last = cells.length - 1;
+  let leavesA = 0;
+  while (leavesA < last && label[cells[leavesA + 1]] === a) leavesA++;
+  let entersB = last;
+  while (!security && entersB - 1 > leavesA && label[cells[entersB - 1]] === b) entersB--;
+  const cellsTooShort = () => Math.max(0, Math.ceil(MIN_ACCESS / g.cell) - (entersB - leavesA));
+  const quarter = Math.max(1, Math.floor(cells.length / 4));
+  leavesA = Math.max(Math.min(quarter, leavesA), leavesA - cellsTooShort());
+  entersB = Math.min(last - Math.min(quarter, last - entersB), entersB + cellsTooShort());
+  return entersB > leavesA ? smoothCells(g, cells.slice(leavesA, entersB + 1)) : null;
+}
+
+function startOf(ix: ZoneIndex, data: AirportMapData, origin: Origin, k: number): { start: Pt | null; startAt: RouteGeometry["startAt"] } {
+  const at = origin.kind !== "zone" && origin.at ? snapPoint(ix.g, origin.at, { radius: 60, nudge: 9, cap: 6, accept: (c) => isCellIn(ix, k, c) }) : null;
+  const spot = !at && origin.kind === "gate" && origin.gate ? gateSpot(ix, data, k, origin.gate.label) : null;
+  const start = at ?? spot?.p ?? (origin.kind === "landside" ? ix.zones[k].anchor : zoneMiddle(ix, data, k));
+  return { start, startAt: at ? "spot" : spot ? (spot.exact ? "gate" : "near-gate") : "zone" };
+}
+
+export function originGeometry(data: AirportMapData, nav: AirportNav, origin: Origin): RouteGeometry | null {
+  const ix = zoneIndex(data, nav);
+  const k = origin.zone ? ix?.byId.get(origin.zone) : undefined;
+  if (!ix || k === undefined || (origin.kind === "landside" && !origin.at)) return null;
+  const { start, startAt } = startOf(ix, data, origin, k);
+  return start && { segments: [], start, end: null, startAt };
 }
 
 /** The route on the walkable grid, or null if a point can't be placed on it. */
-function walkableRoute(ix: ZoneIndex, data: AirportMapData, nav: AirportNav, origin: Origin, route: Route, lounge: Lounge): RouteGeometry | null {
+function walkableRoute(ix: ZoneIndex, data: AirportMapData, nav: AirportNav, origin: Origin, route: Route, end: Pt | null): RouteGeometry | null {
   const ks = route.zones.map((id) => ix.byId.get(id));
   if (!ks.length || ks.some((k) => k === undefined)) return null;
-  let zs = ks as number[];
-  const spot = origin.kind === "gate" && origin.gate ? gateSpot(ix, data, zs[0], origin.gate.label) : null;
-  const start = spot?.p ?? ix.zones[zs[0]].anchor;
-  const startAt: RouteGeometry["startAt"] = spot ? (spot.exact ? "gate" : "near-gate") : "zone";
-  const end = loungePoint(data, nav, lounge);
+  const zs = ks as number[];
+  const { start, startAt } = startOf(ix, data, origin, zs[0]);
   if (!start || !end || cellAt(ix.g, end) < 0 || !ix.g.walk[cellAt(ix.g, end)]) return null;
   /** Where you are and the lounge, without the way between, when it can't be drawn inside the buildings. */
   const markersOnly: RouteGeometry = { segments: [], start, end, startAt };
-  let modes: SegmentMode[] = [];
+  const modes: SegmentMode[] = [];
   for (let i = 0; i < zs.length - 1; i++) {
-    const key = linkKey(route.zones[i], route.zones[i + 1]);
-    const link = route.links.includes(key) ? nav.links.find((l) => linkKey(l.a, l.b) === key) : undefined;
-    modes.push(link ? link.mode : "landside");
-  }
-  // Leaving the secure area: walk to the zone with the exits first (JFK's concourses through Terminal 4's main hall).
-  const out = modes.indexOf("landside");
-  if (out >= 0) {
-    const path = exitPath(ix, nav, zs[out]);
-    zs = [...zs.slice(0, out), ...path, ...zs.slice(out + 1)];
-    modes = [...modes.slice(0, out), ...path.slice(1).map((): SegmentMode => "walk"), ...modes.slice(out)];
+    modes.push(route.links.find((l) => joins(l, route.zones[i], route.zones[i + 1]))?.mode ?? "landside");
   }
   const n = zs.length;
 
   // The route as walks (runs of zones joined by walkways) between rides: runs[r] comes before rides[r].
   const runs: number[][] = [];
-  const rides: { mode: SegmentMode; from: number; to: number; pts: Pt[] }[] = [];
+  const rides: { mode: SegmentMode; from: number; to: number; pts: Pt[]; indoors?: boolean }[] = [];
+  const stopsAtGates: Pt[] = [];
   /** Where the run of walkways from zone index i ends (the next ride's first zone, or the last zone). */
   const runEnd = (i: number) => {
     let j = i;
@@ -1630,8 +2123,9 @@ function walkableRoute(ix: ZoneIndex, data: AirportMapData, nav: AirportNav, ori
     runs.push(zs.slice(i, j + 1));
     if (j === n - 1) break;
     const mode = modes[j];
+    const staysAboardAt = (leg: number) => mode === "train" && modes[leg] === "train";
     let k = j + 1;
-    if (mode !== "landside") while (k < n - 1 && modes[k] === mode) k++;
+    while (k < n - 1 && staysAboardAt(k)) k++;
     const stops = zs.slice(j, k + 1).map((z) => ix.zones[z].anchor);
     if (stops.some((s) => !s)) return markersOnly;
     const pts = stops as Pt[];
@@ -1642,7 +2136,9 @@ function walkableRoute(ix: ZoneIndex, data: AirportMapData, nav: AirportNav, ori
     const k2 = runEnd(k);
     const to = firstWaypoint(ix, zs.slice(k, k2 + 1)) ?? (k2 === n - 1 ? end : ix.zones[zs[k2]].anchor!);
     let line = pts;
-    if (mode === "train") {
+    const hall = mode === "landside" && sharePublicHall(nav, route.zones[j], route.zones[k]) ? indoorTrip(ix, zs[j], zs[k], from, to) : null;
+    if (hall) line = hall;
+    else if (mode === "train") {
       // Trains are straight hops between stations and stop only there: of a zone's several stations (DFW's), the ones
       // that make the walks either side shortest.
       [pts[0], pts[pts.length - 1]] = pickStations(ix, data, zs[j], zs[k], from, to);
@@ -1651,42 +2147,57 @@ function walkableRoute(ix: ZoneIndex, data: AirportMapData, nav: AirportNav, ori
       // away from the walk that comes in and arrive away from the one that goes on.
       // Of the few likely stops at either end, the pair whose arc keeps off the buildings best.
       const area = mode === "bus" ? "airside" : "landside";
+      const isAwayFromRoads = area === "airside" || [zs[j], zs[k]].some((z) => isPublicBuilding(ix.zones[z].zone));
+      const nearlyStraight = isAwayFromRoads ? "freely" : origin.kind === "landside" ? "if need be" : "never";
       const runways = data.runways as Pt[][];
-      const [first, last] = [busStops(ix, runways, area, zs[j], pts[1]), busStops(ix, runways, area, zs[k], pts[pts.length - 2])];
+      const link = route.links.find((l) => joins(l, route.zones[j], route.zones[k]));
+      const stopsNear = (z: number, toward: Pt) => {
+        const name = link?.stopsAtGate?.[route.zones[z]];
+        const gate = name && gateSpot(ix, data, zs[z], name, betweenItsNeighbors(data, nav, ix.zones[zs[z]].zone, gateName(name)));
+        if (!gate) return busStops(ix, runways, area, zs[z], toward);
+        stopsAtGates.push(gate.p);
+        return [{ p: gate.p, extra: 0 }];
+      };
+      const [first, last] = [stopsNear(j, pts[1]), stopsNear(k, pts[pts.length - 2])];
       let least = Infinity;
-      for (const a of first.length ? first : [{ p: pts[0], extra: 0 }])
-        for (const b of last.length ? last : [{ p: pts[pts.length - 1], extra: 0 }]) {
+      for (const a of first)
+        for (const b of last) {
           const stops = [a.p, ...pts.slice(1, -1), b.p];
-          const arcs = stops.slice(1).map((p, x) => arc(ix, runways, area, stops[x], p, x === 0 ? from : null, x === stops.length - 2 ? to : null));
+          const arcs = stops
+            .slice(1)
+            .map((p, x) => arc(ix, runways, area, nearlyStraight, stops[x], p, x === 0 ? from : null, x === stops.length - 2 ? to : null));
           const score = arcs.reduce((sum, x) => sum + x.score, 0) + 0.5 * (a.extra + b.extra);
           if (score < least) [least, line] = [score, arcs.flatMap((x, i) => x.pts.slice(i ? 1 : 0))];
         }
     }
-    rides.push({ mode, from: zs[j], to: zs[k], pts: line });
+    rides.push({ mode, from: zs[j], to: zs[k], pts: line, indoors: Boolean(hall) });
     i = k;
   }
   // Get on and off a bus or a trip outside security where the walks meet it (not past the lounge, or back past your
   // gate): toward the last door (or the start) of the walk before, and the first door (or the lounge, or the next
   // ride) of the walk after. Getting on in the zone the walk comes through (or off in the one it goes on to) leaves the
   // zone of the stop out of that walk. Trains stop at their stations.
+  const same = (a: Pt, b: Pt) => a[0] === b[0] && a[1] === b[1];
+  const isAtGateStop = (p: Pt) => stopsAtGates.some((stop) => same(stop, p));
+  const boardWhereYouMeetIt = (pts: Pt[], zones: number[], toward: Pt) =>
+    isAtGateStop(pts[0]) ? { pts, zone: zones[0] } : boardAt(ix, rideFromDoor(ix, pts, zones[0]), zones, toward);
   rides.forEach((ride, r) => {
-    if (ride.mode === "train") return;
+    if (ride.mode === "train" || ride.indoors) return;
     const [run, next] = [runs[r], runs[r + 1]];
     const before = r === 0 ? start : rides[r - 1].pts[rides[r - 1].pts.length - 1];
-    const on = boardAt(ix, ride.pts, [ride.from, ...run.slice(-2, -1)], lastWaypoint(ix, run) ?? before);
+    const on = boardWhereYouMeetIt(ride.pts, [ride.from, ...run.slice(-2, -1)], lastWaypoint(ix, run) ?? before);
     if (run.length > 1 && on.zone === run[run.length - 2]) runs[r] = run.slice(0, -1);
     const after = r + 1 < rides.length ? rides[r + 1].pts[0] : end;
-    const off = boardAt(ix, [...on.pts].reverse(), [ride.to, ...next.slice(1, 2)], firstWaypoint(ix, next) ?? after);
+    const off = boardWhereYouMeetIt([...on.pts].reverse(), [ride.to, ...next.slice(1, 2)], firstWaypoint(ix, next) ?? after);
     if (next.length > 1 && off.zone === next[1]) runs[r + 1] = next.slice(1);
     ride.pts = off.pts.reverse();
   });
 
   const segments: RouteGeometry["segments"] = [];
-  const same = (a: Pt, b: Pt) => a[0] === b[0] && a[1] === b[1];
   const push = (mode: SegmentMode, pts: Pt[]) => {
     if (pts.length < 2 || pts.every((p) => same(p, pts[0]))) return;
     const last = segments[segments.length - 1];
-    if (last && last.mode === mode && same(last.pts[last.pts.length - 1], pts[0])) last.pts.push(...pts.slice(1));
+    if (last && last.mode === mode && mode !== "bus" && same(last.pts[last.pts.length - 1], pts[0])) last.pts.push(...pts.slice(1));
     else segments.push({ mode, pts: [...pts] });
   };
   let cur = start;
@@ -1699,7 +2210,7 @@ function walkableRoute(ix: ZoneIndex, data: AirportMapData, nav: AirportNav, ori
     push(ride.mode, ride.pts);
     cur = ride.pts[ride.pts.length - 1];
   }
-  untangle(ix.g, segments);
+  untangle(ix.g, segments, isAtGateStop);
   return { segments: segments.flatMap((sg) => (sg.mode === "walk" ? splitSeams(ix.g, sg.pts) : [sg])), start, end, startAt };
 }
 
@@ -1717,11 +2228,11 @@ function splitSeams(g: WalkGrid, pts: Pt[]): RouteGeometry["segments"] {
   let done = 0;
   let runStart = -1;
   for (let i = 1; i < pts.length; i++) {
-    const len = dist(pts[i - 1], pts[i]);
+    const len = distance(pts[i - 1], pts[i]);
     const m = Math.max(1, Math.ceil(len));
     for (let k = 0; k < m; k++) {
       const at = done + ((k + 0.5) * len) / m;
-      const c = cellAt(g, pointAt([pts[i - 1], pts[i]], (k + 0.5) * (len / m)));
+      const c = cellAt(g, pointAlong([pts[i - 1], pts[i]], (k + 0.5) * (len / m)));
       const out = c < 0 || g.room[c] === 0;
       if (out && runStart < 0) runStart = at;
       if (!out && runStart >= 0) {
@@ -1737,30 +2248,51 @@ function splitSeams(g: WalkGrid, pts: Pt[]): RouteGeometry["segments"] {
   const out: RouteGeometry["segments"] = [];
   let from = 0;
   for (const [a, b] of seams) {
-    out.push({ mode: "walk", pts: slice(pts, from, a) }, { mode: "seam", pts: slice(pts, a, b) });
+    out.push({ mode: "walk", pts: partOfLine(pts, from, a) }, { mode: "seam", pts: partOfLine(pts, a, b) });
     from = b;
   }
-  out.push({ mode: "walk", pts: slice(pts, from, done) });
-  return out.filter((sg) => pathLength(sg.pts) > 0.5);
-}
-
-/** The part of a polyline from `a` to `b` meters along it. */
-function slice(pts: Pt[], a: number, b: number): Pt[] {
-  const head = headOf(pts, b);
-  return headOf([...head].reverse(), pathLength(head) - a).reverse();
+  out.push({ mode: "walk", pts: partOfLine(pts, from, done) });
+  return out.filter((sg) => lengthOf(sg.pts) > 0.5);
 }
 
 /**
  * The route as map segments: walks inside the buildings (down the middle of concourses, through the doors between
- * zones), train rides as straight hops between the zones' stations, buses and landside trips as arcs. Without
- * building outlines it falls back to following the gates. With them, a way the buildings can't carry (one missing
- * from the map) isn't drawn across the apron: the route is just where you are and the lounge (no segments), or, if
- * those can't be placed either, nothing.
+ * zones), train rides as straight hops between the zones' stations, buses and landside trips as arcs (but indoors
+ * through a hall both zones share). Without building outlines it falls back to following the gates. With them, a way
+ * the buildings can't carry (one missing from the map) isn't drawn across the apron: the route is just where you are
+ * and the lounge (no segments), or, if those can't be placed either, nothing.
  */
 export function routeGeometry(data: AirportMapData, nav: AirportNav, origin: Origin, route: Route, lounge: Lounge): RouteGeometry {
   const ix = zoneIndex(data, nav);
-  if (!ix) return gateFollowingRoute(data, nav, origin, route, lounge);
-  return walkableRoute(ix, data, nav, origin, route, lounge) ?? { segments: [], start: null, end: loungePoint(data, nav, lounge), startAt: "zone" };
+  const end = loungePoint(data, nav, lounge);
+  const geo = ix ? walkableRoute(ix, data, nav, origin, route, end) : gateFollowingRoute(data, nav, origin, route, lounge);
+  if (!geo) return { segments: [], start: null, end, startAt: "zone" };
+  return route.offLimits ? { ...geo, segments: [] } : geo;
+}
+
+export const halfOf = (l: Lounge): Pt | null => (/\b(?:east|west|north|south) side\b/i.test(l.location ?? "") ? sideOf(l) : null);
+
+const EXPECTED_SHARE_OF_GATE_DISTANCE = 0.5;
+
+export function routeToArea(
+  data: AirportMapData,
+  nav: AirportNav,
+  origin: Origin,
+  route: Route,
+  l: Lounge,
+): { geo: RouteGeometry; expectedMetersAway: number } | null {
+  const ix = zoneIndex(data, nav);
+  const zone = zoneForLounge(nav, l);
+  const k = zone ? ix?.byId.get(zone.id) : undefined;
+  if (!ix || !zone || k === undefined) return null;
+  const { zones, middle } = areaOf(ix, k, l);
+  const geo = walkableRoute(ix, data, nav, origin, route, halfOf(l) ? loungePoint(data, nav, l) : middle);
+  if (!geo || !middle) return null;
+  const gates = zones.flatMap((j) => gatesInZone(data, nav, ix.zones[j].zone)).map((g): Pt => [g.x, g.y]);
+  const roomySpots = () => zoneMarkers(data, nav).find((m) => m.zone.id === zone.id)?.alt ?? [];
+  const spots = gates.length >= MIN_GATES_FOR_MIDDLE ? gates : roomySpots();
+  const expectedMetersAway = spots.length ? (EXPECTED_SHARE_OF_GATE_DISTANCE * spots.reduce((sum, p) => sum + distance(middle, p), 0)) / spots.length : 0;
+  return { geo, expectedMetersAway };
 }
 
 // --- Fallback without building outlines: follow the gates -------------------------------------------------------
@@ -1789,37 +2321,37 @@ function smooth(pts: Pt[]): Pt[] {
  * A walk inside one zone: along the gates numbered between the two ends (smoothed so it runs down the middle of the
  * concourse), or straight when we can't tell or when the numbering wanders off (gates split across piers).
  */
-function gateWalk(data: AirportMapData, zone: NavZone, from: Stop, to: Stop): Pt[] {
+function gateWalk(data: AirportMapData, nav: AirportNav, zone: NavZone, from: Stop, to: Stop): Pt[] {
   if (from.number === undefined || to.number === undefined || from.prefix !== to.prefix) return [from.pt, to.pt];
   const lo = Math.min(from.number, to.number);
   const hi = Math.max(from.number, to.number);
-  const between = gatesInZone(data, zone)
-    .map((g) => ({ g, p: looseGate(g.ref) }))
+  const between = gatesInZone(data, nav, zone)
+    .map((g) => ({ g, p: gateByRulesOrFirst(zone, g.ref) }))
     .filter(({ p }) => p && p.prefix === from.prefix && p.number > lo && p.number < hi)
     .sort((a, b) => (a.p!.number - b.p!.number) * (from.number! <= to.number! ? 1 : -1))
     .map(({ g }) => [g.x, g.y] as Pt);
   const pts: Pt[] = [from.pt, ...between, to.pt];
   if (pts.length < 4) return pts;
   const path = smooth(pts);
-  const direct = dist(from.pt, to.pt);
-  return pathLength(path) > direct * 1.25 + 40 ? [from.pt, to.pt] : path;
+  const direct = distance(from.pt, to.pt);
+  return lengthOf(path) > direct * 1.25 + 40 ? [from.pt, to.pt] : path;
 }
 
 function stopAt(g: MapGate): Stop {
-  const p = looseGate(g.ref);
+  const p = gatesNamed(g.ref)[0];
   return { pt: [g.x, g.y], prefix: p?.prefix, number: p?.number };
 }
 
-function hubStop(data: AirportMapData, zone: NavZone): Stop | null {
-  const hub = hubGate(data, zone);
+function hubStop(data: AirportMapData, nav: AirportNav, zone: NavZone): Stop | null {
+  const hub = hubGate(data, nav, zone);
   if (hub) return stopAt(hub);
-  const a = roughAnchor(data, zone);
+  const a = roughAnchor(data, nav, zone);
   return a ? { pt: a } : null;
 }
 
-function gateStop(data: AirportMapData, zone: NavZone, label: string | null | undefined): Stop | null {
+function gateStop(data: AirportMapData, nav: AirportNav, zone: NavZone, label: string | null | undefined): Stop | null {
   if (!label) return null;
-  const pt = gatePoint(data, zone, label);
+  const pt = gatePoint(data, nav, zone, label);
   const p = parseGate(label);
   return pt ? { pt, prefix: p?.prefix, number: p?.number } : null;
 }
@@ -1828,17 +2360,17 @@ function gateStop(data: AirportMapData, zone: NavZone, label: string | null | un
  * Where a walk from one zone into the next crosses over: the closest pair of gates between them (the ends of two
  * connected concourses), or the gate nearest a zone that has no gates of its own (a main terminal or atrium).
  */
-function crossing(data: AirportMapData, a: NavZone, b: NavZone): [Stop, Stop] | null {
-  const ga = gatesInZone(data, a);
-  const gb = gatesInZone(data, b);
+function crossing(data: AirportMapData, nav: AirportNav, a: NavZone, b: NavZone): [Stop, Stop] | null {
+  const ga = gatesInZone(data, nav, a);
+  const gb = gatesInZone(data, nav, b);
   if (ga.length && gb.length) {
     let best: [MapGate, MapGate] = [ga[0], gb[0]];
     for (const x of ga) for (const y of gb) if (Math.hypot(x.x - y.x, x.y - y.y) < Math.hypot(best[0].x - best[1].x, best[0].y - best[1].y)) best = [x, y];
     return [stopAt(best[0]), stopAt(best[1])];
   }
-  const nearest = (gates: MapGate[], to: Pt) => stopAt(gates.reduce((p, q) => (dist([p.x, p.y], to) <= dist([q.x, q.y], to) ? p : q)));
-  const aa = roughAnchor(data, a);
-  const ab = roughAnchor(data, b);
+  const nearest = (gates: MapGate[], to: Pt) => stopAt(gates.reduce((p, q) => (distance([p.x, p.y], to) <= distance([q.x, q.y], to) ? p : q)));
+  const aa = roughAnchor(data, nav, a);
+  const ab = roughAnchor(data, nav, b);
   if (!aa || !ab) return null;
   if (ga.length) return [nearest(ga, ab), { pt: ab }];
   if (gb.length) return [{ pt: aa }, nearest(gb, aa)];
@@ -1859,7 +2391,7 @@ function gateFollowingRoute(data: AirportMapData, nav: AirportNav, origin: Origi
   const push = (mode: SegmentMode, pts: Pt[]) => {
     if (pts.length < 2 || pts.every((p) => same(p, pts[0]))) return;
     const last = segments[segments.length - 1];
-    if (last && last.mode === mode && same(last.pts[last.pts.length - 1], pts[0])) last.pts.push(...pts.slice(1));
+    if (last && last.mode === mode && mode !== "bus" && same(last.pts[last.pts.length - 1], pts[0])) last.pts.push(...pts.slice(1));
     else segments.push({ mode, pts: [...pts] });
   };
 
@@ -1867,36 +2399,24 @@ function gateFollowingRoute(data: AirportMapData, nav: AirportNav, origin: Origi
   const exit: (Stop | null)[] = zones.map(() => null);
   const modes: SegmentMode[] = [];
   for (let i = 0; i < n - 1; i++) {
-    const key = linkKey(route.zones[i], route.zones[i + 1]);
-    const link = route.links.includes(key) ? nav.links.find((l) => linkKey(l.a, l.b) === key) : undefined;
-    const mode: SegmentMode = link ? link.mode : "landside";
+    const mode: SegmentMode = route.links.find((l) => joins(l, route.zones[i], route.zones[i + 1]))?.mode ?? "landside";
     modes.push(mode);
-    const cross = mode === "walk" ? crossing(data, zones[i], zones[i + 1]) : null;
-    exit[i] = cross ? cross[0] : hubStop(data, zones[i]);
-    entry[i + 1] = cross ? cross[1] : hubStop(data, zones[i + 1]);
+    const cross = mode === "walk" ? crossing(data, nav, zones[i], zones[i + 1]) : null;
+    exit[i] = cross ? cross[0] : hubStop(data, nav, zones[i]);
+    entry[i + 1] = cross ? cross[1] : hubStop(data, nav, zones[i + 1]);
   }
-  const fromGate = origin.kind === "gate" ? gateStop(data, zones[0], origin.gate?.label) : null;
-  const startStop = fromGate ?? exit[0] ?? hubStop(data, zones[0]);
-  const endStop = gateStop(data, zones[n - 1], gateOf(lounge)) ?? entry[n - 1] ?? hubStop(data, zones[n - 1]);
+  const fromGate = origin.kind === "gate" ? gateStop(data, nav, zones[0], origin.gate?.label) : null;
+  const startStop = fromGate ?? exit[0] ?? hubStop(data, nav, zones[0]);
+  const endStop = gateStop(data, nav, zones[n - 1], gateOf(lounge)) ?? entry[n - 1] ?? hubStop(data, nav, zones[n - 1]);
   entry[0] = startStop;
   exit[n - 1] = endStop;
 
   for (let i = 0; i < n; i++) {
     const a = entry[i];
     const b = exit[i];
-    if (a && b) push("walk", gateWalk(data, zones[i], a, b));
+    if (a && b) push("walk", gateWalk(data, nav, zones[i], a, b));
     const next = entry[i + 1];
     if (i < n - 1 && b && next) push(modes[i], [b.pt, next.pt]);
   }
   return { segments, start: startStop?.pt ?? null, end: endStop?.pt ?? null, startAt: fromGate ? "gate" : "zone" };
-}
-
-export function bounds(pts: Pt[]): { minX: number; minY: number; maxX: number; maxY: number } | null {
-  if (!pts.length) return null;
-  return {
-    minX: Math.min(...pts.map((p) => p[0])),
-    minY: Math.min(...pts.map((p) => p[1])),
-    maxX: Math.max(...pts.map((p) => p[0])),
-    maxY: Math.max(...pts.map((p) => p[1])),
-  };
 }

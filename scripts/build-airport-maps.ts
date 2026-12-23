@@ -1,57 +1,67 @@
-/**
- * Builds the indoor-style airport maps in public/airport-maps/<CODE>.json from OpenStreetMap data:
- * terminal outlines, runways, and gate positions (with each gate's terminal building), projected to meters.
- *
- *   npm run maps:build                 # fetch from Overpass (public mirrors, with retries) and build
- *   npm run maps:build -- <raw-dir>    # build from Overpass JSON already saved as <raw-dir>/<CODE>.json
- *
- * Map data © OpenStreetMap contributors, ODbL. The app credits it under each map.
- */
-import { mkdirSync, readFileSync, existsSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { airportNav } from "../src/shared/data/airport-nav";
-import { build, overpassQuery as query, type OsmElement } from "../src/shared/lib/osm-airport";
+import type { AirportMapData } from "../src/shared/lib/airport-map";
+import { build, type OsmElement } from "../src/shared/lib/osm-airport";
+import { buildScene } from "./airport-scene";
+import { fixMap, MAP_FIXES } from "./map-fixes";
+import { terminalBuildings } from "./terminal-buildings";
 
 export { build };
 
-const MIRRORS = ["https://overpass.private.coffee/api/interpreter", "https://overpass.kumi.systems/api/interpreter", "https://overpass-api.de/api/interpreter"];
+const USAGE = `Usage: npm run maps:build -- <raw-dir> [CODE …] [--replace]
+An airport that already has a map keeps it, since its routes are tested against that outline; --replace builds it again.`;
 
+const withTerminalsTagged = (code: string, elements: OsmElement[]): OsmElement[] => [
+  ...terminalBuildings(code, elements),
+  ...elements.filter((e) => !e.tags?.building && e.tags?.aeroway !== "terminal"),
+];
 
-async function fetchRaw(code: string): Promise<{ elements: OsmElement[] }> {
-  for (let attempt = 0; attempt < 9; attempt++) {
-    const url = MIRRORS[attempt % MIRRORS.length];
-    try {
-      const res = await fetch(url, {
-        method: "POST",
-        headers: { "content-type": "application/x-www-form-urlencoded", "user-agent": "perkfolio-map-builder/1.0" },
-        body: new URLSearchParams({ data: query(code) }),
-        signal: AbortSignal.timeout(200_000),
-      });
-      if (res.ok) return (await res.json()) as { elements: OsmElement[] };
-      console.warn(code, url, res.status);
-    } catch (err) {
-      console.warn(code, url, (err as Error).message);
-    }
-    await new Promise((r) => setTimeout(r, 30_000));
-  }
-  throw new Error(`Couldn't fetch ${code} from any Overpass mirror`);
-}
-
-async function main() {
-  const rawDir = process.argv[2];
-  const outDir = join(process.cwd(), "public", "airport-maps");
-  mkdirSync(outDir, { recursive: true });
-  for (const code of Object.keys(airportNav)) {
-    const file = rawDir ? join(rawDir, `${code}.json`) : null;
-    if (file && !existsSync(file)) {
+function main() {
+  const args = process.argv.slice(2);
+  const replace = args.includes("--replace");
+  const [rawDir, ...only] = args.filter((a) => !a.startsWith("--"));
+  if (!rawDir) throw new Error(USAGE);
+  const maps = join(process.cwd(), "public", "airport-maps");
+  const scenes = join(process.cwd(), "public", "airport-scenes");
+  mkdirSync(maps, { recursive: true });
+  mkdirSync(scenes, { recursive: true });
+  for (const code of only.length ? only : Object.keys(airportNav)) {
+    const file = join(rawDir, `${code}.json`);
+    if (!existsSync(file)) {
       console.warn(`${code}: no raw data, skipped`);
       continue;
     }
-    const raw = file ? JSON.parse(readFileSync(file, "utf8")) : await fetchRaw(code);
-    const data = build(code, raw);
-    writeFileSync(join(outDir, `${code}.json`), JSON.stringify(data));
-    console.log(`${code}: ${data.terminals.length} terminal shapes, ${data.gates.length} gates, ${data.runways.length} runways`);
+    const raw = JSON.parse(readFileSync(file, "utf8")) as { elements: OsmElement[] };
+    const mapFile = join(maps, `${code}.json`);
+    let map: AirportMapData;
+    if (existsSync(mapFile) && !replace) {
+      const saved = readFileSync(mapFile, "utf8");
+      map = fixMap(JSON.parse(saved) as AirportMapData, raw.elements);
+      if (JSON.stringify(map) !== saved.trim()) {
+        writeFileSync(mapFile, JSON.stringify(map));
+        console.log(`${code}: map fixed (${map.terminals.length} terminal shapes, ${map.gates.length} gates)`);
+      }
+    } else {
+      map = fixMap(build(code, { elements: withTerminalsTagged(code, raw.elements) }), raw.elements);
+      writeFileSync(mapFile, JSON.stringify(map));
+      console.log(`${code}: ${map.terminals.length} terminal shapes, ${map.gates.length} gates, ${map.runways.length} runways`);
+    }
+    if (MAP_FIXES[code]) console.log(`${code} map fixes: ${MAP_FIXES[code].why}`);
+    const scene = buildScene(code, raw.elements, map);
+    const json = JSON.stringify(scene);
+    writeFileSync(join(scenes, `${code}.json`), json);
+    const count = (["aprons", "taxiways", "roads", "rail", "water", "bridges", "blocks", "planes"] as const).map((k) => `${scene[k].length} ${k}`).join(", ");
+    const islandCount = scene.water.flatMap(([, ...islands]) => islands).length;
+    console.log(`${code} scene: ${count}, ${islandCount} islands (${Math.round(json.length / 1024)} KB)`);
   }
 }
 
-if (process.argv[1]?.endsWith("build-airport-maps.ts")) void main();
+if (process.argv[1]?.endsWith("build-airport-maps.ts")) {
+  try {
+    main();
+  } catch (err) {
+    console.error((err as Error).message);
+    process.exit(1);
+  }
+}

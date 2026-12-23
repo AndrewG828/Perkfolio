@@ -420,3 +420,16 @@ export interface LoungeGuestRulesData {
   /** Lounges whose guest rules differ from the card's usual ones. */
   locationRules?: LocationGuestRule[];
 }
+
+export interface AmexLoungeCheckIn {
+  appId: string;
+  webPage?: string;
+  minutesBeforeFlight?: number;
+}
+
+export interface LoungeCheckInData {
+  lastVerified: string;
+  sources: string[];
+  cardsAtEscapeLounges: string[];
+  amex: Record<string, AmexLoungeCheckIn>;
+}

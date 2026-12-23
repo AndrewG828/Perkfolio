@@ -1,4 +1,5 @@
 import type { AirportMapData } from "./airport-map";
+import { distance, isInRing, type Pt } from "./map-geometry";
 
 /**
  * The walkable area of an airport map: terminal buildings rasterized into a grid of ~3 m cells, so routes can be
@@ -8,8 +9,6 @@ import type { AirportMapData } from "./airport-map";
  * Coordinates are the map's projected meters (x east, y south). Grid cell (c, r) covers
  * [x0 + c·cell, x0 + (c+1)·cell) × [y0 + r·cell, y0 + (r+1)·cell).
  */
-
-export type Pt = [number, number];
 
 /** Cell size in meters. */
 const CELL = 3;
@@ -133,6 +132,8 @@ export function stitchRings(rings: Pt[][]): Pt[][] {
 
 const ringCache = new WeakMap<AirportMapData, Pt[][][]>();
 
+export const terminalHoles = (data: AirportMapData): Pt[][][] => data.terminals.map((t) => (t.holes ?? []) as Pt[][]);
+
 /** Every terminal's rings, stitched closed (see stitchRings). Same order as data.terminals. */
 export function terminalRings(data: AirportMapData): Pt[][][] {
   let r = ringCache.get(data);
@@ -184,18 +185,21 @@ function box(pts: Pt[]): [number, number, number, number] {
 }
 
 function* buildGrid(data: AirportMapData): Generator<void, WalkGrid | null> {
-  const shapes = terminalRings(data).filter((rs) => rs.length);
+  const holes = terminalHoles(data);
+  const shapes = terminalRings(data)
+    .map((rings, i) => ({ rings, holes: holes[i] }))
+    .filter((s) => s.rings.length);
   if (!shapes.length) return null;
-  // Passenger area: around the gates (or every terminal when the map has no gates).
-  const focus = data.gates.length ? data.gates.map((g) => [g.x, g.y] as Pt) : shapes.flat(2);
-  let [ax, ay, bx, by] = box(focus);
+  // Passenger area: the map's own, else around the gates (or every terminal when the map has no gates).
+  const focus = data.gates.length ? data.gates.map((g) => [g.x, g.y] as Pt) : shapes.flatMap((s) => s.rings.flat());
+  let [ax, ay, bx, by] = data.area ?? box(focus);
   [ax, ay, bx, by] = [ax - MARGIN, ay - MARGIN, bx + MARGIN, by + MARGIN];
-  const inArea = shapes.filter((rs) => {
-    const [sx, sy, ex, ey] = box(rs.flat());
+  const inArea = shapes.filter((s) => {
+    const [sx, sy, ex, ey] = box(s.rings.flat());
     return ex >= ax && sx <= bx && ey >= ay && sy <= by;
   });
   if (!inArea.length) return null;
-  const [sx, sy, ex, ey] = box(inArea.flat(2));
+  const [sx, sy, ex, ey] = box(inArea.flatMap((s) => s.rings.flat()));
   const minX = Math.max(ax - OVERHANG, sx);
   const minY = Math.max(ay - OVERHANG, sy);
   const maxX = Math.min(bx + OVERHANG, ex);
@@ -210,7 +214,7 @@ function* buildGrid(data: AirportMapData): Generator<void, WalkGrid | null> {
   const dims = { x0, y0, cell, cols, rows };
 
   const inside = new Uint8Array(n);
-  for (const rs of inArea) rasterize(dims, rs, inside, 1);
+  for (const s of inArea) rasterize(dims, s.rings, inside, 1, s.holes);
   yield;
 
   // Dilate by one cell (3×3), separably.
@@ -394,32 +398,38 @@ function maxPass(from: Float32Array, to: Float32Array, len: number, lines: numbe
 
 /**
  * Marks the cells whose centres are inside any of a shape's rings, OR-ing `value` into `out`. Rings are unioned, not
- * even-odd: the map keeps only outer rings (inner ones are dropped when it's built), and outer rings that overlap
- * (DEN Concourse C's core over its concourse) mustn't cancel out. Used for the walkable mask and for which zone's
- * buildings a cell is in.
+ * even-odd: outer rings that overlap (DEN Concourse C's core over its concourse) mustn't cancel out. Courtyards are cut
+ * out by `holes` instead. Used for the walkable mask and for which zone's buildings a cell is in.
  */
 export function rasterize(
   g: Pick<WalkGrid, "x0" | "y0" | "cell" | "cols" | "rows">,
   rings: Pt[][],
   out: Uint8Array | Uint16Array,
   value: number,
+  holes: Pt[][] = [],
 ) {
-  for (const r of rings) rasterizeRing(g, r, out, value);
+  for (const r of rings) rasterizeShape(g, [r, ...holes.filter((h) => isInRing(h[0], r))], out, value);
 }
 
-function rasterizeRing(g: Pick<WalkGrid, "x0" | "y0" | "cell" | "cols" | "rows">, r: Pt[], out: Uint8Array | Uint16Array, value: number) {
+function rasterizeShape(
+  g: Pick<WalkGrid, "x0" | "y0" | "cell" | "cols" | "rows">,
+  shape: [outline: Pt[], ...holes: Pt[][]],
+  out: Uint8Array | Uint16Array,
+  value: number,
+) {
   const { x0, y0, cell, cols, rows } = g;
   // Edges as [top y, bottom y, x at the top, dx/dy], by top y; a scanline only looks at the edges it crosses.
   const edges: [number, number, number, number][] = [];
   let maxY = -Infinity;
-  for (let i = 0; i < r.length; i++) {
-    const a = r[i];
-    const b = r[(i + 1) % r.length];
-    if (a[1] === b[1]) continue;
-    const [p, q] = a[1] < b[1] ? [a, b] : [b, a];
-    edges.push([p[1], q[1], p[0], (q[0] - p[0]) / (q[1] - p[1])]);
-    maxY = Math.max(maxY, q[1]);
-  }
+  for (const r of shape)
+    for (let i = 0; i < r.length; i++) {
+      const a = r[i];
+      const b = r[(i + 1) % r.length];
+      if (a[1] === b[1]) continue;
+      const [p, q] = a[1] < b[1] ? [a, b] : [b, a];
+      edges.push([p[1], q[1], p[0], (q[0] - p[0]) / (q[1] - p[1])]);
+      maxY = Math.max(maxY, q[1]);
+    }
   if (!edges.length) return;
   edges.sort((e, f) => e[0] - f[0]);
   const r0 = Math.max(0, Math.floor((edges[0][0] - y0) / cell - 0.5));
@@ -575,6 +585,109 @@ export function outOfArm(
     }
   }
   return from;
+}
+
+const AROUND_A_DOOR_METERS = 12;
+const GATE_OFF_THE_WALL_METERS = 15;
+const LEAST_SHARE_AT_A_WALL = 0.2;
+const RUNS_ON_FOR_METERS = 24;
+const INSIDE_THE_WALL_METERS = 6;
+const CLEAR_OF_A_CORNER_METERS = 6;
+const DIRECTIONS_TRIED = 48;
+const SAME_WAY_COSINE = 0.7;
+
+function towardTheBuilding(g: WalkGrid, door: Pt): Pt | null {
+  const reach = Math.round(AROUND_A_DOOR_METERS / g.cell);
+  let [east, south, inside, all] = [0, 0, 0, 0];
+  for (let y = -reach; y <= reach; y++)
+    for (let x = -reach; x <= reach; x++) {
+      if (x * x + y * y > reach * reach) continue;
+      all++;
+      if (roomAt(g, [door[0] + x * g.cell, door[1] + y * g.cell]) > 0) [east, south, inside] = [east + x, south + y, inside + 1];
+    }
+  const length = Math.hypot(east, south);
+  return length > 0 && inside / all >= LEAST_SHARE_AT_A_WALL ? [east / length, south / length] : null;
+}
+
+const roomAt = (g: WalkGrid, p: Pt): number => g.room[cellAt(g, p)] ?? 0;
+
+const wallBy = (g: WalkGrid, gate: Pt): number => nearestCell(g, gate, GATE_OFF_THE_WALL_METERS, (i) => g.room[i] > 0);
+
+export const isByTheBuilding = (g: WalkGrid, gate: Pt): boolean => wallBy(g, gate) >= 0;
+
+function doorBy(g: WalkGrid, gate: Pt): Pt | null {
+  const wall = wallBy(g, gate);
+  if (wall < 0) return null;
+  return distance(gate, cellCenter(g, wall)) > g.cell ? cellCenter(g, wall) : gate;
+}
+
+export function doorOnConcourse(g: WalkGrid, gate: Pt): { facing: Pt; inside: Pt } | null {
+  const door = doorBy(g, gate);
+  const facing = door && towardTheBuilding(g, door);
+  if (!facing) return null;
+  const at = (ahead: number, aside: number): Pt => [door[0] + facing[0] * ahead - facing[1] * aside, door[1] + facing[1] * ahead + facing[0] * aside];
+  let middle = 0;
+  for (let ahead = g.cell; ahead <= AROUND_A_DOOR_METERS; ahead += g.cell / 2) if (roomAt(g, at(ahead, 0)) > roomAt(g, at(middle, 0))) middle = ahead;
+  const runsOn = (side: 1 | -1) => {
+    for (let aside = g.cell; aside <= RUNS_ON_FOR_METERS; aside += g.cell) {
+      const bends = [0, aside / 3, -aside / 3];
+      if (!bends.some((bend) => roomAt(g, at(middle + bend, side * aside)) > 0)) return false;
+    }
+    return true;
+  };
+  return middle > 0 && runsOn(1) && runsOn(-1) ? { facing, inside: at(middle, 0) } : null;
+}
+
+function hasItsWallAlong(g: WalkGrid, door: Pt, facing: Pt, side: 1 | -1, metersBehind: number): boolean {
+  const roomBeside = (ahead: number, aside: number) =>
+    roomAt(g, [door[0] + facing[0] * ahead - facing[1] * aside, door[1] + facing[1] * ahead + facing[0] * aside]);
+  for (let aside = g.cell; aside <= RUNS_ON_FOR_METERS; aside += g.cell)
+    if (roomBeside(INSIDE_THE_WALL_METERS, side * aside) === 0 || roomBeside(-metersBehind, side * aside) > 0) return false;
+  const isAtTheCorner = roomBeside(INSIDE_THE_WALL_METERS, -side * CLEAR_OF_A_CORNER_METERS) === 0;
+  return !isAtTheCorner;
+}
+
+function awayFromItsWall(g: WalkGrid, door: Pt): Pt | null {
+  for (const cellsBehind of [1, 1.5, 2]) {
+    let [east, south] = [0, 0];
+    for (let i = 0; i < DIRECTIONS_TRIED; i++) {
+      const angle = (i / DIRECTIONS_TRIED) * 2 * Math.PI;
+      const facing: Pt = [Math.cos(angle), Math.sin(angle)];
+      const runsAlong = [1, -1].some((side) => hasItsWallAlong(g, door, facing, side as 1 | -1, cellsBehind * g.cell));
+      if (runsAlong) [east, south] = [east + facing[0], south + facing[1]];
+    }
+    const length = Math.hypot(east, south);
+    if (length > 0) return [east / length, south / length];
+  }
+  return null;
+}
+
+export function facingsOutOf(g: WalkGrid, gate: Pt): { intoTheRoom: Pt | null; offItsWall: Pt | null } {
+  const door = doorBy(g, gate);
+  const intoTheRoom = door && towardTheBuilding(g, door);
+  const offItsWall = intoTheRoom && awayFromItsWall(g, door);
+  const agree = offItsWall && offItsWall[0] * intoTheRoom[0] + offItsWall[1] * intoTheRoom[1] >= SAME_WAY_COSINE;
+  return { intoTheRoom, offItsWall: agree ? offItsWall : null };
+}
+
+const MAX_POCKET_SQUARE_METERS = 600;
+export const NARROW_PASSAGE_ROOM = 2.5;
+
+export function inPocket(g: WalkGrid, from: number): boolean {
+  if (g.room[from] < NARROW_PASSAGE_ROOM) return true;
+  const mostCells = MAX_POCKET_SQUARE_METERS / (g.cell * g.cell);
+  const seen = new Set<number>([from]);
+  const todo = [from];
+  while (todo.length) {
+    const i = todo.pop()!;
+    for (const j of [i - 1, i + 1, i - g.cols, i + g.cols]) {
+      if (seen.has(j) || !g.walk[j] || g.room[j] < NARROW_PASSAGE_ROOM) continue;
+      seen.add(j);
+      if (seen.size > mostCells) return false;
+      todo.push(j);
+    }
+  }
+  return true;
 }
 
 /** A point moved onto the walkable area (nearest cell within `radius`, then nudged inward), or null if too far. */
@@ -951,6 +1064,15 @@ function edgeCells(g: WalkGrid, member: (cell: number) => boolean): number[] {
   return out;
 }
 
+function edgeOfRoomyPart(g: WalkGrid, member: (cell: number) => boolean, minRoom: number): number[] {
+  const { cols, rows } = g;
+  const isRoomy = (i: number) => g.room[i] >= minRoom;
+  const out: number[] = [];
+  for (let i = cols + 1; i < (rows - 1) * cols - 1; i++)
+    if (isRoomy(i) && !(isRoomy(i - 1) && isRoomy(i + 1) && isRoomy(i - cols) && isRoomy(i + cols)) && member(i)) out.push(i);
+  return out;
+}
+
 export interface Gap {
   /** Edge cell on the `a` side and on the `b` side. */
   a: number;
@@ -961,12 +1083,14 @@ export interface Gap {
 
 /**
  * Where two separate walkable areas (cells `a` and `b` accept, e.g. two buildings joined by a tunnel or bridge
- * that isn't mapped as a terminal) come closest: every pair of wall cells within `slack` meters of the smallest gap,
- * closest first, so the caller can pick the one that suits the route. Empty if they're more than `maxGap` apart.
+ * that isn't mapped as a terminal) come closest: every pair of wall cells (with `minRoom`, of cells on the edge of the
+ * part that roomy) within `slack` meters of the smallest gap, closest first, so the caller can pick the one that suits
+ * the route. Empty if they're more than `maxGap` apart.
  */
-export function gapsBetween(g: WalkGrid, a: (cell: number) => boolean, b: (cell: number) => boolean, maxGap = 400, slack = 25): Gap[] {
-  const ea = edgeCells(g, a);
-  const eb = edgeCells(g, b);
+export function gapsBetween(g: WalkGrid, a: (cell: number) => boolean, b: (cell: number) => boolean, maxGap = 400, minRoom = 0, slack = 25): Gap[] {
+  const edgeOf = (member: (cell: number) => boolean) => (minRoom > 0 ? edgeOfRoomyPart(g, member, minRoom) : edgeCells(g, member));
+  const ea = edgeOf(a);
+  const eb = edgeOf(b);
   if (!ea.length || !eb.length) return [];
   const { cols, cell } = g;
   // Bucket b's edge cells (8×8-cell buckets) for nearest-neighbour lookups.

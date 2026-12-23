@@ -1,4 +1,4 @@
-import type { Lounge } from "@/shared/data/types";
+import type { Airport, Lounge } from "@/shared/data/types";
 import { airportGeo } from "@/shared/data/airport-geo";
 import { airports, lounges } from "@/shared/data/lounges";
 
@@ -16,17 +16,21 @@ export const loungeCountByAirport = lounges.reduce<Record<string, number>>((m, l
   return m;
 }, {});
 
-/** Airports with enough lounges to be worth a map, busiest first. */
+const isAbroad = (a: Airport) => a.country !== "United States";
+
+/** Airports with enough lounges to be worth a map: U.S. ones first, then by how many lounges they have. */
 export const bigAirports = airports
   .filter((a) => (loungeCountByAirport[a.code] ?? 0) >= 5)
-  .sort((a, b) => loungeCountByAirport[b.code] - loungeCountByAirport[a.code]);
+  .sort((a, b) => Number(isAbroad(a)) - Number(isAbroad(b)) || loungeCountByAirport[b.code] - loungeCountByAirport[a.code]);
 
 /** The terminal a lounge is in, without the concourse ("Terminal 4, Concourse A" → "Terminal 4"). */
 export const terminalOf = (l: Lounge) => l.terminal.split(",")[0].trim();
 
+const GATE_BUT_NO_RANGE = /\bgates?\s+([A-Z]{0,2})-?(\d{1,3})[A-Z]?\b(?!\s?(?:[–-]|to)\s?[A-Z]{0,2}\d)/i;
+
 /** Gate reference from a location like "Near gate B18" → "B18". */
 export function gateOf(l: Lounge): string | null {
-  const m = /\bgates?\s+([A-Z]{0,2})-?(\d{1,3})\b/i.exec(l.location ?? "");
+  const m = GATE_BUT_NO_RANGE.exec(l.location ?? "");
   return m ? `${m[1].toUpperCase()}${m[2]}` : null;
 }
 

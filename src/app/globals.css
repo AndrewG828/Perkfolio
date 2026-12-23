@@ -21,8 +21,10 @@
   --shadow-lift: 0 8px 30px rgba(0, 23, 90, 0.14);
 }
 
-html {
-  scroll-behavior: smooth;
+@media (prefers-reduced-motion: no-preference) {
+  html {
+    scroll-behavior: smooth;
+  }
 }
 
 body {

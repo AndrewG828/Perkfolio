@@ -642,6 +642,10 @@ test("guest cost: a lounge's own Priority Pass co-pay, Arlanda's Consumer-only r
   assert.equal(plat.costUsd, 50, "1 free, then $50");
   assert.equal(arn.best?.cardId, "amex-platinum");
 
+  const [fly, club] = ["united-club-fly-den-b", "united-club-den-a"].map((id) => atLounge(id, ["united-club-infinite"], 1).options[0]);
+  assert.deepEqual([costLabel(fly), costDetail(fly, 1)], ["No guests", "This lounge doesn't take guests"]);
+  assert.equal(costLabel(club), "Free");
+
   // Maple Leaf guests are US$59 at U.S. lounges; the detail says what they cost abroad.
   const maple = best(["chase-sapphire-reserve"], ["air-canada-maple-leaf"], 2).options[0];
   assert.match(costDetail(maple, 2), /1 × \$59 at U\.S\. lounges \(CA\$59 in Canada, £59 in the UK and €59 elsewhere in Europe\)/);

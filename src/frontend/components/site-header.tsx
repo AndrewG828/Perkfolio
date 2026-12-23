@@ -162,6 +162,28 @@ export function SiteHeader() {
     setMobileOpen(false);
   }
 
+  const shownPath = useRef(pathname);
+  const pathGoneBackTo = useRef<string | null>(null);
+  useEffect(() => {
+    const noteBackOrForward = () => {
+      pathGoneBackTo.current = window.location.pathname;
+    };
+    window.addEventListener("popstate", noteBackOrForward);
+    return () => window.removeEventListener("popstate", noteBackOrForward);
+  }, []);
+  useEffect(() => {
+    const main = document.getElementById("main");
+    if (!main || shownPath.current === pathname) return;
+    shownPath.current = pathname;
+    const isScrollRestored = pathGoneBackTo.current === pathname;
+    pathGoneBackTo.current = null;
+    const isTitleUnderHeader = window.scrollY <= main.offsetTop;
+    if (isTitleUnderHeader && !isScrollRestored) window.scrollTo({ top: 0, behavior: "instant" });
+    const focused = document.activeElement;
+    const isFocusLost = !focused || focused === document.body || !focused.getClientRects().length;
+    if (isFocusLost) main.focus({ preventScroll: true });
+  }, [pathname]);
+
   // Escape closes the phone menu and gives focus back to its button.
   const menuButton = useRef<HTMLButtonElement>(null);
   useEffect(() => {

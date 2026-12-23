@@ -81,8 +81,8 @@ export default function Home() {
               Every lounge your cards get you into.
             </h1>
             <p className="max-w-lg text-lg leading-relaxed text-white/80">
-              Search an airport for a terminal map of its Centurion, Sapphire, Capital One, Sky Club and Priority Pass
-              lounges, matched against the cards in your wallet. Plus a tracker so your card credits never go unused.
+              Type your airport and terminal to see the closest lounges on a 3D map, with the way there from your gate,
+              matched against the cards in your wallet. Plus a tracker so your card credits never go unused.
             </p>
             <div className="max-w-lg space-y-3">
               <AirportSearch size="lg" />
@@ -124,8 +124,8 @@ export default function Home() {
         <div className="container-page grid grid-cols-2 divide-line py-8 text-center md:grid-cols-4 md:divide-x">
           {[
             [String(lounges.length), "lounges mapped"],
-            [String(airportCount), "airports covered"],
-            [String(bigAirports.length), "airports with gate directions"],
+            [String(airportCount), "airports in 3D"],
+            [String(cards.length), "cards compared"],
             [usd(Math.round(totalCredits / 1000) * 1000), "in card credits tracked"],
           ].map(([v, l]) => (
             <div key={l} className="px-4 py-2">
@@ -142,8 +142,8 @@ export default function Home() {
           <div className="mb-8 flex flex-wrap items-end justify-between gap-4">
             <div className="max-w-2xl">
               <p className="eyebrow">Terminal maps</p>
-              <h2 className="mt-2 text-3xl font-semibold tracking-tight text-navy">The big airports, mapped</h2>
-              <p className="mt-3 text-ink-2">See where each lounge is, gate by gate, and which ones your cards open.</p>
+              <h2 className="mt-2 text-3xl font-semibold tracking-tight text-navy">Every terminal, in 3D</h2>
+              <p className="mt-3 text-ink-2">All {airportCount} airports have a map: where each lounge is, the way there from your gate, and which ones your cards open.</p>
             </div>
             <Link href="/lounges" className="btn-secondary">
               All {airportCount} airports <ArrowRight className="h-4 w-4" />
