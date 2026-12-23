@@ -4,11 +4,13 @@ import type { Pt } from "@/shared/lib/map-geometry";
 import {
   MAX_DIST,
   aimedAbove,
+  approach,
   clampView,
   directionOf,
   lerp,
   metersPerPixel,
   mixView,
+  movedAt,
   project,
   rad,
   raised,
@@ -19,6 +21,7 @@ import {
   type Mat4,
   type Meters,
   type Pixels,
+  type Speed,
   type View,
 } from "./camera";
 import {
@@ -127,6 +130,21 @@ interface EngineOptions {
 
 type WalkEnd = "over" | "cameraTaken";
 
+const EASE_SECONDS = 0.085;
+const GLIDE_SECONDS = 0.3;
+const FASTEST_GLIDE_PX = 3200;
+const FASTEST_GLIDE_ZOOM = 2.5;
+const FASTEST_GLIDE_TURN: Degrees = 240;
+const SLOWEST_GLIDE_PX = 6;
+const FIRST_FRAME_MS = 1000 / 60;
+
+const SLOW_FRAME_MS = 24;
+const FRAMES_TO_JUDGE = 12;
+const LOADING_MS = 1000;
+const LEAST_GAIN = 0.85;
+const STILL_AFTER_MS = 250;
+const SCROLLING_MS = 150;
+
 const PAUSE_SECONDS = 2.5;
 const REST_AT_LOUNGE_SECONDS = 1.3;
 
@@ -178,6 +196,9 @@ export class MapEngine {
   private reveal: Meters = 0;
   private revealStartsAt: DOMHighResTimeStamp = 0;
   private flight: Flight | null = null;
+  private easing: View | null = null;
+  private gliding: Speed | null = null;
+  private movedAt: DOMHighResTimeStamp = -Infinity;
   private walk: Walk | null = null;
   private flyingToWalk = false;
   private onWalkEnd: ((how: WalkEnd) => void) | null = null;
@@ -186,6 +207,12 @@ export class MapEngine {
   private lastTick: DOMHighResTimeStamp = 0;
   private animateUntil: DOMHighResTimeStamp = 0;
   private frameTimes: number[] = [];
+  private judgeFrom: DOMHighResTimeStamp = 0;
+  private msWhenSharp = 0;
+  private lowest = { resolution: 1, ms: 0 };
+  private sharpnessSettled = false;
+  private yieldUntil: DOMHighResTimeStamp = 0;
+  private mustDraw = false;
   private raf = 0;
   private contextLost = false;
   private destroyed = false;
@@ -193,7 +220,7 @@ export class MapEngine {
   private visible = true;
 
   static create(canvas: HTMLCanvasElement, options: EngineOptions): MapEngine | null {
-    const gl = canvas.getContext("webgl2", { antialias: true, stencil: true, alpha: false });
+    const gl = canvas.getContext("webgl2", { antialias: true, stencil: true, alpha: false, powerPreference: "high-performance" });
     if (!gl) return null;
     try {
       return new MapEngine(canvas, gl, options);
@@ -241,6 +268,7 @@ export class MapEngine {
 
   setAirport(data: AirportMapData, scene: AirportScene | null) {
     const same = this.data === data;
+    this.judgeFrom = performance.now() + LOADING_MS;
     this.data = data;
     this.scene = scene;
     if (this.contextLost) return;
@@ -304,17 +332,27 @@ export class MapEngine {
   }
 
   resize(frame: Frame, pixelRatio: number) {
+    const isOtherSize = frame.width !== this.frame.width || frame.height !== this.frame.height || pixelRatio !== this.pixelRatio;
     this.frame = frame;
     this.pixelRatio = pixelRatio;
-    const scale = Math.max(1, pixelRatio * this.resolution);
-    const [w, h] = [Math.max(1, Math.round(frame.width * scale)), Math.max(1, Math.round(frame.height * scale))];
-    if (this.canvas.width !== w || this.canvas.height !== h) {
-      this.canvas.width = w;
-      this.canvas.height = h;
-      // Resizing has just cleared the canvas: waiting for the next frame would show it blank.
-      if (this.data) this.draw();
+    if (isOtherSize) {
+      this.lowest = { resolution: 1, ms: 0 };
+      this.sharpnessSettled = false;
+      this.frameTimes = [];
     }
+    // Resizing clears the canvas: waiting for the next frame would show it blank.
+    if (this.setResolution(this.resolution) && this.data) this.draw();
     this.invalidate();
+  }
+
+  private setResolution(resolution: number): boolean {
+    const { frame, canvas } = this;
+    const scale = Math.max(1, this.pixelRatio * resolution);
+    const [w, h] = [Math.max(1, Math.round(frame.width * scale)), Math.max(1, Math.round(frame.height * scale))];
+    if (canvas.width === w && canvas.height === h) return false;
+    canvas.width = w;
+    canvas.height = h;
+    return true;
   }
 
   setVisible(visible: boolean) {
@@ -324,9 +362,37 @@ export class MapEngine {
 
   setView(v: View) {
     this.flight = null;
+    this.hold();
     this.stopWalk("cameraTaken");
     this.view = clampView(v);
+    this.movedAt = performance.now();
     this.keepAnimating(4000);
+  }
+
+  easeTo(v: View) {
+    if (this.options.still) return this.setView(v);
+    this.flight = null;
+    this.gliding = null;
+    this.stopWalk("cameraTaken");
+    this.easing = clampView(v);
+    this.keepAnimating(4000);
+  }
+
+  glide(speed: Speed) {
+    if (this.options.still) return;
+    const px = Math.hypot(speed.x, speed.y) / metersPerPixel(this.view, this.frame);
+    const slower = Math.min(1, FASTEST_GLIDE_PX / Math.max(px, 1), FASTEST_GLIDE_ZOOM / Math.max(Math.abs(speed.zoom), 1e-6), FASTEST_GLIDE_TURN / Math.max(Math.abs(speed.heading), 1e-6));
+    this.gliding = { x: speed.x * slower, y: speed.y * slower, zoom: speed.zoom * slower, heading: speed.heading * slower };
+    this.keepAnimating(4000);
+  }
+
+  hold() {
+    this.easing = null;
+    this.gliding = null;
+  }
+
+  yieldToScrolling() {
+    this.yieldUntil = performance.now() + SCROLLING_MS;
   }
 
   flyTo(v: View, ms = 900) {
@@ -336,6 +402,7 @@ export class MapEngine {
 
   private startFlight(v: View, ms: number, onArrival?: () => void) {
     const to = clampView(v);
+    this.hold();
     if (this.options.still || ms <= 0 || this.contextLost) {
       this.flight = null;
       this.view = to;
@@ -349,7 +416,7 @@ export class MapEngine {
   }
 
   get aim(): View {
-    return this.flight?.to ?? this.view;
+    return this.flight?.to ?? this.easing ?? this.view;
   }
 
   playWalk(pauseShares: readonly number[], onEnd: (how: WalkEnd) => void) {
@@ -395,6 +462,11 @@ export class MapEngine {
   }
 
   invalidate() {
+    this.mustDraw = true;
+    this.schedule();
+  }
+
+  private schedule() {
     if (!this.raf && !this.contextLost && !this.destroyed && this.visible) this.raf = requestAnimationFrame(this.tick);
   }
 
@@ -405,21 +477,62 @@ export class MapEngine {
 
   private tick = (now: DOMHighResTimeStamp) => {
     this.raf = 0;
-    const frameMs = now - this.lastTick;
+    const { mustDraw } = this;
+    const isMoving = Boolean(this.flight || this.walk || this.easing || this.gliding) || now - this.movedAt < STILL_AFTER_MS;
+    const onlyDecorating = !mustDraw && !isMoving && !(this.route && this.reveal < this.route.length);
+    if (onlyDecorating && now < this.yieldUntil) {
+      this.lastTick = now;
+      return this.schedule();
+    }
+    this.mustDraw = false;
+    const frameMs = this.lastTick ? now - this.lastTick : FIRST_FRAME_MS;
     const seconds = Math.min(0.1, Math.max(0, frameMs / 1000));
-    this.lastTick = now;
-    const animating = now < this.animateUntil && !this.options.still;
+    const canDecorate = this.resolution === 1 || isMoving;
+    const animating = now < this.animateUntil && !this.options.still && canDecorate;
     if (animating || this.walk || this.flight) this.clock += seconds;
     const flying = this.advanceFlight(now);
+    const easing = this.advanceEasing(now, seconds);
+    const gliding = this.advanceGlide(now, seconds);
     const walking = this.advanceWalk(seconds);
     const revealing = this.advanceReveal(now);
+    const goesOn = flying || easing || gliding || walking || revealing || animating || isMoving;
+    this.setResolution(goesOn ? this.resolution : 1);
     this.draw();
     this.options.onFrame({ view: this.view, frame: this.frame, heightScale: this.heightScale, walkAt: this.walk?.at ?? null, pauseIndex: this.pausedAt });
-    if (flying || walking || revealing || animating) {
-      this.invalidate();
-      this.lowerResolutionIfSlow(frameMs);
-    }
+    if (goesOn) {
+      this.lastTick = now;
+      this.schedule();
+      this.lowerResolutionIfSlow(now, frameMs);
+    } else this.lastTick = 0;
   };
+
+  private advanceEasing(now: DOMHighResTimeStamp, seconds: number): boolean {
+    const to = this.easing;
+    if (!to) return false;
+    this.view = approach(this.view, to, 1 - Math.exp(-seconds / EASE_SECONDS));
+    this.movedAt = now;
+    const { view } = this;
+    const pxAway = Math.hypot(to.x - view.x, to.y - view.y) / metersPerPixel(view, this.frame);
+    const isThere = pxAway < 0.3 && Math.abs(Math.log(to.dist / view.dist)) < 1e-3 && Math.abs(shortestTurn(view.heading, to.heading)) < 0.05 && Math.abs(to.tilt - view.tilt) < 0.05;
+    if (isThere) {
+      this.view = to;
+      this.easing = null;
+    }
+    return true;
+  }
+
+  private advanceGlide(now: DOMHighResTimeStamp, seconds: number): boolean {
+    const speed = this.gliding;
+    if (!speed) return false;
+    const left = Math.exp(-seconds / GLIDE_SECONDS);
+    this.view = movedAt(this.view, speed, GLIDE_SECONDS * (1 - left));
+    this.movedAt = now;
+    const slower = { x: speed.x * left, y: speed.y * left, zoom: speed.zoom * left, heading: speed.heading * left };
+    const px = Math.hypot(slower.x, slower.y) / metersPerPixel(this.view, this.frame);
+    const hasStopped = px < SLOWEST_GLIDE_PX && Math.abs(slower.zoom) < 0.02 && Math.abs(slower.heading) < 1;
+    this.gliding = hasStopped ? null : slower;
+    return true;
+  }
 
   private advanceFlight(now: DOMHighResTimeStamp): boolean {
     const f = this.flight;
@@ -476,16 +589,26 @@ export class MapEngine {
     return true;
   }
 
-  private lowerResolutionIfSlow(frameMs: number) {
+  private lowerResolutionIfSlow(now: DOMHighResTimeStamp, frameMs: number) {
     const wasResting = frameMs > 400;
-    if (wasResting) return;
+    if (wasResting || now < this.judgeFrom || this.sharpnessSettled) return;
     this.frameTimes.push(frameMs);
-    if (this.frameTimes.length < 12) return;
-    const median = this.frameTimes.sort((a, b) => a - b)[6];
+    if (this.frameTimes.length < FRAMES_TO_JUDGE) return;
+    const median = this.frameTimes.sort((a, b) => a - b)[FRAMES_TO_JUDGE / 2];
     this.frameTimes = [];
-    if (median > 42 && this.resolution > 0.5 && this.pixelRatio * this.resolution > 1) {
-      this.resolution -= 0.25;
-      this.resize(this.frame, this.pixelRatio);
+    if (median <= SLOW_FRAME_MS) return;
+    const { lowest } = this;
+    if (this.resolution === 1 && lowest.ms) {
+      this.sharpnessSettled = true;
+      if (lowest.ms < median * LEAST_GAIN) this.resolution = lowest.resolution;
+      return;
+    }
+    if (this.resolution === 1) this.msWhenSharp = median;
+    if (this.resolution > 0.5 && this.pixelRatio * this.resolution > 1) this.resolution -= 0.25;
+    else if (median < this.msWhenSharp * LEAST_GAIN) this.sharpnessSettled = true;
+    else {
+      this.lowest = { resolution: this.resolution, ms: median };
+      this.resolution = 1;
     }
   }
 
