@@ -63,6 +63,12 @@ function pinchMode(p: Pinch, now: TwoFingers, flat: boolean): Pinch["mode"] {
   return p.zoomed > PINCH_ZOOM_SLOP || Math.abs(p.turned) > PINCH_TURN_SLOP_DEGREES || Math.abs(p.slidDown) > 26 || movedAside ? "move" : "undecided";
 }
 
+interface SafariTrackpadPinch extends Event {
+  scale: number;
+  clientX: Pixels;
+  clientY: Pixels;
+}
+
 const RIGHT_BUTTON = 2;
 const WHEEL_LINE_PX = 16;
 const MAX_WHEEL_STEP_PX = 60;
@@ -194,6 +200,18 @@ export function attachGestures(el: HTMLElement, host: GestureHost): () => void {
     const trackpadPinch = e.ctrlKey;
     host.onView(zoomAt(host.view(), host.frame(), Math.exp(step * (trackpadPinch ? 0.012 : 0.0035)), x, y));
   };
+  let pinchedTo = 1;
+  const safariPinchStart = (e: Event) => {
+    e.preventDefault();
+    pinchedTo = 1;
+  };
+  const safariPinchChange = (e: Event) => {
+    e.preventDefault();
+    const pinched = e as SafariTrackpadPinch;
+    const isOnTouchscreen = pointers.size > 0;
+    if (!isOnTouchscreen) host.onView(zoomAt(host.view(), host.frame(), pinchedTo / pinched.scale, ...local(pinched)));
+    pinchedTo = pinched.scale;
+  };
   const leave = (e: PointerEvent) => {
     if (e.pointerType === "mouse" && pointers.size === 0) clickedMap = false;
   };
@@ -218,6 +236,8 @@ export function attachGestures(el: HTMLElement, host: GestureHost): () => void {
   el.addEventListener("pointercancel", up);
   el.addEventListener("pointerleave", leave);
   el.addEventListener("wheel", wheel, { passive: false });
+  el.addEventListener("gesturestart", safariPinchStart);
+  el.addEventListener("gesturechange", safariPinchChange);
   el.addEventListener("touchstart", keepPageStill, { passive: false });
   el.addEventListener("touchmove", keepPageStill, { passive: false });
   el.addEventListener("contextmenu", menu);
@@ -229,6 +249,8 @@ export function attachGestures(el: HTMLElement, host: GestureHost): () => void {
     el.removeEventListener("pointercancel", up);
     el.removeEventListener("pointerleave", leave);
     el.removeEventListener("wheel", wheel);
+    el.removeEventListener("gesturestart", safariPinchStart);
+    el.removeEventListener("gesturechange", safariPinchChange);
     el.removeEventListener("touchstart", keepPageStill);
     el.removeEventListener("touchmove", keepPageStill);
     el.removeEventListener("contextmenu", menu);

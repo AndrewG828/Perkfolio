@@ -552,7 +552,7 @@ function touchpad({ fullScreen = false, flat = false } = {}) {
     flat: () => flat,
   };
   attachGestures(el as unknown as HTMLElement, host);
-  type PointerFields = Partial<Pick<PointerEvent & WheelEvent, "pointerType" | "pointerId" | "button" | "buttons" | "ctrlKey" | "metaKey" | "deltaY">>;
+  type PointerFields = Partial<Pick<PointerEvent & WheelEvent, "pointerType" | "pointerId" | "button" | "buttons" | "ctrlKey" | "metaKey" | "deltaY"> & { scale: number }>;
   const mouse = { pointerId: 1, pointerType: "mouse", button: 0, buttons: 1, target: map, cancelable: true, deltaMode: 0, DOM_DELTA_LINE: 1 };
   const send = (type: string, x: number, y: number, o: PointerFields & { target?: unknown; touches?: unknown[] } = {}) => {
     let stopped = false;
@@ -622,6 +622,25 @@ test("the right button, or Ctrl, turns and tilts the map where it stands; flat, 
     assert.deepEqual([moved.heading, moved.tilt], [above.heading, above.tilt]);
     assert.ok(moved.x !== above.x);
   }
+});
+
+test("a trackpad pinch in Safari zooms the map under the pointer, and fingers on a touchscreen don't count twice", () => {
+  const pinch = ({ send }: ReturnType<typeof touchpad>, scales: number[]) => {
+    assert.ok(send("gesturestart", 400, 260, { scale: 1 }), "the page doesn't zoom");
+    for (const scale of scales) assert.ok(send("gesturechange", 400, 260, { scale }));
+  };
+  const trackpad = touchpad();
+  const underPointer = groundAt(trackpad.now(), wide, 400, 260)!;
+  pinch(trackpad, [1.2, 1.6, 2]);
+  assert.ok(Math.abs(trackpad.now().dist / above.dist - 0.5) < 1e-9, "twice as close");
+  const [x, y] = groundAt(trackpad.now(), wide, 400, 260)!;
+  assert.ok(Math.hypot(x - underPointer[0], y - underPointer[1]) < 0.01, "around the pointer");
+  pinch(trackpad, [0.8, 0.5]);
+  assert.ok(Math.abs(trackpad.now().dist / above.dist - 1) < 1e-9, "and back");
+  const screen = touchpad();
+  for (const pointerId of [1, 2]) screen.send("pointerdown", 300 + 60 * pointerId, 260, { pointerType: "touch", pointerId });
+  pinch(screen, [1.2, 2]);
+  assert.deepEqual(screen.calls, []);
 });
 
 test("the wheel scrolls the page past the map until it's clicked, but zooms with Ctrl or ⌘ and in full screen", () => {

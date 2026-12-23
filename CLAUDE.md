@@ -232,9 +232,10 @@ The repository's upsert only writes if the stored version equals `base`; the new
   without WebGL2 or when the 3D code doesn't load. The way runs from the gate, the exact spot, or the middle of the
   terminal (`zoneMiddle`) to the chosen lounge. Every lounge whose spot
   you can see (not off the map or under a card) has a pin, clear of the line, You, the controls and the other pins, and its
-  name where there's room. The wheel scrolls the page until the map is clicked (or with Ctrl/⌘); on a
-  touchscreen two fingers move the map and one scrolls the page, except in full screen. Until the map is here, the list
-  shows placeholders, for four seconds at most (`PATIENCE_MS`), then our own estimates.
+  name where there's room. The wheel scrolls the page until the map is clicked (or with Ctrl/⌘), and a trackpad pinch
+  zooms the map (Safari has its own events for it: `gesturechange`); on a touchscreen two fingers move the map and one
+  scrolls the page, except in full screen. Until the map is here, the list shows placeholders, for four seconds at most
+  (`PATIENCE_MS`), then our own estimates.
 - **Map files:** each airport has two: its map (outlines, gates, runways: what routes are found on) and its scene
   (aprons, jet bridges, nearby buildings, parked planes for scale, and water out to 10 km, each area with its islands
   after its outline: scenery the map works without). List a new map in `shared/data/airport-map-files.ts` (a test
