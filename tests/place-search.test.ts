@@ -761,7 +761,9 @@ test("at every airport, gates are found in the words people use, by security or 
           const isIt = (p: PlaceMatch) => p.kind === "gate" && p.zone === z.id && p.title === `Gate ${gate}`;
           const texts = [`gate ${gate}`, `Gate ${prefix}-${n}.`, `gate ${gate} by security`, `just before gate ${gate}`, `my gate is ${gate}`, `I am at gate ${gate}, waiting to board`];
           texts.push(`UA 123 gate ${gate}`, `delta 456 gate ${gate}`, `2 people at gate ${gate}`, `1h layover, gate ${gate}`);
-          if (prefix) texts.push(gate, `${gate} by security`, `terminal ${gate}`, `concourse ${gate}`, `gate ${prefix.toLowerCase()} ${n}`, `gate ${n}${prefix}`);
+          const isAlsoATerminal = prefix === "T" && nav.zones.some((o) => [o.name, ...(o.aliases ?? [])].includes(`Terminal ${n}`));
+          if (prefix && !isAlsoATerminal) texts.push(gate, `${gate} by security`);
+          if (prefix) texts.push(`terminal ${gate}`, `concourse ${gate}`, `gate ${prefix.toLowerCase()} ${n}`, `gate ${n}${prefix}`);
           wrong.push(...texts.map((text) => misplaced(code, text, isIt)));
           if (!findPlaces(nav, gate, loungesAt(code)).some(isIt)) wrong.push(`${code} "${gate}" doesn't offer the gate in ${z.name}`);
         }
@@ -786,4 +788,11 @@ test("at every airport, before security is before security", () => {
       for (const text of [`before security at ${name}`, `${name} not through security yet`, `haven't cleared security at ${name}`, `check-in ${name}`])
         wrong.push(misplaced(code, text, (p) => p.kind === "landside"));
   assert.deepEqual(wrong.filter(Boolean), []);
+});
+
+test("in Beijing and Shanghai, gates and terminals are found the way signs and boarding passes give them", () => {
+  check("PEK", { "gate 5": "5", "gate 33": "33", A05: "A5", C28: "C28", E19: "E19", "Terminal 3": ["@3C", "@3D", "@3E"], "west satellite": "@2W" });
+  check("PKX", { "gate B36": "B36", E36: "E36", "gate C46": "C46", "international departures": "@I" });
+  check("PVG", { "gate 15": "15", C73: "C73", D73: "D73", H101: "H101", G137: "G137", H190: "H190", G170: "G170" });
+  check("SHA", { "gate 26": "26", "gate T10": "T10", "gate T2": "T2", T2: "@2", T1: ["@1I", "@1D"], "T1 by security": ["landside:1I", "landside:1D"] });
 });
