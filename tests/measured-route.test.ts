@@ -363,6 +363,25 @@ test("a spot two gate areas share could be in either, and the way starts there w
   }
 });
 
+test("where two areas share a floor plan, each has its own gate at a stand, and only its own", () => {
+  const found: [string, string, string[]][] = [
+    ["YYZ", "A15", ["3A A15", "3BC -"]],
+    ["YYZ", "D53", ["1D D53", "1F F53"]],
+    ["YYZ", "E72", ["1E E72", "1F -"]],
+    ["FRA", "B13", ["B B13", "BN -"]],
+    ["FRA", "B20", ["B B19", "BN B20"]],
+    ["FRA", "A50", ["A A50", "Z Z50"]],
+    ["AMS", "H1", ["H H1", "M M1"]],
+    ["AMS", "D44", ["D D44", "DS D74"]],
+    ["DEL", "27", ["3D 27", "3I 27"]],
+  ];
+  for (const [code, gate, areas] of found) {
+    const { x, y } = mapOf(code).gates.find((g) => g.ref.split("/").includes(gate))!;
+    const place = placeAt(mapOf(code), airportNav[code], [x, y])!;
+    assert.deepEqual([place, ...place.orIn].map((a) => `${a.zone} ${a.gate?.label ?? "-"}`).sort(), areas, `${code} ${gate}`);
+  }
+});
+
 test("only typed a terminal: the line starts in the middle of it, on its own floor", () => {
   for (const code of Object.keys(airportNav)) {
     const [data, nav] = [mapOf(code), airportNav[code]];

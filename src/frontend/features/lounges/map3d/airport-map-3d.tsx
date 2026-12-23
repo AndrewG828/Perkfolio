@@ -557,6 +557,8 @@ export default function AirportMap3D(given: AirportMap3DProps) {
   const canPlay = Boolean(selected && geo?.segments.length) && !tooShortToPlay;
   const refitLabel = target ? "Show the whole way" : "Show the whole airport";
   const control = "grid h-10 w-10 place-items-center bg-white text-navy hover:bg-sky focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-brand";
+  const tappedGate = popup?.spots[0].gate?.label;
+  const sharedGate = popup && popup.spots.length > 1 && popup.spots.every((s) => s.gate?.label === tappedGate) ? tappedGate : undefined;
   const arrow = "grid h-9 w-9 shrink-0 cursor-pointer place-items-center text-navy hover:bg-sky focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-brand disabled:opacity-40";
 
   return (
@@ -622,8 +624,8 @@ export default function AirportMap3D(given: AirportMap3DProps) {
         {popup && (
           <>
             <span ref={popupDot} className="pointer-events-none invisible absolute -top-1.5 -left-1.5 z-[945] h-3 w-3 rounded-full border-2 border-white bg-navy shadow" aria-hidden />
-            <div ref={popupEl} className="invisible absolute top-0 left-0 z-[950] max-w-[min(300px,80%)] rounded-lg bg-white shadow-[var(--shadow-lift)]">
-              {popup.spots.length > 1 && <p className="px-3.5 pt-2.5 pb-0.5 text-[13px] leading-snug text-ink-2">I&apos;m here:</p>}
+            <div ref={popupEl} className="invisible absolute top-0 left-0 z-[950] max-w-[min(300px,84%)] rounded-lg bg-white shadow-[var(--shadow-lift)]">
+              {popup.spots.length > 1 && <p className="px-3.5 pt-2.5 pb-0.5 text-[13px] leading-snug text-ink-2">{sharedGate ? `I'm at gate ${sharedGate}:` : "I'm here:"}</p>}
               {popup.spots.map((spot) => (
                 <button
                   key={spot.zone}
@@ -634,9 +636,10 @@ export default function AirportMap3D(given: AirportMap3DProps) {
                     setPopup(null);
                   }}
                 >
-                  <Navigation className="h-4 w-4 shrink-0" aria-hidden /> <span className="truncate">
+                  <Navigation className="h-4 w-4 shrink-0" aria-hidden />
+                  <span className="text-left leading-tight">
                     {popup.spots.length === 1 && "I'm here: "}
-                    {spot.gate ? `Gate ${spot.gate.label}` : zoneName(nav, spot.zone)}
+                    {spot.gate && !sharedGate ? `Gate ${spot.gate.label}` : zoneName(nav, spot.zone)}
                   </span>
                 </button>
               ))}
