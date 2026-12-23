@@ -44,6 +44,7 @@ export interface NavLink {
 export interface LandsideWay {
   how: string;
   minutes: number;
+  ownCheckpointOnly?: true;
 }
 
 export interface AirportNav {
@@ -1075,8 +1076,8 @@ export const airportNav: Record<string, AirportNav> = {
       how: "Free Skytrain between Terminals 1, 2 and 3, before immigration",
       minutes: 12,
       exceptFor: [
-        { zone: "4", how: "Free shuttle bus between Terminal 4 and the other terminals, before immigration", minutes: 15 },
-        { zone: "J", how: "Walk over the link bridge from the departure hall", minutes: 8 },
+        { zone: "4", how: "Free shuttle bus between Terminal 4 and the other terminals, before immigration", minutes: 15, ownCheckpointOnly: true },
+        { zone: "J", how: "Walk over the link bridge between Jewel and the departure hall", minutes: 8 },
       ],
     },
     note: "In Terminals 1, 2 and 3 security is at your gate, so leave the lounge early enough to clear it there. Most lounges in those terminals only take their passengers, and Terminal 4's only takes Terminal 4's.",

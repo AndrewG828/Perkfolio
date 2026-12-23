@@ -151,7 +151,7 @@ test("a public building joined to a terminal (Singapore's Jewel) is before secur
     const { kind, by, text } = routeTo(nav, { kind: "landside", zone }, lounge("SIN", "pp-sin-changi-lounge-jewel"))!.steps[0];
     return [kind, by, text];
   };
-  assert.deepEqual(wayOver("3A"), ["landside", "walk", "Go to Jewel: walk over the link bridge from the departure hall"]);
+  assert.deepEqual(wayOver("3A"), ["landside", "walk", "Go to Jewel: walk over the link bridge between Jewel and the departure hall"]);
   assert.deepEqual(wayOver("4"), ["landside", "bus", "Go to Jewel: free shuttle bus between Terminal 4 and the other terminals, before immigration"]);
   assert.equal(routeTo(nav, jewel, lounge("SIN", "plaza-premium-sin-t4"))!.offLimits, "lounges", "Terminal 4's lounge is for its own passengers");
   const typed = resolveOrigin(nav, "@J");

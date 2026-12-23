@@ -320,6 +320,7 @@ const FACING_UNCLEAR_METERS = 3;
 const LOOK_AHEAD_METERS = 30;
 const SOON_AFTER_THE_GATE_METERS = 120;
 const RIGHT_BY_METERS = 15;
+const END_OF_AN_ARM_METERS = 30;
 
 const from = (a: Pt, b: Pt): Pt => [b[0] - a[0], b[1] - a[1]];
 
@@ -343,7 +344,8 @@ function turnOutOfGate(grid: WalkGrid | null, gate: Pt, way: readonly Pt[], mete
   if (turn !== "straight" || !grid) return turn;
   const { intoTheRoom, offItsWall } = facingsOutOf(grid, gate);
   if (!intoTheRoom || turnFor(intoTheRoom, leaving) === "straight") return "straight";
-  return offItsWall && turnFor(offItsWall, leaving);
+  const isAtTheEndOfAnArm = distance(gate, start) > END_OF_AN_ARM_METERS;
+  return isAtTheEndOfAnArm || !offItsWall ? null : turnFor(offItsWall, leaving);
 }
 
 function sayTurn(data: AirportMapData, nav: AirportNav, geo: RouteGeometry, zone: string, gate: string, step: TimedStep): TimedStep {
@@ -374,7 +376,7 @@ function inWholeMinutes(steps: readonly TimedStep[], total: number): MapStep[] {
 }
 
 export function rankMeasured(measured: readonly MeasuredRoute[]): MeasuredRoute[] {
-  return measured.filter((m) => !m.route.offLimits).sort((a, b) => rankingTier(a.route) - rankingTier(b.route) || a.exactMinutes - b.exactMinutes);
+  return measured.filter((m) => !m.route.offLimits).sort((a, b) => rankingTier(a.route) - rankingTier(b.route) || a.exactMinutes + a.route.minutesBack - b.exactMinutes - b.route.minutesBack);
 }
 
 export function formatWalk(meters: number, miles: boolean): string {
