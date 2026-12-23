@@ -105,16 +105,23 @@ function Entry({ way }: { way: LoungeWay }) {
   );
 }
 
+function securityNote({ clears, clearsAfter, leaves, lounge }: LoungeWay) {
+  if (clears) return `incl. ${clears}`;
+  const itIsBefore = leaves ?? clearsAfter;
+  if (!itIsBefore) return null;
+  if (lounge.beforeSecurity === "likely") return `likely before ${itIsBefore}`;
+  return leaves ? `before ${leaves}` : `${clearsAfter} after`;
+}
+
 function Time({ way, timesPending, miles }: { way: LoungeWay; timesPending: boolean; miles: boolean }) {
   if (way.minutes === null) return null;
   if (timesPending) return <span className="mt-1 h-4 w-12 shrink-0 animate-pulse rounded bg-line" aria-hidden />;
+  const note = securityNote(way);
   return (
     <span className="shrink-0 text-right">
       <span className="block text-base leading-tight font-bold text-navy tabular-nums">{way.minutes} min</span>
       {way.meters !== null && way.meters > 0 && <span className="block text-xs text-ink-2 tabular-nums">{formatWalk(way.meters, miles)}</span>}
-      {way.clears && <span className="block text-xs font-medium text-warn">incl. {way.clears}</span>}
-      {way.clearsAfter && <span className="block text-xs font-medium text-warn">{way.clearsAfter} after</span>}
-      {way.leaves && <span className="block text-xs font-medium text-warn">{way.lounge.beforeSecurity === "likely" ? "likely " : ""}before {way.leaves}</span>}
+      {note && <span className="block text-xs font-medium text-warn">{note}</span>}
     </span>
   );
 }
