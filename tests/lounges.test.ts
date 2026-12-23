@@ -27,10 +27,10 @@ test("gates are parsed from locations and lounges sort by gate", () => {
   assert.deepEqual(e.lounges.map(gateOf).slice(0, 2), ["E11", "E15"]);
   assert.equal(gateOf({ ...e.lounges[0], location: "Mezzanine level near gate 64" }), "64");
   assert.equal(gateOf({ ...e.lounges[0], location: "After security" }), null);
-  assert.equal(gateOf({ ...e.lounges[0], location: "One level up on the way to gates 13–22" }), null);
+  assert.equal(gateOf({ ...e.lounges[0], location: "One level up on the way to gates 13–22" }), null, "on the way to some gates isn't by the first of them");
   assert.equal(gateOf({ ...e.lounges[0], location: "Near gates D11-D18" }), null);
   assert.equal(gateOf({ ...e.lounges[0], location: "On the way to gates 13–22, near gate 9" }), "9");
-  assert.equal(gateOf({ ...e.lounges[0], location: "Between gates A2 and A3" }), "A2");
+  assert.equal(gateOf({ ...e.lounges[0], location: "Between gates A2 and A3" }), "A2", "but between two gates is");
 });
 
 test("access follows the card's lounge networks", () => {
@@ -92,11 +92,11 @@ test("a lounge that only takes some flights says so, and is on their side of pas
 test("a lounge for certain gates' flights, or before security, says so in its own words", () => {
   for (const l of lounges) {
     const nav = airportNav[l.airportCode];
-    if (l.flightsFrom) {
-      for (const id of l.flightsFrom) assert.ok(nav.zones.some((z) => z.id === id), `${l.id}: there's no ${id} at ${l.airportCode}`);
+    if (l.flightsFromZones) {
+      for (const id of l.flightsFromZones) assert.ok(nav.zones.some((z) => z.id === id), `${l.id}: there's no ${id} at ${l.airportCode}`);
       assert.match(l.notes ?? "", /\bonly for\b/i, l.id);
       const zone = zoneForLounge(nav, l)!;
-      assert.ok(l.flightsFrom.includes(zone.landsideOf ?? zone.id), `${l.id} doesn't take flights from where it is`);
+      assert.ok(l.flightsFromZones.includes(zone.landsideOf ?? zone.id), `${l.id} doesn't take flights from where it is`);
     }
     assert.equal(/\bbefore (?:security|immigration)\b/i.test(l.location ?? ""), l.beforeSecurity === true, `${l.id}: "${l.location}"`);
     assert.equal(/Sources disagree/.test(l.notes ?? ""), l.beforeSecurity === "likely", l.id);

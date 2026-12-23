@@ -3,7 +3,7 @@ import type { AirportNav, NavZone } from "@/shared/data/airport-nav";
 import { gateName, gatesNamed, refCovers } from "./gate-refs";
 import { gateOf, loungesAt } from "./lounge-directory";
 import { projector } from "./osm-airport";
-import { linkKey, parseGate, routeTo, sharesHall, WALK_PACE, zoneForLounge, type Origin, type ParsedGate, type Route } from "./wayfinding";
+import { linkKey, parseGate, routeTo, sharePublicHall, WALK_METERS_PER_MINUTE, zoneForLounge, type Origin, type ParsedGate, type Route } from "./wayfinding";
 import {
   cellAt,
   cellCenter,
@@ -675,7 +675,7 @@ function* buildIndex(data: AirportMapData, nav: AirportNav): Generator<void, Zon
     walkways: new Map(
       nav.links.flatMap((l) => {
         const [a, b] = [byId.get(l.a), byId.get(l.b)];
-        return l.mode === "walk" && l.via && a !== undefined && b !== undefined ? [[pairKey(a, b), Math.max(MAX_CONNECTOR, l.minutes * WALK_PACE)] as const] : [];
+        return l.mode === "walk" && l.via && a !== undefined && b !== undefined ? [[pairKey(a, b), Math.max(MAX_CONNECTOR, l.minutes * WALK_METERS_PER_MINUTE)] as const] : [];
       }),
     ),
     comps,
@@ -1990,7 +1990,7 @@ function walkableRoute(ix: ZoneIndex, data: AirportMapData, nav: AirportNav, ori
     const k2 = runEnd(k);
     const to = firstWaypoint(ix, zs.slice(k, k2 + 1)) ?? (k2 === n - 1 ? end : ix.zones[zs[k2]].anchor!);
     let line = pts;
-    const hall = mode === "landside" && sharesHall(nav, route.zones[j], route.zones[k]) ? indoorTrip(ix, zs[j], zs[k], from, to) : null;
+    const hall = mode === "landside" && sharePublicHall(nav, route.zones[j], route.zones[k]) ? indoorTrip(ix, zs[j], zs[k], from, to) : null;
     if (hall) line = hall;
     else if (mode === "train") {
       // Trains are straight hops between stations and stop only there: of a zone's several stations (DFW's), the ones

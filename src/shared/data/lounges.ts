@@ -9,6 +9,7 @@ import type { Airport, Lounge, LoungeNetwork } from "./types";
  */
 
 const PP_NOTE = "Also accessible via Priority Pass";
+const SIN_TERMINALS_1_TO_3 = ["1C", "1D", "2E", "2F", "3A", "3B"];
 
 function lounge(
   id: string,
@@ -421,7 +422,7 @@ export const lounges: Lounge[] = [
   {
     ...lounge("plaza-premium-sin-t4", "Blossom – SATS & Plaza Premium Lounge", "plaza-premium", "SIN", "Terminal 4", "Mezzanine level after security, next to the Cathay Pacific Lounge", `${PP_NOTE}. Only for flights from Terminal 4; open 24 hours`),
     spot: [1.33965, 103.98468],
-    flightsFrom: ["4"],
+    flightsFromZones: ["4"],
   },
   closedLounge(
     lounge("plaza-premium-yyz-t1-intl", "Plaza Premium Lounge (International)", "plaza-premium", "YYZ", "Terminal 1", "Level 3, opposite gate E77", "Closed since Dec 27, 2025, with no reopening date. The airport sends its guests to the domestic lounge near gate D20"),
@@ -442,15 +443,15 @@ export const lounges: Lounge[] = [
   },
   lounge("pp-cun-mera-t3", "Mera Business Lounge", "plaza-premium", "CUN", "Terminal 3", "Upper floor, near gate C17", "Open 6:30am–8pm; 2-hour maximum stay"),
   lounge("plaza-premium-cun-mera-vip-t3", "VIP Lounge by MERA Roof", "plaza-premium", "CUN", "Terminal 3", "International departures, level 1: left past duty free, just before the food court", "Open 5:30am–9pm"),
-  lounge("plaza-premium-cun-mera-t4-national", "Mera Business Lounge (National)", "plaza-premium", "CUN", "Terminal 4", "Ground floor, after security", "Open 6am–9:30pm; 2-hour maximum stay"),
-  lounge("plaza-premium-cun-mera-t4-international", "Mera Business Lounge (International)", "plaza-premium", "CUN", "Terminal 4", "International departures, after security", "Open 6am–9:30pm; 2-hour maximum stay"),
+  lounge("plaza-premium-cun-mera-t4-national", "Mera Business Lounge (National)", "plaza-premium", "CUN", "Terminal 4", "Ground floor, after security", "Only for domestic flights. Open 6am–9:30pm; 2-hour maximum stay"),
+  lounge("plaza-premium-cun-mera-t4-international", "Mera Business Lounge (International)", "plaza-premium", "CUN", "Terminal 4", "International departures, after security", "Only for international flights. Open 6am–9:30pm; 2-hour maximum stay"),
 
   // ---------------------------------------------------------------------------
   // Escape Lounges (US)
   // ---------------------------------------------------------------------------
   {
     ...lounge("escape-msp-t1", "Escape Lounge – The Centurion Studio Partner", "escape", "MSP", "Terminal 1", "Mezzanine level, above the entrance to Concourse E", `${PP_NOTE}, but you may have to book ahead (for a fee). Only for flights from Terminal 1`),
-    flightsFrom: ["A", "B", "C", "D", "Mall", "E", "F", "G"],
+    flightsFromZones: ["A", "B", "C", "D", "Mall", "E", "F", "G"],
   },
   lounge("escape-phx-t3", "Escape Lounge", "escape", "PHX", "Terminal 3", "Level 4, airside between the E and F gates", PP_NOTE),
   lounge("escape-phx-t4", "Escape Lounge – The Centurion Studio Partner", "escape", "PHX", "Terminal 4", "Concourse B, level 3, across from gate B22", "Shares its entrance with The Centurion Lounge. Not in Priority Pass"),
@@ -466,7 +467,7 @@ export const lounges: Lounge[] = [
   {
     ...lounge("airspace-san-t2", "Aspire Lounge", "airspace", "SAN", "Terminal 2", "Between Terminal 2 East security and the bridge to Terminal 2 West", `${PP_NOTE}. Only for flights from Terminal 2`),
     spot: [32.73219, -117.20147],
-    flightsFrom: ["2E", "2W"],
+    flightsFromZones: ["2E", "2W"],
   },
 
   // ---------------------------------------------------------------------------
@@ -484,7 +485,7 @@ export const lounges: Lounge[] = [
   lounge("pp-bos-air-france-e", "Air France Lounge", "priority-pass", "BOS", "Terminal E", "Near gate E4, up the lounge elevator or stairs", "Priority Pass only 8am–1:30pm; may turn people away when full"),
   {
     ...lounge("pp-bos-the-lounge-c", "The Lounge", "priority-pass", "BOS", "Terminal C", "Concourse level, across from gate C19", "Only for flights from Terminal C, but not from gates C40–C42. May turn people away when full, mostly 2:30–8pm"),
-    flightsFrom: ["C"],
+    flightsFromZones: ["C"],
   },
   lounge("pp-bwi-the-club-d", "The Club BWI", "priority-pass", "BWI", "Concourse D", "Near gate D10"),
   {
@@ -505,21 +506,21 @@ export const lounges: Lounge[] = [
   lounge("pp-jfk-air-france-t1", "Air France Lounge", "priority-pass", "JFK", "Terminal 1", "Level 3, near gate 1", "Terminal 1 airlines are moving to the New Terminal One; verify status"),
   {
     ...lounge("pp-jfk-primeclass-t1", "Primeclass Lounge", "priority-pass", "JFK", "Terminal 1", "Near gate 9, one floor below the concourse", "Only for flights from Terminal 1"),
-    flightsFrom: ["1"],
+    flightsFromZones: ["1"],
   },
   {
     ...lounge("pp-jfk-air-india-t4", "Air India Maharaja Lounge", "priority-pass", "JFK", "Terminal 4, Concourse A", "Level 4, near gate A5, beside the Emirates Lounge", "Only for flights from Terminal 4. Was closed for renovation in 2026; check that it's open before you go"),
-    flightsFrom: ["4A", "4", "4B"],
+    flightsFromZones: ["4A", "4", "4B"],
   },
   lounge("pp-jfk-virgin-atlantic-t4", "Virgin Atlantic Clubhouse", "priority-pass", "JFK", "Terminal 4, Concourse A", "Above gates A4 and A5", "Priority Pass only 5am–1:30pm; may turn people away when full"),
   {
     ...lounge("pp-jfk-turkish-t1", "Turkish Airlines Lounge", "priority-pass", "JFK", "Terminal 1", "Between gates 2 and 3", "Open 9am–midnight. Only for flights from Terminal 1"),
-    flightsFrom: ["1"],
+    flightsFromZones: ["1"],
   },
   {
     ...lounge("pp-jfk-vip-one-t1", "VIP ONE Lounge", "priority-pass", "JFK", "Terminal 1", "Departures level, before security: behind check-in counters E and F, next to the checkpoint", "Only for international flights from Terminal 1. Comes with a fast lane through security"),
     beforeSecurity: true,
-    flightsFrom: ["1"],
+    flightsFromZones: ["1"],
   },
   lounge("pp-jfk-minute-suites-t4", "Minute Suites", "priority-pass", "JFK", "Terminal 4, Concourse B", "Near gate B39", "Private suites; 1 hour via Priority Pass"),
   lounge("pp-jfk-minute-suites-t8", "Minute Suites", "priority-pass", "JFK", "Terminal 8", "Concourse C, near gate 36", "Private suites; 1 hour via Priority Pass"),
@@ -636,17 +637,17 @@ export const lounges: Lounge[] = [
   {
     ...lounge("pp-sin-sats-premier-t1", "SATS Premier Lounge", "priority-pass", "SIN", "Terminal 1", "Level 3, next to the Qantas business lounge: turn left after immigration, then take the first escalator up", "Only for flights from Terminals 1–3"),
     spot: [1.36183, 103.98975],
-    flightsFrom: ["1C", "1D", "2E", "2F", "3A", "3B"],
+    flightsFromZones: SIN_TERMINALS_1_TO_3,
   },
   {
     ...lounge("pp-sin-marhaba-t1", "Marhaba Lounge", "priority-pass", "SIN", "Terminal 1, D gates", "Level 3, next to the Qantas First Lounge: turn right after immigration, then take the first escalator up", "Only for flights from Terminals 1–3, not for connecting passengers. 3-hour maximum stay"),
     spot: [1.36237, 103.99079],
-    flightsFrom: ["1C", "1D", "2E", "2F", "3A", "3B"],
+    flightsFromZones: SIN_TERMINALS_1_TO_3,
   },
   {
     ...lounge("pp-sin-sats-premier-t3", "SATS Premier Lounge", "priority-pass", "SIN", "Terminal 3", "Level 3, next to the KrisFlyer Gold Lounge: turn left after immigration, then take the first escalator up", "Only for flights from Terminals 1–3. 3-hour maximum stay"),
     spot: [1.35544, 103.98559],
-    flightsFrom: ["1C", "1D", "2E", "2F", "3A", "3B"],
+    flightsFromZones: SIN_TERMINALS_1_TO_3,
   },
   {
     ...lounge("pp-sin-changi-lounge-jewel", "Changi Lounge", "priority-pass", "SIN", "Jewel", "Level 1, before immigration: near Lift Lobby E, opposite the early check-in counters", "One hot meal and one beer included. Open 6am–10pm; 3-hour maximum stay"),
@@ -656,22 +657,22 @@ export const lounges: Lounge[] = [
   {
     ...lounge("pp-sin-sats-premier-t2", "SATS Premier Lounge", "priority-pass", "SIN", "Terminal 2", "Level 3: left after immigration, then up the escalator opposite Charles & Keith", "Only for flights from Terminals 1–3"),
     spot: [1.3556, 103.98886],
-    flightsFrom: ["1C", "1D", "2E", "2F", "3A", "3B"],
+    flightsFromZones: SIN_TERMINALS_1_TO_3,
   },
   {
     ...lounge("pp-sin-ambassador-t2", "Ambassador Transit Lounge", "priority-pass", "SIN", "Terminal 2, F gates", "Level 3, by the Sunflower Garden: right after immigration, then up the escalator behind UOB Gold", "Only for flights from Terminals 1–3. 3-hour maximum stay"),
     spot: [1.35417, 103.98931],
-    flightsFrom: ["1C", "1D", "2E", "2F", "3A", "3B"],
+    flightsFromZones: SIN_TERMINALS_1_TO_3,
   },
   {
     ...lounge("pp-sin-ambassador-t3", "Ambassador Transit Lounge", "priority-pass", "SIN", "Terminal 3", "Level 3, next to the movie theater: right after immigration, then up the escalator just before gate B1", "Only for flights from Terminals 1–3"),
     spot: [1.35801, 103.98647],
-    flightsFrom: ["1C", "1D", "2E", "2F", "3A", "3B"],
+    flightsFromZones: SIN_TERMINALS_1_TO_3,
   },
   {
     ...lounge("pp-sin-marhaba-t3", "Marhaba Lounge", "priority-pass", "SIN", "Terminal 3, B gates", "Level 3, opposite the Singapore Food Street, after immigration", "Only for flights from Terminals 1–3. Half of it is closed for renovation; 3-hour maximum stay"),
     spot: [1.35699, 103.98605],
-    flightsFrom: ["1C", "1D", "2E", "2F", "3A", "3B"],
+    flightsFromZones: SIN_TERMINALS_1_TO_3,
   },
   lounge("pp-mex-grand-lounge-elite-t1", "The Grand Lounge Elite", "priority-pass", "MEX", "Terminal 1", "International departures, near gate 19, down the escalators in waiting area H"),
   lounge("pp-mex-celeste-t1", "Celeste Lounge", "priority-pass", "MEX", "Terminal 1", "International departures, near gate 19: past duty free, down the escalators to waiting area H, on the left", "Open 3–11pm; 3-hour maximum stay"),
@@ -685,7 +686,7 @@ export const lounges: Lounge[] = [
   {
     ...lounge("pp-cdg-yotelair-t2e", "YotelAir", "priority-pass", "CDG", "Terminal 2E, L gates", "By the L gates, past passport control but before the gates' security check: follow the signs for Instant Paris/YOTEL", "Only for flights leaving the Schengen area from Terminal 2E. It's outside the gates' security check, so allow time to clear that again; from the K and M gates, take the shuttle train. Stays of up to 3 hours, with showers"),
     spot: [49.00613, 2.58483],
-    flightsFrom: ["2EK", "2EL", "2EM"],
+    flightsFromZones: ["2EK", "2EL", "2EM"],
   },
   lounge("pp-hnl-premier-club", "Premier Club", "priority-pass", "HNL", "Terminal 1", "Level 2, near gate A18", "Hawaiian Airlines' lounge; Priority Pass members can come in up to 3 hours before departure, when there's room"),
   lounge("pp-hnl-iass", "IASS Hawaii Lounge", "priority-pass", "HNL", "Terminal 2", "Ground level of the Garden Court, down the stairs or elevator from the Central Concourse", "Drinks only, no food"),
@@ -704,21 +705,25 @@ export const lounges: Lounge[] = [
     ...lounge("pp-cun-the-lounge-t2", "The Lounge Cancún", "priority-pass", "CUN", "Terminal 2", "2nd floor: left after security, up the escalator and past duty free", "4-hour maximum stay"),
     spot: [21.03942, -86.8748],
   },
-  lounge("pp-cun-the-lounge-t3", "The Lounge", "priority-pass", "CUN", "Terminal 3", "Right from the main door, at the end of the hallway", "Only for international flights from Terminal 3. 4-hour maximum stay"),
+  {
+    ...lounge("pp-cun-the-lounge-t3", "The Lounge", "priority-pass", "CUN", "Terminal 3", "Before security: right from the main door, at the end of the hallway", "Only for international flights from Terminal 3. 4-hour maximum stay"),
+    beforeSecurity: true,
+    flightsFromZones: ["3"],
+  },
   lounge("pp-cun-the-lounge-t4", "The Lounge with Air Transat", "priority-pass", "CUN", "Terminal 4", "Ground level: left at gate G54, then down the elevator or stairs", "4-hour maximum stay"),
   {
     ...lounge("pp-mty-oma-a", "OMA Premium Lounge", "priority-pass", "MTY", "Terminal A", "Near gate 12: up the escalator after security, right, then down another escalator", "Only for flights from Terminal A. 3-hour maximum stay"),
     spot: [25.77878, -100.11442],
-    flightsFrom: ["A"],
+    flightsFromZones: ["A"],
   },
   {
     ...lounge("pp-mty-oma-b", "OMA Premium Lounge", "priority-pass", "MTY", "Terminal B", "After security, a short way to the left, opposite the stairs to the 2nd floor", "Only for flights from Terminal B. 3-hour maximum stay"),
-    flightsFrom: ["B"],
+    flightsFromZones: ["B"],
   },
   {
     ...lounge("pp-mty-oma-c", "OMA Premium Lounge", "priority-pass", "MTY", "Terminal C", "To the right after security, in the boarding area", "Only for domestic flights from Terminal C. 3-hour maximum stay"),
     spot: [25.7799, -100.11928],
-    flightsFrom: ["C"],
+    flightsFromZones: ["C"],
   },
   lounge("pp-eze-ezeiza", "Ezeiza Lounge", "priority-pass", "EZE", "Terminal B", "Level 2, near gate 23, past passport control", "Only for international flights. 3-hour maximum stay; may turn people away when full"),
   lounge("pp-eze-star-alliance", "Star Alliance Lounge", "priority-pass", "EZE", "Terminal B", "Level 2, opposite gate 9, past passport control", "3 guests at most; 3-hour maximum stay. May turn people away when full"),
@@ -729,7 +734,7 @@ export const lounges: Lounge[] = [
   {
     ...lounge("pp-arn-pearl-t2", "Pearl Lounge", "priority-pass", "ARN", "Terminal 2", "After security, left past the tax-free shop and up the first (green) staircase", "Only for flights from Terminal 2. 3-hour maximum stay; no shorts"),
     spot: [59.64414, 17.92887],
-    flightsFrom: ["2"],
+    flightsFromZones: ["2"],
   },
   lounge("pp-hkg-kyra-23", "Kyra Lounge", "priority-pass", "HKG", "Terminal 1", "Level 6, near gate 23", "Last entry 11:30pm; 3-hour maximum stay"),
   lounge("pp-hkg-kyra-40", "Kyra Lounge", "priority-pass", "HKG", "Terminal 1", "Level 7, near gate 40", "3-hour maximum stay"),
@@ -767,7 +772,7 @@ export const lounges: Lounge[] = [
   {
     ...lounge("pp-bom-aviserv-west-t2", "Aviserv Lounge (West)", "priority-pass", "BOM", "Terminal 2", "Level 2 (arrivals), before security: left after customs, next to exit gate A", "Only for flights from Terminal 2. Open 24 hours; 3-hour maximum stay"),
     beforeSecurity: true,
-    flightsFrom: ["2D", "2I"],
+    flightsFromZones: ["2D", "2I"],
   },
   {
     ...lounge("pp-bom-aviserv-east-t2", "Aviserv Lounge (East)", "priority-pass", "BOM", "Terminal 2", "Level 2 (arrivals), before security: right after customs, next to exit gate C", "Open noon–midnight; 3-hour maximum stay"),
