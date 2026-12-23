@@ -381,11 +381,15 @@ export function drawLabels(ctx: CanvasRenderingContext2D, s: LabelScene, view: V
     const p = project(view, frame, r.x, r.y, r.up * heightScale);
     if (inFrame(p, frame)) tagWhereFree(r.text, aboveOrBelow(p, [-34, 26, -56]), r.warn ? RIDE_WARNING_TAG : RIDE_TAG);
   }
-  for (const z of [...s.zones].sort((a, b) => Number(b.onWay) - Number(a.onWay))) {
-    const spots = z.spots.map((q) => project(view, frame, q[0], q[1])).filter((p) => inFrame(p, frame));
-    if (!spots.length) continue;
-    const onSpotOrNear = spots.flatMap((p) => aboveOrBelow(p, [0, 24, -26, 40]));
-    tagWhereFree(z.text, onSpotOrNear, z.onWay ? ZONE_ON_WAY_TAG : ZONE_TAG);
+  const zones = s.zones.map((z) => ({ ...z, onMap: z.spots.map((q) => project(view, frame, q[0], q[1])).filter((p) => inFrame(p, frame)) }));
+  for (const z of zones.sort((a, b) => Number(b.onWay) - Number(a.onWay))) {
+    const isNearest = (p: Pixel) => {
+      const away = (spots: readonly Pixel[]) => Math.min(...spots.map((q) => Math.hypot(q.x - p.x, q.y - p.y)));
+      return zones.every((other) => other === z || away(other.onMap) > away(z.onMap));
+    };
+    const onSpotOrNear = z.onMap.flatMap((p) => aboveOrBelow(p, [0, 24, -26, 40]));
+    const further = z.onMap.flatMap((p) => aboveOrBelow(p, [58])).filter(isNearest);
+    tagWhereFree(z.text, [...onSpotOrNear, ...further], z.onWay ? ZONE_ON_WAY_TAG : ZONE_TAG);
   }
   drawGateNumbers(ctx, s.gates, view, frame, heightScale, space);
 }
