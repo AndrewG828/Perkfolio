@@ -362,7 +362,9 @@ export const START_FLOWS: StartFlow[] = [
         id: "airport",
         prompt: "Which airport are you at?",
         accepts: (v) => (loungeCountByAirport[v] ?? 0) > 0,
-        options: fixed(bigAirports.map((x) => ({ value: x.code, label: x.city, hint: x.code }))),
+        options: fixed(
+          bigAirports.map((x) => ({ value: x.code, label: x.city, hint: x.code })).sort((x, y) => `${x.label} ${x.value}`.localeCompare(`${y.label} ${y.value}`)),
+        ),
       },
       {
         id: "need",

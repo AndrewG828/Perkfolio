@@ -2,8 +2,10 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { getCard } from "../src/shared/data/cards";
 import { airports, lounges } from "../src/shared/data/lounges";
-import { airportGeo, osmEmbedUrl } from "../src/shared/data/airport-geo";
+import { airportGeo } from "../src/shared/data/airport-geo";
+import { airportNav } from "../src/shared/data/airport-nav";
 import { accessFor, accessibleCountByAirport, bigAirports, gateOf, terminalsAt } from "../src/shared/lib/lounge-access";
+import { zoneForLounge } from "../src/shared/lib/wayfinding";
 import type { Card } from "../src/shared/data/types";
 
 const card = (id: string) => getCard(id) as Card;
@@ -11,7 +13,6 @@ const card = (id: string) => getCard(id) as Card;
 test("every airport with lounges has map coordinates", () => {
   const missing = airports.filter((a) => lounges.some((l) => l.airportCode === a.code) && !airportGeo[a.code]);
   assert.deepEqual(missing.map((a) => a.code), []);
-  assert.match(osmEmbedUrl("ATL") ?? "", /^https:\/\/www\.openstreetmap\.org\/export\/embed\.html\?bbox=/);
 });
 
 test("ATL concourses come out in physical order (T, A–F), not alphabetical", () => {
@@ -47,7 +48,7 @@ test("closed lounges aren't counted, ranked or offered as the nearest, and say u
   const aspire = lounges.find((l) => l.id === "pp-lhr-club-aspire-t3")!;
   // A closure is always explained in the lounge's notes.
   for (const l of lounges.filter((x) => x.closed)) assert.match(l.notes ?? "", /closed/i, l.id);
-  assert.deepEqual(lounges.filter((l) => l.closed).map((l) => l.id).sort(), ["centurion-bom-t2", "centurion-phl-a", "plaza-premium-yyz-t1-intl", "pp-lhr-club-aspire-t3"]);
+  assert.deepEqual(lounges.filter((l) => l.closed).map((l) => l.id).sort(), ["centurion-bom-t2", "centurion-phl-a", "delta-sky-club-lax-t2", "plaza-premium-yyz-t1-intl", "pp-lhr-club-aspire-t3"]);
   assert.ok(isClosed(phl) && isClosed(phl, "2026-11-24"));
   assert.ok(!isClosed(phl, "2026-10-15"), "not before it closes");
   assert.ok(!isClosed(phl, "2028-01-01"), "the expected reopening ends it");
@@ -71,6 +72,16 @@ test("a lounge's own rules can turn a card away (Arlanda admits only the consume
   // Card access to Plaza Premium First isn't confirmed by any card's terms.
   const first = lounges.find((l) => l.id === "plaza-premium-first-dfw-d")!;
   assert.equal(accessFor(first, [card("amex-platinum")]).length, 0);
+});
+
+test("a lounge that only takes some flights says so, and is on their side of passport control", () => {
+  const says = { schengen: "Only for flights within the Schengen area", "non-schengen": "Only for flights leaving the Schengen area" };
+  const some = lounges.filter((l) => l.flights);
+  assert.deepEqual(some.map((l) => l.id), ["pp-ams-aspire-26", "pp-ams-aspire-41"]);
+  for (const l of some) {
+    assert.ok(l.notes?.startsWith(says[l.flights!]), `${l.id}: "${l.notes}"`);
+    assert.equal(zoneForLounge(airportNav[l.airportCode], l)?.flights, l.flights, l.id);
+  }
 });
 
 test("only pre-built maps are fetched, and the list matches the folder", async () => {
