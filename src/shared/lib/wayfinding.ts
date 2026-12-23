@@ -105,6 +105,7 @@ export interface Route {
   changesTerminal: boolean;
   offLimits: NonNullable<AirportNav["ownTerminalOnly"]> | null;
   clears: "security" | "immigration" | null;
+  clearsAfter: Route["clears"];
   leaves: "security" | "immigration" | null;
   otherSide: { flights: "schengen" | "non-schengen"; only: boolean } | null;
 }
@@ -285,6 +286,7 @@ export function routeTo(nav: AirportNav, origin: Origin, lounge: Lounge, closed:
   let changesTerminal = false;
   let minutesBack = 0;
   let clears: Route["clears"] = null;
+  let clearsAfter: Route["clearsAfter"] = null;
   let leaves: Route["leaves"] = null;
 
   const zoneOf = (id: string | undefined) => nav.zones.find((z) => z.id === id);
@@ -328,6 +330,7 @@ export function routeTo(nav: AirportNav, origin: Origin, lounge: Lounge, closed:
     let from = landsideStart;
     if (from) zones.push(from);
     const last = finalWalk(lounge, dest);
+    if (ownCheckpoint) clearsAfter = clearedAt(ownCheckpoint.checkpoint!);
     if (lounge.beforeSecurity === "likely") last.caution = "Sources disagree on whether this lounge is before or after security: ask before you go through.";
     if (origin.kind !== "landside") {
       from = goToExit(origin.zone);
@@ -348,7 +351,7 @@ export function routeTo(nav: AirportNav, origin: Origin, lounge: Lounge, closed:
         if (ownCheckpoint) {
           const wayOver = steps[steps.length - 1];
           minutesBack = wayOver.minutes;
-          wayOver.caution = `If you fly from ${nameAlone(ownCheckpoint)}, you still go through ${clearedAt(ownCheckpoint.checkpoint!)} there afterwards.`;
+          wayOver.caution = `If you fly from ${nameAlone(ownCheckpoint)}, you still go through ${clearsAfter} there afterwards.`;
         }
       }
       zones.push(dest.id);
@@ -403,6 +406,7 @@ export function routeTo(nav: AirportNav, origin: Origin, lounge: Lounge, closed:
     changesTerminal,
     offLimits: whyOffLimits(nav, lounge, landsideAt?.landsideOf ?? origin.zone, changesTerminal),
     clears,
+    clearsAfter,
     leaves,
     otherSide: otherSideOf(nav, origin, dest, lounge),
   };

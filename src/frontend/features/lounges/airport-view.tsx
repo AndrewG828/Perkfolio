@@ -227,6 +227,7 @@ function Visit({ code, nav, photo }: AirportViewProps) {
       meters: timed ? (m?.meters ?? null) : null,
       approx,
       clears: r?.clears ?? null,
+      clearsAfter: r?.clearsAfter ?? null,
       leaves: r?.leaves ?? null,
       offLimits,
       otherSide: r?.otherSide ?? null,
