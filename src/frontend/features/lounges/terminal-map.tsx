@@ -209,8 +209,7 @@ export function TerminalMap({
                     <span className={cn("inline-flex items-center gap-1", nextOnRoute ? "font-semibold text-brand" : "text-ink-3")}>
                       <Icon className="h-3.5 w-3.5" />
                       {next.link.via ? next.link.via.replace(/^the /, "") : next.link.mode === "walk" ? "Walkway" : next.link.mode}
-                      {" · "}
-                      {next.link.minutes} min
+                      {next.link.mode !== "walk" && ` · ${next.link.minutes} min`}
                       {next.link.caution && <ShieldAlert className="h-3.5 w-3.5 text-warn" aria-label="Restrictions apply" />}
                     </span>
                   ) : next.connected ? (
