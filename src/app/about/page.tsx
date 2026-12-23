@@ -218,7 +218,10 @@ export default function AboutPage() {
             </p>
             <p>
               &ldquo;Use my location&rdquo; asks your browser where you are, only when you tap it, and works out your airport and
-              terminal on your device: your location isn&apos;t sent to us, saved, or put in the page&apos;s link. The maps are files
+              terminal on your device. It reads your location once per tap and never follows you. Your exact spot isn&apos;t sent to us, saved, or
+              put in the page&apos;s link, and it&apos;s cleared when you leave the app, open another page, or after 15 minutes.
+              Opening an airport&apos;s page does tell our web host which airport you&apos;re looking at, as with any page, and your
+              browser or phone may use its own location service to find you. The maps are files
               on this site. If one can&apos;t load, your browser asks OpenStreetMap&apos;s Overpass service for the terminal outlines;
               that request names the airport, and nothing about you or your wallet. Use Export on the tracker to back up your data or move it without
               signing in.
