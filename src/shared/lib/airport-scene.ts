@@ -1,4 +1,4 @@
-import type { Pt } from "./airport-map";
+import type { Pt } from "./map-geometry";
 
 export type FlatXY = number[];
 type WidthThenCenterLine = FlatXY;

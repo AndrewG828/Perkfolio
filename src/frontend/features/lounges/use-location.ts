@@ -3,8 +3,9 @@
 import { useEffect, useRef, useState } from "react";
 import { airportGeo } from "@/shared/data/airport-geo";
 import type { AirportNav } from "@/shared/data/airport-nav";
-import { placeAt, type Pt } from "@/shared/lib/airport-map";
+import { placeAt } from "@/shared/lib/airport-map";
 import { haversineKm, kmToMiles } from "@/shared/lib/geo";
+import type { Pt } from "@/shared/lib/map-geometry";
 import { projector } from "@/shared/lib/osm-airport";
 import type { ParsedGate } from "@/shared/lib/wayfinding";
 import { useHydrated } from "@/frontend/state/wallet-store";

@@ -1,9 +1,9 @@
 import type { AirportMapData } from "../src/shared/lib/airport-map";
 import { unflat, type AirportScene, type FlatXY } from "../src/shared/lib/airport-scene";
-import { areaOf, boxesWithin, boxOf, closestOnSegment, inside, projector, simplify, simplifyRing, type Box, type OsmElement } from "../src/shared/lib/osm-airport";
+import { areaOf, boxesWithin, boxOf, closestOnSegment, distance, isInRing, type Box, type Pt } from "../src/shared/lib/map-geometry";
+import { projector, simplify, simplifyRing, type OsmElement } from "../src/shared/lib/osm-airport";
 import { terminalHoles, terminalRings } from "../src/shared/lib/walkable";
 
-type Pt = [number, number];
 type Segment = [Pt, Pt];
 
 const AIRFIELD_REACH_METERS = 900;
@@ -17,7 +17,6 @@ const MIN_CANAL_WIDTH_METERS = 20;
 const WATER_TOLERANCE_METERS = 6;
 const LINE_TOLERANCE_METERS = 1.5;
 
-const distance = (a: Pt, b: Pt) => Math.hypot(a[0] - b[0], a[1] - b[1]);
 const step = (from: Pt, direction: Pt, meters: number): Pt => [from[0] + direction[0] * meters, from[1] + direction[1] * meters];
 const perimeterOf = (r: Pt[]) => r.reduce((s, p, i) => s + distance(r[(i + 1) % r.length], p), 0);
 const averageWidth = (r: Pt[]) => (2 * areaOf(r)) / perimeterOf(r);
@@ -119,7 +118,7 @@ export function shareInside(ring: Pt[], isInside: (p: Pt) => boolean): number {
   for (let i = 0; i < SAMPLES_PER_SIDE; i++)
     for (let k = 0; k < SAMPLES_PER_SIDE; k++) {
       const p: Pt = [sample(x0, x1, i), sample(y0, y1, k)];
-      if (!inside(p, ring)) continue;
+      if (!isInRing(p, ring)) continue;
       n++;
       if (isInside(p)) hit++;
     }
@@ -129,7 +128,7 @@ export function shareInside(ring: Pt[], isInside: (p: Pt) => boolean): number {
 function smallestAround(island: Pt[], shores: Pt[][]): Pt[] | undefined {
   if (shores.length < 2) return shores[0];
   return shores
-    .filter((shore) => areaOf(shore) >= areaOf(island) && shareInside(island, (p) => inside(p, shore)) > 0.5)
+    .filter((shore) => areaOf(shore) >= areaOf(island) && shareInside(island, (p) => isInRing(p, shore)) > 0.5)
     .sort((a, b) => areaOf(a) - areaOf(b))[0];
 }
 
@@ -179,7 +178,7 @@ export function buildScene(code: string, elements: OsmElement[], map: AirportMap
     const box = boxOf(r);
     return terminalBoxes.some((t) => boxesWithin(t, box, meters));
   };
-  const inTerminal = (p: Pt) => shapes.some((s) => s.rings.some((r) => inside(p, r)) && !s.holes.some((h) => inside(p, h)));
+  const inTerminal = (p: Pt) => shapes.some((s) => s.rings.some((r) => isInRing(p, r)) && !s.holes.some((h) => isInRing(p, h)));
   const exteriorWalls = terminals.flatMap((r) =>
     dropRepeatedEnd(r).flatMap((a, i, ring) => {
       const b = ring[(i + 1) % ring.length];
@@ -187,7 +186,7 @@ export function buildScene(code: string, elements: OsmElement[], map: AirportMap
       if (length < 1) return [];
       let outward: Pt = [(b[1] - a[1]) / length, -(b[0] - a[0]) / length];
       const middle: Pt = [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
-      if (inside(step(middle, outward, 0.5), r)) outward = [-outward[0], -outward[1]];
+      if (isInRing(step(middle, outward, 0.5), r)) outward = [-outward[0], -outward[1]];
       const opensIntoNextBuilding = inTerminal(step(middle, outward, 3));
       return opensIntoNextBuilding ? [] : [{ a, b, outward }];
     }),
@@ -267,12 +266,12 @@ export function buildScene(code: string, elements: OsmElement[], map: AirportMap
   const aprons = scene.aprons.map((f) => unflat(f));
   const roadPieces = scene.roads.map((f) => unflat(f, 1)).flatMap((line) => line.slice(1).map((p, i): Segment => [line[i], p]));
   const planes: Plane[] = [];
-  const isOnApron = ({ nose, facing, length }: Plane) => aprons.some((r) => inside(step(nose, facing, -length / 2), r));
+  const isOnApron = ({ nose, facing, length }: Plane) => aprons.some((r) => isInRing(step(nose, facing, -length / 2), r));
   const isAcrossRoad = (plane: Plane, bridge: Segment) => [bridge, ...fuselageAndWings(plane)].some((part) => roadPieces.some((road) => segmentsCross(part, road)));
   const standsClear = (plane: Plane) => {
     const parts = fuselageAndWings(plane);
     const pointsOnOthers = planes.flatMap(fuselageAndWings).flatMap((part) => pointsAlong(part, 10));
-    const hitsBuilding = (p: Pt) => inTerminal(p) || distanceToWall(p) < MIN_PLANE_TO_WALL_METERS || blocks.some((b) => inside(p, b.r));
+    const hitsBuilding = (p: Pt) => inTerminal(p) || distanceToWall(p) < MIN_PLANE_TO_WALL_METERS || blocks.some((b) => isInRing(p, b.r));
     const hitsPlane = (p: Pt) => parts.some(([a, b]) => closestOnSegment(p, a, b).distance < MIN_PLANE_TO_PLANE_METERS);
     return !parts.flatMap((part) => pointsAlong(part, 8)).some(hitsBuilding) && !pointsOnOthers.some(hitsPlane);
   };

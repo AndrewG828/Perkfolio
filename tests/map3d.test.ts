@@ -4,7 +4,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { clampView, fitView, freeCenter, groundAt, metersPerPixel, mixView, project, raised, routeHeading, shortestTurn, viewProjection, wayView, type Frame, type View } from "../src/frontend/features/lounges/map3d/camera";
 import { MapEngine, type FrameInfo } from "../src/frontend/features/lounges/map3d/engine";
-import { airfieldMesh, alongRoute, beaconMesh, inRing, lengthOf, LINE_FLOATS, PALETTE, personMesh, planeMesh, routeMesh, shapesOf, terminalMesh, terminalShapes, trainMesh, VERTEX_BYTES, type MeshData } from "../src/frontend/features/lounges/map3d/geometry";
+import { airfieldMesh, alongRoute, beaconMesh, LINE_FLOATS, PALETTE, personMesh, planeMesh, routeMesh, shapesOf, terminalMesh, terminalShapes, trainMesh, VERTEX_BYTES, type MeshData } from "../src/frontend/features/lounges/map3d/geometry";
 import { attachGestures, dragTo, turnAt, zoomAt, type GestureHost } from "../src/frontend/features/lounges/map3d/gestures";
 import { placeMarks, placePopup, Space, TAKEN, type Marks, type PinSpec } from "../src/frontend/features/lounges/map3d/overlay";
 import { DISC_FS, DISC_VS, LINE_FS, LINE_VS, SHADOW_FS, SOLID_FS, SOLID_VS, UNIFORMS } from "../src/frontend/features/lounges/map3d/shaders";
@@ -13,6 +13,7 @@ import { airportNav } from "../src/shared/data/airport-nav";
 import { lounges } from "../src/shared/data/lounges";
 import { loungePoint, type AirportMapData } from "../src/shared/lib/airport-map";
 import { unflat, type AirportScene } from "../src/shared/lib/airport-scene";
+import { areaOf, isInRing } from "../src/shared/lib/map-geometry";
 
 const wide: Frame = { width: 820, height: 600, pad: { top: 92, right: 58, bottom: 58, left: 22 } };
 const phone: Frame = { width: 358, height: 420, pad: { top: 92, right: 50, bottom: 58, left: 12 } };
@@ -193,7 +194,7 @@ test("every airport's terminals make a sound mesh", () => {
   for (const code of Object.keys(airportNav)) {
     const data: AirportMapData = JSON.parse(readFileSync(join(__dirname, "..", "public", "airport-maps", `${code}.json`), "utf8"));
     const m = terminalMesh(data);
-    const want = terminalShapes(data).flat().reduce((s, x) => s + ringArea(x.outer) - x.holes.reduce((h, r) => h + ringArea(r), 0), 0);
+    const want = terminalShapes(data).flat().reduce((s, x) => s + areaOf(x.outer) - x.holes.reduce((h, r) => h + areaOf(r), 0), 0);
     const got = flatArea(m.floors);
     assert.ok(Math.abs(got.area - want) < 0.02 * want, `${code}: floors cover ${Math.round(got.area)} m², not ${Math.round(want)}`);
     assert.ok(got.facingUp, `${code}: a floor faces down`);
@@ -206,7 +207,6 @@ test("every airport's terminals make a sound mesh", () => {
     }
   }
 });
-const ringArea = (r: readonly [number, number][]) => Math.abs(r.reduce((s, p, i) => s + p[0] * r[(i + 1) % r.length][1] - r[(i + 1) % r.length][0] * p[1], 0)) / 2;
 
 const bare: AirportScene = { code: "TST", aprons: [], taxiways: [], roads: [], rail: [], water: [], bridges: [], blocks: [], planes: [], attribution: "test" };
 
@@ -222,7 +222,7 @@ test("every parked plane stands on paved ground", () => {
     const triangles = Array.from({ length: m.indices.length / 3 }, (_, t) => [0, 1, 2].map((k) => corner(m.indices[t * 3 + k])));
     for (const [ahead, side] of [[-1, 0], [-39, 1], [-20, 19], [-20, -19]]) {
       const p: [number, number] = [100 + Math.sin(h) * ahead + Math.cos(h) * side, -50 - Math.cos(h) * ahead + Math.sin(h) * side];
-      assert.ok(triangles.some((t) => inRing(p, t)), `${ahead} m along and ${side} m to the side, heading ${heading}`);
+      assert.ok(triangles.some((t) => isInRing(p, t)), `${ahead} m along and ${side} m to the side, heading ${heading}`);
     }
   }
 });
@@ -230,7 +230,7 @@ test("every parked plane stands on paved ground", () => {
 const waterMesh = (water: AirportScene["water"]) => airfieldMesh(airport([]), { ...bare, water });
 const openWaterArea = (water: AirportScene["water"]) =>
   water.reduce((sum, rings) => {
-    const [outline, ...islands] = rings.map((r) => ringArea(unflat(r)));
+    const [outline, ...islands] = rings.map((r) => areaOf(unflat(r)));
     return sum + outline - islands.reduce((s, a) => s + a, 0);
   }, 0);
 
@@ -242,7 +242,7 @@ test("water leaves its islands uncovered, also one that ends where the water doe
   assert.ok(facingUp, "it faces up");
   const f = new Float32Array(m.vertices);
   const corner = (i: number): [number, number] => [f[i * (VERTEX_BYTES / 4)], f[i * (VERTEX_BYTES / 4) + 2]];
-  const covers = (p: [number, number]) => Array.from({ length: m.indices.length / 3 }, (_, t) => [0, 1, 2].map((k) => corner(m.indices[t * 3 + k]))).some((triangle) => inRing(p, triangle));
+  const covers = (p: [number, number]) => Array.from({ length: m.indices.length / 3 }, (_, t) => [0, 1, 2].map((k) => corner(m.indices[t * 3 + k]))).some((triangle) => isInRing(p, triangle));
   assert.ok(covers([601, 99]), "the sea");
   assert.ok(!covers([401, 299]), "the island inside it");
   assert.ok(!covers([851, 399]), "the one at its edge");
@@ -270,7 +270,7 @@ test("the ground is painted in order: a taxiway's line goes on across the runway
   const corner = (i: number): [number, number] => [f[i * (VERTEX_BYTES / 4)], f[i * (VERTEX_BYTES / 4) + 2]];
   const triangles = Array.from({ length: m.indices.length / 3 }, (_, t) => [0, 1, 2].map((k) => m.indices[t * 3 + k]));
   const paintAt = (...p: [number, number]) => {
-    const onTop = triangles.findLast((t) => inRing(p, t.map(corner)))!;
+    const onTop = triangles.findLast((t) => isInRing(p, t.map(corner)))!;
     const color = (onTop[0] + 1) * VERTEX_BYTES - 4;
     return Object.entries(PALETTE).find(([, c]) => c.every((v, k) => v === bytes[color + k]))?.[0];
   };
@@ -318,7 +318,6 @@ test("the line runs from you to the lounge: walks on the floor, rides over it", 
   near(alongRoute(mesh.path, 40)!.heading, 90, 1, "heading east");
   near(alongRoute(mesh.path, mesh.length - 20)!.heading, 180, 1, "heading south");
   for (let i = 1; i < mesh.path.length; i++) assert.ok(mesh.path[i].meters >= mesh.path[i - 1].meters, "meters only go up");
-  near(lengthOf([[0, 0], [3, 4], [3, 10]]), 11, 1e-9, "lengthOf");
   assert.equal(alongRoute([], 5), null);
 });
 
@@ -626,7 +625,7 @@ function engineWithoutPictures(t: TestContext, pixelRatio = 1) {
   const gl = new Proxy({}, { get: () => () => ({}) });
   const canvas = { width: 0, height: 0, getContext: () => gl, addEventListener: () => {}, removeEventListener: () => {} };
   const frames: FrameInfo[] = [];
-  const engine = MapEngine.create(canvas as unknown as HTMLCanvasElement, { onFrame: (info) => frames.push(info), onLost: () => {}, still: false })!;
+  const engine = MapEngine.create(canvas as unknown as HTMLCanvasElement, { onFrame: (info) => frames.push(info), still: false })!;
   engine.resize(wide, pixelRatio);
   engine.setAirport(airport([{ name: "Terminal 1", rings: [box(-20, -300, 20, 20)] }]), null);
   engine.setRoute({ segments: [{ mode: "walk", pts: [[0, 0], [0, -252]] }], start: [0, 0], end: [0, -252], startAt: "gate" }, [0, -252]);
@@ -693,9 +692,4 @@ test("names on the map are short, and no two areas of an airport share one", () 
     for (const n of names) assert.ok(n.length > 0 && n.length <= 40, `${code}: "${n}"`);
   }
   assert.deepEqual([...zoneLabels(airportNav.LHR.zones).values()].filter((n) => /gates/.test(n)), ["T2 B gates", "T5 B gates", "T5 C gates"]);
-});
-
-test("a point is in a ring or it isn't", () => {
-  assert.ok(inRing([5, 5], box(0, 0, 10, 10)));
-  assert.ok(!inRing([15, 5], box(0, 0, 10, 10)));
 });

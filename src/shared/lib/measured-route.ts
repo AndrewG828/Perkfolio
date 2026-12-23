@@ -2,7 +2,8 @@ import type { Lounge } from "@/shared/data/types";
 import type { AirportNav, LinkMode } from "@/shared/data/airport-nav";
 import { gateOf } from "./lounge-directory";
 import { gatesNamed } from "./gate-refs";
-import { gateNodes, gatesOnWay, halfOf, isInZone, routeGeometry, routeToArea, spotKnown, type AirportMapData, type Pt, type RouteGeometry, type SegmentMode } from "./airport-map";
+import { gateNodes, gatesOnWay, halfOf, isInZone, routeGeometry, routeToArea, spotKnown, type AirportMapData, type RouteGeometry, type SegmentMode } from "./airport-map";
+import { closestOnSegment, distance, lengthOf, partOfLine, pointAlong, type Pt } from "./map-geometry";
 import { inSentence, lowerFirst, parseGate, rankingTier, routeTo, WALK_METERS_PER_MINUTE, type Origin, type Route, type RouteStep, type StepKind } from "./wayfinding";
 
 type RouteStretch = [fromShare: number, toShare: number];
@@ -29,22 +30,6 @@ export interface MeasuredRoute {
   approx: boolean;
 }
 
-const dist = (a: Pt, b: Pt) => Math.hypot(a[0] - b[0], a[1] - b[1]);
-const lengthOf = (pts: readonly Pt[]) => pts.slice(1).reduce((s, p, i) => s + dist(pts[i], p), 0);
-
-function pointAlong(pts: readonly Pt[], meters: number): Pt {
-  let done = 0;
-  for (let i = 1; i < pts.length; i++) {
-    const len = dist(pts[i - 1], pts[i]);
-    if (done + len >= meters && len > 0) {
-      const t = (meters - done) / len;
-      return [pts[i - 1][0] + (pts[i][0] - pts[i - 1][0]) * t, pts[i - 1][1] + (pts[i][1] - pts[i - 1][1]) * t];
-    }
-    done += len;
-  }
-  return pts[pts.length - 1];
-}
-
 const STRAIGHT_ON_DEGREES = 35;
 const TURNING_BACK_DEGREES = 155;
 
@@ -66,12 +51,9 @@ function gatesAlong(gates: ReturnType<typeof gatesOnWay>, pts: readonly Pt[], sk
     let nearest = { away: Infinity, at: 0 };
     let done = 0;
     for (let i = 1; i < pts.length; i++) {
-      const [a, b] = [pts[i - 1], pts[i]];
-      const len = dist(a, b);
-      const t = len ? Math.max(0, Math.min(1, ((g.x - a[0]) * (b[0] - a[0]) + (g.y - a[1]) * (b[1] - a[1])) / (len * len))) : 0;
-      const away = Math.hypot(g.x - a[0] - t * (b[0] - a[0]), g.y - a[1] - t * (b[1] - a[1]));
-      if (away < nearest.away) nearest = { away, at: done + t * len };
-      done += len;
+      const { point, distance: away } = closestOnSegment([g.x, g.y], pts[i - 1], pts[i]);
+      if (away < nearest.away) nearest = { away, at: done + distance(pts[i - 1], point) };
+      done += distance(pts[i - 1], pts[i]);
     }
     const isAtAnEnd = nearest.at <= AT_THE_START_METERS || nearest.at >= total - AT_THE_END_METERS;
     if (nearest.away < BESIDE_THE_WALK_METERS && !isAtAnEnd) found.push({ label: g.label, at: nearest.at });
@@ -173,7 +155,7 @@ const ZONE_ENTRY_STRIDE_METERS = 4;
 
 function measureSteps(data: AirportMapData, nav: AirportNav, route: Route, geo: RouteGeometry, atBothEnds: ReadonlySet<string>): TimedStep[] | null {
   const segs = geo.segments;
-  const atItsDoor = geo.start && geo.end && route.zones.length === 1 && dist(geo.start, geo.end) < AT_ITS_DOOR_METERS;
+  const atItsDoor = geo.start && geo.end && route.zones.length === 1 && distance(geo.start, geo.end) < AT_ITS_DOOR_METERS;
   if (!segs.length && !atItsDoor) return null;
   const total = segs.reduce((sum, s) => sum + lengthOf(s.pts), 0);
   const gates = gatesOnWay(data, nav, route.zones);
@@ -306,9 +288,9 @@ function sayTurn(data: AirportMapData, nav: AirportNav, geo: RouteGeometry, zone
   if (!start || !step.meters || step.meters < WALK_WORTH_A_TURN_METERS || !/^Walk\b/.test(step.text)) return step;
   const door = gateNodes(data, nav, zone, gate)
     .map((g): Pt => [g.x, g.y])
-    .filter((p) => dist(p, start) < GATE_BY_THE_START_METERS)
-    .sort((a, b) => dist(a, start) - dist(b, start))[0];
-  if (!door || dist(door, start) <= FACING_UNCLEAR_METERS) return step;
+    .filter((p) => distance(p, start) < GATE_BY_THE_START_METERS)
+    .sort((a, b) => distance(a, start) - distance(b, start))[0];
+  if (!door || distance(door, start) <= FACING_UNCLEAR_METERS) return step;
   const line = geo.segments.flatMap((s) => s.pts);
   const ahead = pointAlong(line, Math.min(LOOK_AHEAD_METERS, step.meters));
   const turn = turnFor([start[0] - door[0], start[1] - door[1]], [ahead[0] - start[0], ahead[1] - start[1]]);
@@ -327,17 +309,6 @@ function inWholeMinutes(steps: readonly TimedStep[], total: number): MapStep[] {
     said = upTo;
     return { ...step, minutes };
   });
-}
-
-function partOfLine(pts: readonly Pt[], fromMeters: number, toMeters: number): Pt[] {
-  const out: Pt[] = [pointAlong(pts, fromMeters)];
-  let done = 0;
-  for (let i = 1; i < pts.length; i++) {
-    done += dist(pts[i - 1], pts[i]);
-    if (done > fromMeters + 0.01 && done < toMeters - 0.01) out.push(pts[i]);
-  }
-  out.push(pointAlong(pts, toMeters));
-  return out;
 }
 
 export function rankMeasured(measured: readonly MeasuredRoute[]): MeasuredRoute[] {

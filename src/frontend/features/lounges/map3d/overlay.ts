@@ -1,4 +1,5 @@
-import { metersPerPixel, project, rad, type Frame, type Pt, type View } from "./camera";
+import type { Pt } from "@/shared/lib/map-geometry";
+import { metersPerPixel, project, rad, type Frame, type View } from "./camera";
 import { WALL_HEIGHT } from "./geometry";
 
 const CELL_PX = 6;

@@ -1,5 +1,6 @@
 import type { AirportMapData } from "../src/shared/lib/airport-map";
-import { inside, labelGates, outline, type OsmElement } from "../src/shared/lib/osm-airport";
+import { isInRing } from "../src/shared/lib/map-geometry";
+import { labelGates, outline, type OsmElement } from "../src/shared/lib/osm-airport";
 import { shareInside } from "./airport-scene";
 
 type OsmId = `${"w" | "r"}${number}`;
@@ -93,7 +94,7 @@ export function fixMap(map: AirportMapData, elements: OsmElement[]): AirportMapD
   const terminals: AirportMapData["terminals"] = [];
   for (const t of map.terminals) {
     if (fix.dropTerminals?.includes(t.name ?? "")) continue;
-    const rings = t.rings.filter((r) => !cutOut.some((o) => shareInside(r, (p) => inside(p, o)) > 0.5));
+    const rings = t.rings.filter((r) => !cutOut.some((o) => shareInside(r, (p) => isInRing(p, o)) > 0.5));
     const isRepeated = terminals.some((other) => other.name === t.name && sameRings(other.rings, rings));
     if (rings.length && !isRepeated) terminals.push({ ...t, rings });
   }

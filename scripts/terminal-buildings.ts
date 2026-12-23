@@ -1,6 +1,6 @@
-import { areaOf, boxesWithin, boxOf, closestOnSegment, inside, projector, type Box, type OsmElement } from "../src/shared/lib/osm-airport";
+import { areaOf, boxesWithin, boxOf, closestOnSegment, isInRing, type Box, type Pt } from "../src/shared/lib/map-geometry";
+import { projector, type OsmElement } from "../src/shared/lib/osm-airport";
 
-type Pt = [number, number];
 interface Building {
   e: OsmElement;
   name: string;
@@ -25,7 +25,7 @@ const TOUCHING_METERS = 1.6;
 const GRID_METERS = 6;
 
 function distance(p: Pt, b: Building): number {
-  if (b.rings.some((r) => inside(p, r))) return 0;
+  if (b.rings.some((r) => isInRing(p, r))) return 0;
   return Math.min(...b.rings.flatMap((r) => r.slice(1).map((v, i) => closestOnSegment(p, r[i], v).distance)));
 }
 const hasCornerAt = (a: Building, b: Building) => a.rings.some((r) => r.some((p) => distance(p, b) <= TOUCHING_METERS));
@@ -89,7 +89,7 @@ function mostlyCoveredBy(b: Building, others: Building[]): boolean {
   let [all, covered] = [0, 0];
   for (let x = b.box[0] + GRID_METERS / 2; x < b.box[2]; x += GRID_METERS)
     for (let y = b.box[1] + GRID_METERS / 2; y < b.box[3]; y += GRID_METERS) {
-      if (!b.rings.some((r) => inside([x, y], r))) continue;
+      if (!b.rings.some((r) => isInRing([x, y], r))) continue;
       all++;
       if (over.some((o) => distance([x, y], o) <= 2)) covered++;
     }
