@@ -650,7 +650,7 @@ export default function AirportMap3D(given: AirportMap3DProps) {
           </button>
         </div>
         <div className="flex flex-col divide-y divide-line">
-          <button type="button" className={cn(control, "text-xs font-bold")} onClick={toggleFlat} aria-label={flat ? "Show in 3D" : "Show flat, from above"} title={flat ? "Show in 3D" : "Show flat, from above"}>
+          <button type="button" className={cn(control, "text-xs font-bold")} onClick={toggleFlat} aria-label={flat ? "3D view" : "2D view, from above"} title={flat ? "3D view" : "2D view, from above"}>
             {flat ? "3D" : "2D"}
           </button>
           <button
