@@ -84,9 +84,27 @@ test("before security, lounges come in order of time, as each needs security onc
   for (const [code, from] of [["BOS", "landside:B"], ["ORD", "landside:L"], ["MIA", "landside:E"], ["HKG", "landside:East"], ["SIN", "landside:3A"], ["PHX", "landside:4"]]) {
     const minutes = ranked(code, from)
       .filter((m) => !m.route.otherSide)
-      .map((m) => m.minutes);
+      .map((m) => m.minutes + m.route.minutesBack);
     assert.deepEqual(minutes, [...minutes].sort((a, b) => a - b), `${code} ${from}`);
   }
+});
+
+test("one before security in another terminal counts the way back to your own checkpoint, and says you still go through it", () => {
+  const first: [string, string, string, string][] = [
+    ["FRA", "landside:J", "pp-fra-skyteam-t3", "pp-fra-luxxlounge-t1"],
+    ["MTY", "landside:C", "pp-mty-oma-c", "centurion-mty-b"],
+    ["HKG", "landside:East", "plaza-premium-hkg-gate1", "plaza-premium-hkg-t2-landside"],
+    ["SIN", "landside:3A", "pp-sin-sats-premier-t3", "pp-sin-changi-lounge-jewel"],
+  ];
+  for (const [code, from, yours, over] of first) {
+    const list = ranked(code, from);
+    const [here, there] = [yours, over].map((id) => list.findIndex((m) => m.lounge.id === id));
+    assert.equal(here, 0, `${code} ${from} → ${yours}`);
+    assert.ok(there > 0 && list[there].minutes < list[here].minutes, `${code} ${from} → ${over}`);
+  }
+  const [over] = wayTo("MTY", "landside:C", "centurion-mty-b").steps.filter((s) => s.kind === "landside");
+  assert.equal(over.caution, "If you fly from Terminal C, you still go through security there afterwards.");
+  assert.equal(wayTo("MTY", "landside:B", "centurion-mty-b").route.minutesBack, 0);
 });
 
 test("before security, going over to the lounge's own checkpoint first is the way when that's quicker", () => {
@@ -97,6 +115,7 @@ test("before security, going over to the lounge's own checkpoint first is the wa
     ["LAX", "landside:2", "delta-sky-club-lax-t3", false],
     ["ATL", "landside:F", "admirals-club-atl-t", false],
     ["ARN", "landside:2", "amex-arn-t5", false],
+    ["SIN", "landside:4", "plaza-premium-sin-t1", false],
   ];
   for (const [code, from, id, goesOver] of found) {
     const { route } = wayTo(code, from, id);
@@ -228,6 +247,11 @@ test("the turn is the one you take facing away from your gate's wall, on narrow 
     ["DCA", "@D:D36", "admirals-club-dca-e", "Go straight out of gate D36"],
   ];
   for (const [code, from, id, says] of turns) assert.ok(firstStep(code, from, id).text.startsWith(`${says} and `), `${code} ${from}: ${firstStep(code, from, id).text}`);
+});
+
+test("at the end of a long arm, where the line starts well inside it, no turn is named", () => {
+  assert.match(firstStep("HND", "19", "pp-hnd-power-north-t1").text, /^Walk to Power Lounge North/);
+  assert.match(firstStep("SYD", "@1B:36", "plaza-premium-syd-t1").text, /^Walk to Plaza Premium Lounge/);
 });
 
 test("on a narrow pier, You stands by your own gate and not past the next ones", () => {

@@ -96,6 +96,7 @@ export function landsideMode(how: string): LinkMode {
 export interface Route {
   steps: RouteStep[];
   minutes: number;
+  minutesBack: number;
   /** Zone ids in order, for highlighting the map. */
   zones: string[];
   links: NavLink[];
@@ -282,6 +283,7 @@ export function routeTo(nav: AirportNav, origin: Origin, lounge: Lounge, closed:
   const used: NavLink[] = [];
   let reclears = false;
   let changesTerminal = false;
+  let minutesBack = 0;
   let clears: Route["clears"] = null;
   let leaves: Route["leaves"] = null;
 
@@ -343,6 +345,11 @@ export function routeTo(nav: AirportNav, origin: Origin, lounge: Lounge, closed:
       if (from) {
         changesTerminal = true;
         goLandside(from, dest);
+        if (ownCheckpoint) {
+          const wayOver = steps[steps.length - 1];
+          minutesBack = wayOver.minutes;
+          wayOver.caution = `If you fly from ${nameAlone(ownCheckpoint)}, you still go through ${clearedAt(ownCheckpoint.checkpoint!)} there afterwards.`;
+        }
       }
       zones.push(dest.id);
     }
@@ -350,7 +357,8 @@ export function routeTo(nav: AirportNav, origin: Origin, lounge: Lounge, closed:
   } else if (origin.kind === "landside") {
     const isPastYourCheckpoint = Boolean(ownCheckpoint && pathFromSecurity(nav, ownCheckpoint.id, dest.id, []));
     const path = ownCheckpoint && enterBy === "your checkpoint" ? pathFromSecurity(nav, ownCheckpoint.id, dest.id, closed) : null;
-    const canGoOverFirst = nav.landside.minutes > 0 && zoneToEnterBy() !== ownCheckpoint;
+    const isOwnTheOnlyWay = nav.landside.exceptFor?.some((way) => way.ownCheckpointOnly && way.zone === ownCheckpoint?.id);
+    const canGoOverFirst = nav.landside.minutes > 0 && !isOwnTheOnlyWay && zoneToEnterBy() !== ownCheckpoint;
     if (!path && isPastYourCheckpoint && !canGoOverFirst) return null;
     if (ownCheckpoint && landsideStart && (landsideStart !== ownCheckpoint.id || !path)) {
       zones.push(landsideStart);
@@ -388,6 +396,7 @@ export function routeTo(nav: AirportNav, origin: Origin, lounge: Lounge, closed:
   return {
     steps,
     minutes: steps.reduce((s, x) => s + x.minutes, 0),
+    minutesBack,
     zones: Array.from(new Set(zones)),
     links: used,
     reclearsSecurity: reclears || origin.kind === "landside",
@@ -409,10 +418,11 @@ export function rankByDistance(nav: AirportNav, origin: Origin, ls: Lounge[]): {
     .map((lounge) => ({ lounge, route: routeTo(nav, origin, lounge) }))
     .filter((x): x is { lounge: Lounge; route: Route } => x.route !== null)
     .filter((x) => !x.route.offLimits)
-    .sort((a, b) => rankingTier(a.route) - rankingTier(b.route) || a.route.minutes - b.route.minutes);
+    .sort((a, b) => rankingTier(a.route) - rankingTier(b.route) || thereAndBack(a.route) - thereAndBack(b.route));
 }
 
 export const rankingTier = (r: Route): number => (r.otherSide ? 2 : 0) + (r.reclearsSecurity ? 1 : 0);
+const thereAndBack = (r: Route): number => r.minutes + r.minutesBack;
 
 /**
  * True when where you clear security decides which lounges you can reach: two security areas that aren't connected

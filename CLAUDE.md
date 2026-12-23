@@ -191,22 +191,25 @@ The repository's upsert only writes if the stored version equals `base`; the new
 - **Directions:** `shared/data/airport-nav.ts` describes every airport in the directory as zones (gates, checkpoints,
   airside train/walk/bus links with minutes and optional `caution`, `connectingOnly` for a bus you can't take from
   outside security, `stopsAtGate` for the gates a bus stops at when a good source names them, and `landside`, the way
-  between terminals before security, `exceptFor` those with another, like Singapore's Terminal 4);
+  between terminals before security, `exceptFor` those with another, like Singapore's Terminal 4, whose passengers go
+  through their own checkpoint: `ownCheckpointOnly`, as the way back to it after security has rules);
   `shared/lib/wayfinding.ts` routes with Dijkstra (cautioned links cost extra) and falls back to leave → landside →
   re-clear security. `measured-route.ts` then measures the walks on the drawn way, on the ways without each of its links
   and, from before security, on the way over to the lounge's own checkpoint first (where terminals have a way between
   them outside, `landside.minutes` > 0), so the way is the quickest and "closest" is by distance walked, and writes the
-  steps (which way out of the gate's door, "straight" only when the wall by the gate agrees; gates passed), whose whole
-  minutes add up to the total (a short one is "under 1 min"); trains, buses, trips outside security and security lines
-  keep the nav's minutes, and so does everything when there's no map (`minutesBetweenPiers` for a terminal whose piers
-  are far apart). A lounge marked `beforeSecurity` is reached without any, and from the gates by going out of it first:
-  those come after the others and say what you leave (`Route.leaves`: "before security"; `"likely"`, when sources
-  disagree, says so: Monterrey's Terminal B). Two kinds of zone have no gates because they're before security: a public
-  building joined to a terminal (`landsideOf`: Singapore's Jewel) and a hall where people only check in and clear
-  security, with a train from there to the gates (`checkInOnly`: Denver's Jeppesen Terminal; Orlando's main terminal is
-  two, one for each checkpoint); no way after security leads back through one. A terminal that's closed says so in its
-  name (Los Angeles's Terminal 5). Any lounge can be picked. Add a new lounge's terminal string to a zone's `terminals`.
-  Times are estimates; re-verify links when airports announce construction.
+  steps (which way out of the gate's door, "straight" only when the wall by the gate agrees, and none at the end of a
+  long arm; gates passed), whose whole minutes add up to the total (a short one is "under 1 min"); trains, buses, trips
+  outside security and security lines keep the nav's minutes, and so does everything when there's no map
+  (`minutesBetweenPiers` for a terminal whose piers are far apart). A lounge marked `beforeSecurity` is reached without
+  any, and from the gates by going out of it first: those come after the others and say what you leave (`Route.leaves`:
+  "before security"; `"likely"`, when sources disagree, says so: Monterrey's Terminal B). If you haven't gone through
+  security, one in another terminal ranks by the way there and back (`Route.minutesBack`), since you still go through
+  your own checkpoint. Two kinds of zone have no gates because they're before security: a public building joined to a
+  terminal (`landsideOf`: Singapore's Jewel) and a hall where people only check in and clear security, with a train from
+  there to the gates (`checkInOnly`: Denver's Jeppesen Terminal; Orlando's main terminal is two, one for each
+  checkpoint); no way after security leads back through one. A terminal that's closed says so in its name (Los Angeles's
+  Terminal 5). Any lounge can be picked. Add a new lounge's terminal string to a zone's `terminals`. Times are
+  estimates; re-verify links when airports announce construction.
 - **Which lounge is the closest:** only ones you can use rank. `ownTerminalOnly` leaves out lounges across a landside
   trip: `security` where you can only clear security in your own terminal, or it isn't confirmed that you may use
   another's (Heathrow, Arlanda), `lounges` where they only take their own terminal's passengers (Toronto); a lounge with

@@ -233,7 +233,7 @@ function checkList(data: AirportMapData, nav: AirportNav, origin: Origin, name: 
     assert.ok(m.minutes >= 1 && m.steps.every((s) => Number.isInteger(s.minutes) && s.minutes >= 0), `${where}: whole minutes`);
     assert.equal(m.steps.reduce((sum, s) => sum + s.minutes, 0), m.minutes, `${where}: the steps add up to the total`);
     const before = list[i - 1];
-    if (before && rankingTier(before.route) === rankingTier(m.route)) assert.ok(m.minutes >= before.minutes, `${where}: ${m.minutes} min, listed after ${before.lounge.id} with ${before.minutes}`);
+    if (before && rankingTier(before.route) === rankingTier(m.route)) assert.ok(m.minutes + m.route.minutesBack >= before.minutes + before.route.minutesBack, `${where}: ${m.minutes} min, listed after ${before.lounge.id} with ${before.minutes}`);
     const line = m.geo.segments.flatMap((s) => s.pts);
     const total = lengthOf(line);
     if (!total) assert.ok(m.geo.start && m.geo.end && distance(m.geo.start, m.geo.end) < 25, `${where}: no way is drawn`);
