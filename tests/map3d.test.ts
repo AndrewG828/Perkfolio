@@ -1,22 +1,35 @@
-import { test } from "node:test";
+import { test, type TestContext } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { clampView, fitView, freeCenter, groundAt, metersPerPixel, mixView, project, routeHeading, turn, viewProjection, wayView, type Frame, type View } from "../src/frontend/features/lounges/map3d/camera";
-import { alongRoute, inRing, lengthOf, LINE_FLOATS, routeMesh, shapesOf, terminalMesh, terminalShapes, VERTEX_BYTES, type MeshData } from "../src/frontend/features/lounges/map3d/geometry";
+import { clampView, fitView, freeCenter, groundAt, metersPerPixel, mixView, project, raised, routeHeading, shortestTurn, viewProjection, wayView, type Frame, type View } from "../src/frontend/features/lounges/map3d/camera";
+import { MapEngine, type FrameInfo } from "../src/frontend/features/lounges/map3d/engine";
+import { airfieldMesh, alongRoute, inRing, lengthOf, LINE_FLOATS, routeMesh, shapesOf, terminalMesh, terminalShapes, unflat, VERTEX_BYTES, type MeshData } from "../src/frontend/features/lounges/map3d/geometry";
 import { attachGestures, dragTo, turnAt, zoomAt, type GestureHost } from "../src/frontend/features/lounges/map3d/gestures";
 import { placeMarks, placePopup, Space, TAKEN, type Marks, type PinSpec } from "../src/frontend/features/lounges/map3d/overlay";
+import { DISC_FS, DISC_VS, LINE_FS, LINE_VS, SHADOW_FS, SOLID_FS, SOLID_VS, UNIFORMS } from "../src/frontend/features/lounges/map3d/shaders";
 import { shortZoneName, zoneLabels } from "../src/frontend/features/lounges/map-labels";
 import { airportNav } from "../src/shared/data/airport-nav";
 import { lounges } from "../src/shared/data/lounges";
 import { loungePoint, type AirportMapData } from "../src/shared/lib/airport-map";
-import { airfieldMesh, unflat } from "../src/frontend/features/lounges/map3d/geometry";
 import type { AirportScene } from "../src/shared/lib/airport-scene";
 
 const wide: Frame = { width: 820, height: 600, pad: { top: 92, right: 58, bottom: 58, left: 22 } };
 const phone: Frame = { width: 358, height: 420, pad: { top: 92, right: 50, bottom: 58, left: 12 } };
 const view: View = { x: 120, y: -40, dist: 700, heading: 35, tilt: 54 };
 const near = (a: number, b: number, tolerance: number, why: string) => assert.ok(Math.abs(a - b) <= tolerance, `${why}: ${a} is not ${b}`);
+
+test("x is east and y south, headings turn clockwise from north, and a view without tilt looks straight down", () => {
+  const down: View = { x: 0, y: 0, dist: 700, heading: 0, tilt: 0 };
+  const middle = project(down, wide, 0, 0);
+  assert.ok(project(down, wide, 100, 0).x > middle.x, "east is right");
+  assert.ok(project(down, wide, 0, 100).y > middle.y, "south is down");
+  const facingEast = project({ ...down, heading: 90 }, wide, 100, 0);
+  near(facingEast.x, middle.x, 1e-6, "facing east, what's east is straight ahead");
+  assert.ok(facingEast.y < middle.y, "and up the screen");
+  const roof = project(down, wide, 0, 0, 30);
+  assert.deepEqual([roof.x, roof.y], [middle.x, middle.y], "from straight above, a roof is over its floor");
+});
 
 test("a pixel on the ground and the spot under it are each other's", () => {
   for (const f of [wide, phone])
@@ -42,6 +55,8 @@ test("the labels' projection is the picture's: both put a point in the same plac
         const at = (row: number) => m[row] * x + m[4 + row] * up + m[8 + row] * y + m[12 + row];
         near((at(0) / at(3) / 2 + 0.5) * f.width, p.x, 0.05, "x");
         near((0.5 - at(1) / at(3) / 2) * f.height, p.y, 0.05, "y");
+        const lifted = raised(m, up);
+        for (const row of [0, 1, 2, 3]) near(lifted[row] * x + lifted[8 + row] * y + lifted[12 + row], at(row), 0.01, "drawn raised");
       }
     }
 });
@@ -100,6 +115,17 @@ test("a route is turned so you're at the bottom and the lounge is above you", ()
   assert.equal(routeHeading([[5, 5]], wide), 0);
 });
 
+test("a route runs straight up a tall map and leans across a wide one, with north as near the top as it can be", () => {
+  const tall: Frame = { ...phone, height: 760 };
+  const [east, west]: [number, number][][] = [[[0, 0], [400, 0]], [[0, 0], [-400, 0]]];
+  near(routeHeading(east, tall), 90, 1e-9, "east, tall");
+  near(routeHeading(west, tall), 270, 1e-9, "west, tall");
+  const [eastWide, westWide] = [routeHeading(east, wide), routeHeading(west, wide)];
+  assert.ok(eastWide > 20 && eastWide < 60, `east, wide: ${eastWide}`);
+  near(westWide, 360 - eastWide, 1e-9, "west, wide");
+  near(routeHeading([[0, 0], [0, -300], [10, 0]], tall), 0, 1e-9, "a loop is turned for its farthest point");
+});
+
 test("moving the map: the spot under your finger stays there", () => {
   for (const tilt of [0, 54]) {
     const v = { ...view, tilt };
@@ -114,17 +140,17 @@ test("moving the map: the spot under your finger stays there", () => {
     near(project(zoomed, wide, ...from).x, 300, 0.5, "zoomed x");
     near(project(zoomed, wide, ...from).y, 320, 0.5, "zoomed y");
     const turned = turnAt(v, wide, 40, 300, 320);
-    near(turn(v.heading, turned.heading), 40, 0.01, "turned");
+    near(shortestTurn(v.heading, turned.heading), 40, 0.01, "turned");
     near(project(turned, wide, ...from).x, 300, 0.5, "turned x");
   }
 });
 
 test("views stay in range and move the short way round", () => {
   assert.deepEqual(clampView({ x: 0, y: 0, dist: 1, heading: -10, tilt: 90 }), { x: 0, y: 0, dist: 90, heading: 350, tilt: 66 });
-  assert.equal(turn(350, 10), 20);
-  assert.equal(turn(10, 350), -20);
+  assert.equal(shortestTurn(350, 10), 20);
+  assert.equal(shortestTurn(10, 350), -20);
   const half = mixView({ ...view, heading: 350 }, { ...view, heading: 10 }, 0.5);
-  near(Math.abs(turn(half.heading, 0)), 0, 0.01, "through north");
+  near(Math.abs(shortestTurn(half.heading, 0)), 0, 0.01, "through north");
 });
 
 function flatArea(m: MeshData): { area: number; facingUp: boolean } {
@@ -140,6 +166,8 @@ function flatArea(m: MeshData): { area: number; facingUp: boolean } {
   }
   return { area, facingUp };
 }
+const TRIANGLES_PER_WALL = 2;
+const wallCount = ({ walls }: { walls: MeshData }) => walls.indices.length / 3 / TRIANGLES_PER_WALL;
 const box = (x0: number, y0: number, x1: number, y1: number): [number, number][] => [[x0, y0], [x1, y0], [x1, y1], [x0, y1]];
 const airport = (terminals: AirportMapData["terminals"]): AirportMapData => ({ code: "TST", origin: [0, 0], terminals, runways: [], gates: [], attribution: "test" });
 
@@ -151,14 +179,14 @@ test("a courtyard is a hole in the floor with walls round it", () => {
   const floor = flatArea(m.floors);
   near(floor.area, 100 * 80 - 30 * 30, 1, "floor");
   assert.ok(floor.facingUp, "floors face up");
-  assert.equal(m.walls.indices.length / 6, 8);
+  assert.equal(wallCount(m), 4 + 4, "four outside and four round the courtyard");
 });
 
 test("there's no wall where one building opens into the next", () => {
   const apart = terminalMesh(airport([{ name: "A", rings: [box(0, 0, 100, 40)] }, { name: "B", rings: [box(200, 0, 300, 40)] }]));
   const joined = terminalMesh(airport([{ name: "A", rings: [box(0, 0, 100, 40)] }, { name: "B", rings: [box(100, 0, 200, 40)] }]));
-  assert.equal(apart.walls.indices.length / 6, 8);
-  assert.equal(joined.walls.indices.length / 6, 6, "the two facing walls are gone");
+  assert.equal(wallCount(apart), 8);
+  assert.equal(wallCount(joined), 6, "the two facing walls are gone");
 });
 
 test("every airport's terminals make a sound mesh", () => {
@@ -200,7 +228,7 @@ test("every parked plane stands on paved ground", () => {
 
 const waterMesh = (water: AirportScene["water"]) =>
   airfieldMesh(airport([]), { code: "TST", aprons: [], taxiways: [], roads: [], rail: [], water, bridges: [], blocks: [], planes: [], attribution: "test" });
-const openWater = (water: AirportScene["water"]) =>
+const openWaterArea = (water: AirportScene["water"]) =>
   water.reduce((sum, rings) => {
     const [outline, ...islands] = rings.map((r) => ringArea(unflat(r)));
     return sum + outline - islands.reduce((s, a) => s + a, 0);
@@ -220,11 +248,11 @@ test("water leaves its islands uncovered, also one that ends where the water doe
   assert.ok(!covers([851, 399]), "the one at its edge");
 });
 
-test("every airport's water covers its outlines and none of its islands", () => {
+test("each stretch of water at every airport covers its outline and none of its islands", () => {
   for (const code of Object.keys(airportNav)) {
     const { water }: AirportScene = JSON.parse(readFileSync(join(__dirname, "..", "public", "airport-scenes", `${code}.json`), "utf8"));
     for (const rings of water) {
-      const [got, want] = [flatArea(waterMesh([rings])).area, openWater([rings])];
+      const [got, want] = [flatArea(waterMesh([rings])).area, openWaterArea([rings])];
       assert.ok(Math.abs(got - want) < 0.01 * want, `${code}: ${Math.round(got)} m² of water painted where there are ${Math.round(want)}`);
     }
   }
@@ -253,8 +281,8 @@ test("the line runs from you to the lounge: walks on the floor, rides over it", 
 });
 
 test("the line is as wide in a bend as anywhere, also where one bend starts right after another", () => {
-  const pts: [number, number][] = [[-618.5, -692.5], [-516.5, -689.5], [-513.5, -692.5], [-510.5, -695.5], [-507.5, -698.5], [-456.5, -716.5]];
-  const { vertices } = routeMesh([{ mode: "walk", pts }]).lines;
+  const gate22ToCenturionAtEze: [number, number][] = [[-618.5, -692.5], [-516.5, -689.5], [-513.5, -692.5], [-510.5, -695.5], [-507.5, -698.5], [-456.5, -716.5]];
+  const { vertices } = routeMesh([{ mode: "walk", pts: gate22ToCenturionAtEze }]).lines;
   for (let i = 0; i < vertices.length; i += LINE_FLOATS) {
     const out = Math.hypot(vertices[i + 3], vertices[i + 4]);
     assert.ok(out > 0.99 && out < 1.1, `an edge is ${out.toFixed(2)} half widths from the middle, at ${vertices[i]}, ${vertices[i + 2]}`);
@@ -264,7 +292,9 @@ test("the line is as wide in a bend as anywhere, also where one bend starts righ
 const pin = (id: string, x: number, y: number, selected = false): PinSpec => ({ id, x, y, selected, label: { w: 130, h: 24 } });
 type Rect = { x: number; y: number; w: number; h: number };
 const badge = (p: { x: number; y: number; r: number }): Rect => ({ x: p.x - p.r, y: p.y - p.r, w: 2 * p.r, h: 2 * p.r });
-const overlap = (a: Rect, b: Rect) => Math.min(a.x + a.w, b.x + b.w) - Math.max(a.x, b.x) > 6 && Math.min(a.y + a.h, b.y + b.h) - Math.max(a.y, b.y) > 6;
+const GRID_ROUNDING_PX = 6;
+const overlap = (a: Rect, b: Rect) =>
+  Math.min(a.x + a.w, b.x + b.w) - Math.max(a.x, b.x) > GRID_ROUNDING_PX && Math.min(a.y + a.h, b.y + b.h) - Math.max(a.y, b.y) > GRID_ROUNDING_PX;
 const above: View = { x: 0, y: 0, dist: 800, heading: 0, tilt: 50 };
 const place = (f: Frame, marks: Partial<Marks>, cards: Rect[] = []) => {
   const space = new Space(f.width, f.height);
@@ -287,11 +317,11 @@ test("every lounge in view has a pin, clear of the cards and, where there's room
     });
     const crowd = [pin("chosen", 10, 0, true), ...Array.from({ length: 24 }, (_, i) => pin(`p${i}`, (i % 5) * 6, Math.floor(i / 5) * 6))];
     const all = place(f, { pins: crowd }, [card]).pins;
-    assert.equal(all.length, crowd.length);
+    assert.equal(all.length, crowd.length, "all of them, however little room there is");
     for (const p of all) assert.ok(!overlap(badge(p), card), `${p.id} is under the card`);
   }
-  assert.equal(place(wide, { pins: [pin("far", 4000, 0)] }).pins.length, 0);
-  assert.equal(place(wide, { pins: [pin("under", 0, 0)] }, [{ x: 0, y: 0, w: wide.width, h: wide.height }]).pins.length, 0);
+  assert.equal(place(wide, { pins: [pin("far", 4000, 0)] }).pins.length, 0, "off the map");
+  assert.equal(place(wide, { pins: [pin("under", 0, 0)] }, [{ x: 0, y: 0, w: wide.width, h: wide.height }]).pins.length, 0, "nowhere but under a card");
 });
 
 test("the chosen lounge, you and the way come first, and the other pins make room", () => {
@@ -340,7 +370,7 @@ test("names give way: the chosen one moves to where there's room, the others are
   assert.equal(nowhere.id, "chosen", "its pin still shows");
   const two = [pin("chosen", 0, 0, true), pin("other", 60, 30)];
   assert.ok(place(wide, { pins: two }).pins.every((p) => p.name));
-  assert.deepEqual(place(wide, { pins: two, names: false }).pins.map((p) => Boolean(p.name)), [true, false]);
+  assert.deepEqual(place(wide, { pins: two, names: false }).pins.map((p) => Boolean(p.name)), [true, false], "only the chosen one while the others are left off");
 });
 
 test("a pin keeps its side while the map moves a little", () => {
@@ -396,7 +426,7 @@ test("a button about a spot stays on the map, clear of the cards and other butto
   assert.equal(put(-20, 200), null, "gone with its spot");
 });
 
-function touchpad() {
+function touchpad({ fullScreen = false, flat = false } = {}) {
   const on = new Map<string, ((e: unknown) => void)[]>();
   const held = new Set<number>();
   const el = {
@@ -412,15 +442,25 @@ function touchpad() {
   const aPin = { closest: (q: string) => (q.includes("data-map-pin") || q.includes("button") ? {} : null) };
   const calls: string[] = [];
   let v: View = { ...above };
-  const host: GestureHost = { view: () => v, frame: () => wide, onView: (n) => ((v = n), calls.push("view")), onTap: () => calls.push("tap"), onHint: (k) => calls.push(`hint:${k}`), full: () => false, flat: () => false };
+  const host: GestureHost = {
+    view: () => v,
+    frame: () => wide,
+    onView: (n) => ((v = clampView(n)), calls.push("view")),
+    onTap: () => calls.push("tap"),
+    onHint: (k) => calls.push(`hint:${k}`),
+    fullScreen: () => fullScreen,
+    flat: () => flat,
+  };
   attachGestures(el as unknown as HTMLElement, host);
-  const send = (type: string, x: number, y: number, o: { target?: unknown; pointerType?: string; pointerId?: number; buttons?: number } = {}) => {
+  type PointerFields = Partial<Pick<PointerEvent & WheelEvent, "pointerType" | "pointerId" | "button" | "buttons" | "ctrlKey" | "metaKey" | "deltaY">>;
+  const mouse = { pointerId: 1, pointerType: "mouse", button: 0, buttons: 1, target: map, cancelable: true, deltaMode: 0, DOM_DELTA_LINE: 1 };
+  const send = (type: string, x: number, y: number, o: PointerFields & { target?: unknown; touches?: unknown[] } = {}) => {
     let stopped = false;
-    const e = { type, clientX: x, clientY: y, pointerId: 1, pointerType: "mouse", button: 0, buttons: 1, target: map, preventDefault: () => (stopped = true), stopPropagation: () => {}, ...o };
+    const e = { ...mouse, type, clientX: x, clientY: y, preventDefault: () => (stopped = true), stopPropagation: () => {}, ...o };
     for (const fn of on.get(type) ?? []) fn(e);
     return stopped;
   };
-  return { send, calls, pin: aPin, held };
+  return { send, calls, pin: aPin, held, now: () => v };
 }
 
 test("a drag can start on a lounge's pin without choosing it, and a click there is only the pin's", () => {
@@ -465,6 +505,139 @@ test("a mouse button let go of outside the map ends the drag", () => {
   send("pointermove", 360, 300, { target: p, buttons: 0 });
   send("pointermove", 420, 300, { buttons: 0 });
   assert.deepEqual(calls, []);
+});
+
+test("the right button, or Ctrl, turns and tilts the map where it stands; flat, it only moves", () => {
+  const drag = (how: { button?: number; ctrlKey?: boolean }, flat: boolean) => {
+    const { send, now } = touchpad({ flat });
+    send("pointerdown", 300, 300, how);
+    send("pointermove", 340, 270, how);
+    return now();
+  };
+  for (const how of [{ button: 2 }, { ctrlKey: true }]) {
+    const turned = drag(how, false);
+    assert.ok(turned.heading !== above.heading && turned.tilt > above.tilt);
+    assert.deepEqual([turned.x, turned.y], [above.x, above.y]);
+    const moved = drag(how, true);
+    assert.deepEqual([moved.heading, moved.tilt], [above.heading, above.tilt]);
+    assert.ok(moved.x !== above.x);
+  }
+});
+
+test("the wheel scrolls the page past the map until it's clicked, but zooms with Ctrl or ⌘ and in full screen", () => {
+  const { send, calls, now } = touchpad();
+  const wheel = { deltaY: -40 };
+  assert.ok(!send("wheel", 300, 300, wheel), "the page scrolls");
+  assert.deepEqual(calls, ["hint:wheel"]);
+  send("pointerdown", 300, 300);
+  send("pointerup", 300, 300, { buttons: 0 });
+  assert.ok(send("wheel", 300, 300, wheel), "clicked");
+  assert.ok(now().dist < above.dist, "closer");
+  send("pointerleave", 900, 300, { buttons: 0 });
+  assert.ok(!send("wheel", 300, 300, wheel), "until the pointer leaves");
+  for (const keys of [{ ctrlKey: true }, { metaKey: true }]) assert.ok(touchpad().send("wheel", 300, 300, { ...wheel, ...keys }), Object.keys(keys)[0]);
+  assert.ok(touchpad({ fullScreen: true }).send("wheel", 300, 300, wheel), "full screen");
+});
+
+test("two fingers zoom apart, turn with a twist, tilt side by side and move otherwise", () => {
+  const twoFingers = (from: [number, number][], to: [number, number][], flat = false) => {
+    const { send, now } = touchpad({ flat });
+    const finger = (i: number) => ({ pointerType: "touch", pointerId: i + 1 });
+    from.forEach(([x, y], i) => send("pointerdown", x, y, finger(i)));
+    for (let t = 1 / 32; t <= 1; t += 1 / 32) from.forEach(([x, y], i) => send("pointermove", x + (to[i][0] - x) * t, y + (to[i][1] - y) * t, finger(i)));
+    return now();
+  };
+  const [side, up]: [number, number][][] = [[[300, 300], [400, 300]], [[300, 200], [400, 200]]];
+  near(twoFingers(side, [[250, 300], [450, 300]]).dist, above.dist / 2, above.dist * 0.05, "twice as far apart");
+  assert.ok(Math.abs(shortestTurn(above.heading, twoFingers(side, [[312, 268], [388, 332]]).heading)) > 20, "twisted");
+  const tilted = twoFingers(side, up);
+  assert.ok(tilted.tilt > above.tilt + 10, "side by side");
+  near(tilted.dist, above.dist, above.dist * 0.01, "no closer");
+  for (const moved of [twoFingers([[300, 60], [300, 590]], [[300, 20], [300, 550]]), twoFingers(side, up, true)]) {
+    assert.equal(moved.tilt, above.tilt, "one over the other, or on a flat map");
+    assert.ok(moved.y > above.y);
+  }
+});
+
+test("one finger scrolls the page, and moves the map only in full screen", () => {
+  for (const fullScreen of [false, true]) {
+    const { send, calls } = touchpad({ fullScreen });
+    send("pointerdown", 300, 300, { pointerType: "touch" });
+    assert.equal(send("touchmove", 300, 340, { touches: [{}] }), fullScreen, "kept from the page");
+    send("pointermove", 300, 340, { pointerType: "touch" });
+    assert.deepEqual(calls, [fullScreen ? "view" : "hint:touch"]);
+  }
+  assert.ok(touchpad().send("touchmove", 300, 340, { touches: [{}, {}] }), "two are the map's");
+});
+
+test("a uniform the engine sets is one the shaders have: WebGL says nothing about a name it doesn't know", () => {
+  const glsl = [SOLID_VS(true), SOLID_FS, SHADOW_FS, LINE_VS, LINE_FS, DISC_VS, DISC_FS].join("\n");
+  assert.deepEqual([...new Set([...glsl.matchAll(/uniform \w+ (\w+);/g)].map((m) => m[1]))].sort(), [...UNIFORMS].sort());
+});
+
+function engineWithoutPictures(t: TestContext, pixelRatio = 1) {
+  let now = 1000;
+  let frame: FrameRequestCallback | null = null;
+  t.mock.method(performance, "now", () => now);
+  globalThis.requestAnimationFrame = (fn) => ((frame = fn), 1);
+  globalThis.cancelAnimationFrame = () => {};
+  const gl = new Proxy({}, { get: () => () => ({}) });
+  const canvas = { width: 0, height: 0, getContext: () => gl, addEventListener: () => {}, removeEventListener: () => {} };
+  const frames: FrameInfo[] = [];
+  const engine = MapEngine.create(canvas as unknown as HTMLCanvasElement, { onFrame: (info) => frames.push(info), onLost: () => {}, still: false })!;
+  engine.resize(wide, pixelRatio);
+  engine.setAirport(airport([{ name: "Terminal 1", rings: [box(-20, -300, 20, 20)] }]), null);
+  engine.setRoute({ segments: [{ mode: "walk", pts: [[0, 0], [0, -252]] }], start: [0, 0], end: [0, -252], startAt: "gate" }, [0, -252]);
+  const run = (count: number, frameMs: number) => {
+    for (let i = 0; i < count && frame; i++) {
+      now += frameMs;
+      const draw = frame;
+      frame = null;
+      draw(now);
+    }
+  };
+  return { engine, canvas, frames, run };
+}
+
+test("the preview waits at each pause, rests at the lounge and then is over", (t) => {
+  const { engine, frames, run } = engineWithoutPictures(t);
+  const ends: string[] = [];
+  engine.playWalk([0.5], (how) => ends.push(how));
+  run(2000, 10);
+  const walked = frames.filter((f) => f.walkAt !== null);
+  const paused = walked.filter((f) => f.pauseIndex === 0);
+  near(paused[0].walkAt!, 126, 0.01, "halfway");
+  near(paused.length * 10, 2500, 20, "ms at the pause");
+  near(walked.length * 10, 6000 + 2500 + 1300, 50, "ms from the start to the end of the rest");
+  assert.deepEqual(ends, ["over"]);
+});
+
+test("a preview ends once, whatever takes the camera, also before it has flown to its start", (t) => {
+  const { engine, frames, run } = engineWithoutPictures(t);
+  const ends: string[] = [];
+  const play = (name: string) => engine.playWalk([], (how) => ends.push(`${name} ${how}`));
+  play("first");
+  run(5, 10);
+  play("second");
+  assert.deepEqual(ends, ["first cameraTaken"]);
+  engine.setView(view);
+  play("third");
+  engine.stopWalk();
+  assert.deepEqual(ends, ["first cameraTaken", "second cameraTaken", "third over"]);
+  run(500, 10);
+  assert.ok(!engine.walking && frames.every((f) => f.walkAt === null), "none ever starts");
+});
+
+test("a slow graphics chip draws fewer pixels rather than fewer frames", (t) => {
+  const { engine, canvas, run } = engineWithoutPictures(t, 3);
+  const widthAfter = (count: number, frameMs: number) => {
+    engine.setFocus(null);
+    run(count, frameMs);
+    return canvas.width / wide.width;
+  };
+  assert.equal(widthAfter(60, 16), 3);
+  assert.equal(widthAfter(20, 500), 3, "a rest between frames isn't slow drawing");
+  assert.deepEqual([widthAfter(24, 60), widthAfter(24, 60), widthAfter(60, 60)], [2.25, 1.5, 1.5]);
 });
 
 test("names on the map are short, and no two areas of an airport share one", () => {
