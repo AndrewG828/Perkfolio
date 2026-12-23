@@ -89,7 +89,7 @@ function Entry({ way }: { way: LoungeWay }) {
         <Clock className="h-3.5 w-3.5 shrink-0" aria-hidden /> {closedLabel(way.lounge)}
       </span>
     );
-  if (way.state === "no") return <span className="mt-1 block text-xs text-ink-3">{way.lounge.cardAccessUnconfirmed ? "Card access not confirmed" : "Not with your cards"}</span>;
+  if (way.state === "no") return <span className="mt-1 block text-xs text-ink-2">{way.lounge.cardAccessUnconfirmed ? "Card access not confirmed" : "Not with your cards"}</span>;
   if (way.state === "unchecked") return null;
   const names = way.cardNames.slice(0, 2).join(", ");
   return (
@@ -175,7 +175,7 @@ function Group({ group, openByDefault, ...props }: ListProps & { group: WayGroup
         aria-expanded={shown}
         onClick={() => setByHand({ open: !shown, chosen })}
       >
-        {group.title} <span className="font-normal text-ink-3">{group.ways.length}</span>
+        {group.title} <span className="font-normal text-ink-2">{group.ways.length}</span>
         <ChevronDown className={cn("ml-auto h-4 w-4 transition-transform", shown && "rotate-180")} aria-hidden />
       </button>
       {shown && <div className="border-t border-line">{rows}</div>}
@@ -291,7 +291,7 @@ export function WayDetails({
           })}
         </ol>
       )}
-      <p className="mt-1 flex flex-wrap items-center gap-x-4 gap-y-1 pl-10 text-[13px]">
+      <p className="flex flex-wrap items-center gap-x-4 pl-10 text-[13px] *:py-1 pointer-coarse:*:py-2">
         <a className="link" href={`#lounge-${lounge.id}`}>
           Lounge details
         </a>

@@ -112,9 +112,9 @@ export function AirportSearch({ carry = "", size = "md", className }: { carry?: 
                 ) : (
                   <>
                     <span className="min-w-0 flex-1 truncate text-sm">
-                      {r.airport.name} <span className="text-ink-3">· {r.airport.city}</span>
+                      {r.airport.name} <span className="text-ink-2">· {r.airport.city}</span>
                     </span>
-                    <span className="shrink-0 text-xs text-ink-3">{loungeCountByAirport[r.airport.code]} {loungeCountByAirport[r.airport.code] === 1 ? "lounge" : "lounges"}</span>
+                    <span className="shrink-0 text-xs text-ink-2">{loungeCountByAirport[r.airport.code]} {loungeCountByAirport[r.airport.code] === 1 ? "lounge" : "lounges"}</span>
                   </>
                 )}
               </li>

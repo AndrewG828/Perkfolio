@@ -450,7 +450,7 @@ function Visit({ code, nav, photo }: AirportViewProps) {
               {notice && <p className="mx-4 mt-2 rounded-md bg-sky px-3 py-2 text-[13px] leading-snug text-navy lg:mx-5 lg:mt-0 lg:mb-3">{notice}</p>}
               <div data-ways className="hidden min-h-0 flex-1 overflow-y-auto overscroll-contain border-t border-line lg:block">
                 <WayList airport={airport} groups={wayGroups} selected={selected} onPick={pick} step={step} onStep={flat ? undefined : showStep} timesPending={timesPending} orderPending={orderPending} miles={miles} />
-                <p className="border-t border-line px-5 py-3 text-xs leading-relaxed text-ink-3">
+                <p className="border-t border-line px-5 py-3 text-xs leading-relaxed text-ink-2">
                   Times are estimates{measured ? " at an easy walking pace" : ""}. Follow airport signs; connections can change during construction.{nav.note ? ` ${nav.note}` : ""}
                 </p>
               </div>
@@ -459,7 +459,7 @@ function Visit({ code, nav, photo }: AirportViewProps) {
                 {selected && !orderPending && (
                   <div className="panel mx-4 mt-2 p-4">
                     <WayDetails airport={airport} way={selected} step={step} onStep={flat ? undefined : showStep} timesPending={timesPending} miles={miles} />
-                    <p className="mt-3 border-t border-line pt-3 text-xs leading-relaxed text-ink-3">
+                    <p className="mt-3 border-t border-line pt-3 text-xs leading-relaxed text-ink-2">
                       Times are estimates. Follow airport signs; connections can change during construction.{nav.note ? ` ${nav.note}` : ""}
                     </p>
                   </div>
