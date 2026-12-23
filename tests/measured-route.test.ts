@@ -84,6 +84,11 @@ test("steps name the turn out of your gate and gates on the way, as the concours
     ["Newark's gate A29 to the exit", "A27 A9 A10 A26 A11 A25 A12 A24 A23 A14 A22", "Past gates A27 to A22"],
   ];
   for (const [walk, gates, note] of numbersOutOfOrder) assert.equal(passing(gates.split(" ")), note, `${walk}: the first and the last passed, not the lowest and the highest`);
+  const fromS5 = new Set(["S5"]);
+  assert.equal(passing(["S3", "S4", "S6", "S7", "S8"], fromS5), "Past gates S6 to S8", "from gate S5 nobody walks past S3 to S8");
+  assert.equal(passing(["S4", "S6", "S3", "S7"], fromS5), "Past gates S6 and S7", "as many on either side: the way ends past S7");
+  assert.equal(passing(["S4", "S6"], fromS5), "Past gates S4 and S6", "two gates are named one by one");
+  assert.equal(passing(["A2", "A3", "B1"], fromS5), "Past gates A2 to B1");
   for (const code of ["AMS", "BOS", "DTW", "HKG"]) {
     const [data, nav] = [mapOf(code), airportNav[code]];
     for (const z of nav.zones) {
@@ -117,7 +122,11 @@ test("a trip outside security is by what the airport names first", () => {
   assert.equal(landsideMode("Free shuttle bus, or a 10-minute walk"), "bus");
   assert.equal(landsideMode("Walk through the main hall"), "walk");
   assert.equal(landsideMode("Skyline train or walk"), "train");
-  for (const [code, nav] of Object.entries(airportNav)) assert.ok(["walk", "bus", "train"].includes(landsideMode(nav.landside.how)), code);
+  assert.equal(landsideMode(airportNav.SIN.landside.how), "train", "Skytrain");
+  for (const [code, { landside, zones }] of Object.entries(airportNav)) {
+    for (const { how } of [landside, ...(landside.exceptFor ?? [])]) assert.ok(["walk", "bus", "train"].includes(landsideMode(how)), code);
+    for (const { zone } of landside.exceptFor ?? []) assert.ok(zones.some((z) => z.id === zone), `${code} has no ${zone}`);
+  }
 });
 
 test("the map shows where you are even with no lounge to go to, and says nothing before you've said", () => {

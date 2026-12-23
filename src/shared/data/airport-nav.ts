@@ -38,13 +38,18 @@ export interface NavLink {
   caution?: string;
 }
 
+export interface LandsideWay {
+  how: string;
+  minutes: number;
+}
+
 export interface AirportNav {
   /** Zones in physical order (how they appear on the terminal map). */
   zones: NavZone[];
   /** Airside connections; each works both ways. */
   links: NavLink[];
   /** How to get between zones that aren't connected after security. */
-  landside: { how: string; minutes: number; indoors?: boolean };
+  landside: LandsideWay & { indoors?: boolean; exceptFor?: (LandsideWay & { zone: NavZone["id"] })[] };
   ownTerminalOnly?: "security" | "lounges";
   note?: string;
 }
@@ -1041,7 +1046,14 @@ export const airportNav: Record<string, AirportNav> = {
         caution: SIN_T4_SHUTTLE_RULES,
       },
     ],
-    landside: { how: "Free Skytrain between Terminals 1, 2 and 3 before immigration, or the free shuttle bus to and from Terminal 4", minutes: 12 },
+    landside: {
+      how: "Free Skytrain between Terminals 1, 2 and 3, before immigration",
+      minutes: 12,
+      exceptFor: [
+        { zone: "4", how: "Free shuttle bus between Terminal 4 and the other terminals, before immigration", minutes: 15 },
+        { zone: "J", how: "Walk over the link bridge from the departure hall", minutes: 8 },
+      ],
+    },
     note: "In Terminals 1, 2 and 3 security is at your gate, so leave the lounge early enough to clear it there. Most lounges in those terminals only take their passengers, and Terminal 4's only takes Terminal 4's.",
   },
   SYD: {
