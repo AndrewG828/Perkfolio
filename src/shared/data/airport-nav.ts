@@ -71,6 +71,7 @@ const chain = (ids: string[], mode: LinkMode, minutes: number, via?: string): Na
 const allPairs = (ids: string[], mode: LinkMode, minutes: number, via?: string): NavLink[] =>
   ids.flatMap((a, i) => ids.slice(i + 1).map((b) => ({ a, b, mode, minutes, via })));
 
+const LISA_BACK = "This train runs outside the gates' security check, so allow time to clear security again on your way back.";
 const T5_TRANSIT_BACK = "Travelers report that the transit train back to the main building lets you off in arrivals, so walk.";
 
 export const airportNav: Record<string, AirportNav> = {
@@ -823,6 +824,8 @@ export const airportNav: Record<string, AirportNav> = {
     links: [
       { a: "2A", b: "2C", mode: "walk", minutes: 5 },
       { a: "2B", b: "2D", mode: "walk", minutes: 5 },
+      { a: "2EK", b: "2EL", mode: "train", minutes: 6, via: "LISA shuttle train", caution: LISA_BACK },
+      { a: "2EL", b: "2EM", mode: "train", minutes: 6, via: "LISA shuttle train", caution: LISA_BACK },
     ],
     landside: { how: "CDGVAL train between Terminals 1, 2 and 3 (free); walk or take a shuttle bus within Terminal 2", minutes: 20 },
     ownTerminalOnly: "security",
@@ -951,7 +954,8 @@ export const airportNav: Record<string, AirportNav> = {
     zones: [
       { id: "1N", name: "Terminal 1 North Satellite", aliases: ["Satellite", "North Satellite"], gates: numbers([24, 29]) },
       { id: "1", name: "Terminal 1", gates: numbers([1, 23], [30, 40], [84, 91]), terminals: ["Terminal 1"], checkpoint: "Terminal 1 security" },
-      { id: "2", name: "Terminal 2", gates: numbers([50, 73], [500, 513], [700, 702]), terminals: ["Terminal 2"], checkpoint: "Terminal 2 security" },
+      { id: "2", name: "Terminal 2 domestic departures", aliases: ["Terminal 2"], gates: numbers([50, 65], [500, 513]), terminals: ["Terminal 2"], checkpoint: "Terminal 2 domestic security" },
+      { id: "2I", name: "Terminal 2 international departures", aliases: ["Terminal 2"], gates: numbers([66, 73], [700, 702]), terminals: ["Terminal 2, international departures"], checkpoint: "Terminal 2 international security" },
       { id: "2S", name: "Terminal 2 Satellite", aliases: ["Satellite"], gates: numbers([47, 49]) },
       { id: "3", name: "Terminal 3", aliases: ["International Terminal"], gates: numbers([105, 114], [131, 149]), terminals: ["Terminal 3"], checkpoint: "Terminal 3 security" },
       { id: "3G", name: "Haneda Airport Garden", aliases: ["Airport Garden"], terminals: ["Terminal 3, Haneda Airport Garden"], landsideOf: "3" },
@@ -962,7 +966,7 @@ export const airportNav: Record<string, AirportNav> = {
     ],
     landside: { how: "Free shuttle bus between Terminals 1, 2 and 3 (Terminals 1 and 2 are also joined by an underground walkway)", minutes: 12 },
     ownTerminalOnly: "lounges",
-    note: "Haneda's terminals aren't connected after security. The Centurion Lounge, the Delta Sky Club and the others past passport control in Terminal 3 are only for international flights from there.",
+    note: "Haneda's terminals aren't connected after security, and neither are Terminal 2's domestic and international sides. The Centurion Lounge, the Delta Sky Club and the others past passport control in Terminal 3 are only for international flights from there.",
   },
   MEL: {
     zones: [
@@ -997,7 +1001,7 @@ export const airportNav: Record<string, AirportNav> = {
       { id: "3A", name: "Terminal 3, A gates", gates: [{ prefix: "A", from: 1, to: 21 }], terminals: ["Terminal 3"], checkpoint: "Terminal 3 immigration" },
       { id: "3B", name: "Terminal 3, B gates", aliases: ["Terminal 3"], gates: [{ prefix: "B", from: 1, to: 10 }], terminals: ["Terminal 3, B gates"], checkpoint: "Terminal 3 immigration" },
       { id: "1C", name: "Terminal 1, C gates", gates: [{ prefix: "C", from: 1, to: 26 }], terminals: ["Terminal 1"], checkpoint: "Terminal 1 immigration" },
-      { id: "1D", name: "Terminal 1, D gates", aliases: ["Terminal 1"], gates: [{ prefix: "D", from: 30, to: 49 }], checkpoint: "Terminal 1 immigration" },
+      { id: "1D", name: "Terminal 1, D gates", aliases: ["Terminal 1"], gates: [{ prefix: "D", from: 30, to: 49 }], terminals: ["Terminal 1, D gates"], checkpoint: "Terminal 1 immigration" },
       { id: "2E", name: "Terminal 2, E gates", gates: [{ prefix: "E", from: 1, to: 28 }], terminals: ["Terminal 2"], checkpoint: "Terminal 2 immigration" },
       { id: "2F", name: "Terminal 2, F gates", aliases: ["Terminal 2"], gates: [{ prefix: "F", from: 30, to: 60 }], terminals: ["Terminal 2, F gates"], checkpoint: "Terminal 2 immigration" },
       { id: "4", name: "Terminal 4", gates: [{ prefix: "G", from: 1, to: 21 }, { prefix: "H", from: 1, to: 8 }], terminals: ["Terminal 4"], checkpoint: "Terminal 4 immigration and security" },
