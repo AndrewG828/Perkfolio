@@ -37,6 +37,7 @@ import { isoDate } from "@/shared/lib/dates";
 import { useHydrated } from "@/frontend/state/wallet-store";
 import { cn } from "@/shared/lib/format";
 import { AccessPicker, useAccessSelection } from "./access-picker";
+import { checkInFor } from "@/shared/lib/lounge-check-in";
 import { LoungeRow } from "./lounge-row";
 import { LoungeMap } from "./lounge-map";
 import { flightsOf, WayDetails, WayList, WayStrip, type LoungeWay, type WayGroup, type WayState } from "./lounge-ways";
@@ -210,6 +211,7 @@ function Visit({ code, nav, photo }: AirportViewProps) {
       otherSide: r?.otherSide ?? null,
       steps: approx ? steps.map((s) => (s.kind === "arrive" ? { ...s, note: "Exact spot not known: follow the signs" } : s)) : steps,
       cards: Array.from(new Set((grants.get(l.id) ?? []).map((g) => shortCardName(g.card.name)))),
+      checkIn: closed(l) || offLimits ? null : checkInFor(l, checked ? (grants.get(l.id) ?? []) : "any card"),
     };
   };
 
