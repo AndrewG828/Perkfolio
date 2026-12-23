@@ -1,5 +1,5 @@
 import type { AirportMapData } from "./airport-map";
-import { isInRing, type Pt } from "./map-geometry";
+import { distance, isInRing, type Pt } from "./map-geometry";
 
 /**
  * The walkable area of an airport map: terminal buildings rasterized into a grid of ~3 m cells, so routes can be
@@ -587,8 +587,51 @@ export function outOfArm(
   return from;
 }
 
+const AROUND_A_DOOR_METERS = 12;
+const GATE_OFF_THE_WALL_METERS = 15;
+const LEAST_SHARE_AT_A_WALL = 0.2;
+const RUNS_ON_FOR_METERS = 24;
+
+function towardTheBuilding(g: WalkGrid, door: Pt): Pt | null {
+  const reach = Math.round(AROUND_A_DOOR_METERS / g.cell);
+  let [east, south, inside, all] = [0, 0, 0, 0];
+  for (let y = -reach; y <= reach; y++)
+    for (let x = -reach; x <= reach; x++) {
+      if (x * x + y * y > reach * reach) continue;
+      all++;
+      if (roomAt(g, [door[0] + x * g.cell, door[1] + y * g.cell]) > 0) [east, south, inside] = [east + x, south + y, inside + 1];
+    }
+  const length = Math.hypot(east, south);
+  return length > 0 && inside / all >= LEAST_SHARE_AT_A_WALL ? [east / length, south / length] : null;
+}
+
+const roomAt = (g: WalkGrid, p: Pt): number => g.room[cellAt(g, p)] ?? 0;
+
+const wallBy = (g: WalkGrid, gate: Pt): number => nearestCell(g, gate, GATE_OFF_THE_WALL_METERS, (i) => g.room[i] > 0);
+
+export const isByTheBuilding = (g: WalkGrid, gate: Pt): boolean => wallBy(g, gate) >= 0;
+
+export function doorOnConcourse(g: WalkGrid, gate: Pt): { facing: Pt; inside: Pt } | null {
+  const wall = wallBy(g, gate);
+  if (wall < 0) return null;
+  const door = distance(gate, cellCenter(g, wall)) > g.cell ? cellCenter(g, wall) : gate;
+  const facing = towardTheBuilding(g, door);
+  if (!facing) return null;
+  const at = (ahead: number, aside: number): Pt => [door[0] + facing[0] * ahead - facing[1] * aside, door[1] + facing[1] * ahead + facing[0] * aside];
+  let middle = 0;
+  for (let ahead = g.cell; ahead <= AROUND_A_DOOR_METERS; ahead += g.cell / 2) if (roomAt(g, at(ahead, 0)) > roomAt(g, at(middle, 0))) middle = ahead;
+  const runsOn = (side: 1 | -1) => {
+    for (let aside = g.cell; aside <= RUNS_ON_FOR_METERS; aside += g.cell) {
+      const bends = [0, aside / 3, -aside / 3];
+      if (!bends.some((bend) => roomAt(g, at(middle + bend, side * aside)) > 0)) return false;
+    }
+    return true;
+  };
+  return middle > 0 && runsOn(1) && runsOn(-1) ? { facing, inside: at(middle, 0) } : null;
+}
+
 const MAX_POCKET_SQUARE_METERS = 600;
-const NARROW_PASSAGE_ROOM = 2.5;
+export const NARROW_PASSAGE_ROOM = 2.5;
 
 export function inPocket(g: WalkGrid, from: number): boolean {
   if (g.room[from] < NARROW_PASSAGE_ROOM) return true;

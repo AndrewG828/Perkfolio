@@ -60,6 +60,23 @@ test("gate numbers say how far a walk is only within one run of them, and never 
   }
 });
 
+test("without a map, a lounge on another pier of a big terminal isn't called as near as one on yours", () => {
+  const minutesFrom = (code: string, from: string, id: string) => {
+    const at = resolveOrigin(airportNav[code], from);
+    assert.ok(at.ok, `${code} ${from}`);
+    return routeTo(airportNav[code], at.origin, lounge(code, id))!.minutes;
+  };
+  assert.ok(minutesFrom("PHX", "A20", "admirals-club-phx-a") < minutesFrom("PHX", "D5", "admirals-club-phx-a"));
+  assert.equal(minutesFrom("PHX", "D5", "admirals-club-phx-a"), airportNav.PHX.zones.find((z) => z.id === "4")!.minutesBetweenPiers);
+  for (const [code, nav] of Object.entries(airportNav)) {
+    for (const z of nav.zones) {
+      if (z.minutesBetweenPiers === undefined) continue;
+      assert.ok(Number.isInteger(z.minutesBetweenPiers) && z.minutesBetweenPiers > 3, `${code} ${z.id}`);
+      assert.ok((z.gates?.length ?? 0) > 1, `${code} ${z.id} has one run of gates, so its walks go by their numbers`);
+    }
+  }
+});
+
 test("estimates are in whole minutes", () => {
   for (const [code, nav] of Object.entries(airportNav)) {
     for (const link of [...nav.links, nav.landside]) assert.ok(Number.isInteger(link.minutes) && link.minutes >= 0, `${code}: ${link.minutes} min`);

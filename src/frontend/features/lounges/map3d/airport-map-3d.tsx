@@ -69,9 +69,9 @@ const isMuted = (way: LoungeWay) => way.state === "no" || way.state === "closed"
 
 const zoneName = (nav: AirportNav, id: string) => zoneLabels(nav.zones).get(id) ?? id;
 
-function startLabel(nav: AirportNav, origin: Origin | null, geo: RouteGeometry | null, locatedByPhone: boolean, clears: LoungeWay["clears"]): string {
+function startLabel(nav: AirportNav, origin: Origin | null, geo: RouteGeometry | null, locatedByPhone: boolean, way: LoungeWay | null): string {
   if (locatedByPhone) return "You are here";
-  const wayStarts = clears ? `After ${clears}` : "Before security";
+  const wayStarts = way?.steps[0]?.kind === "security" ? `After ${way.clears}` : "Before security";
   if (!origin?.zone || (origin.kind === "landside" && !isZoneBeforeSecurity(nav, origin.zone))) return wayStarts;
   const gate = origin.kind === "gate" && geo?.startAt !== "zone" ? origin.gate : undefined;
   if (gate) return `You · Gate ${gate.label}`;
@@ -230,7 +230,7 @@ export default function AirportMap3D(given: AirportMap3DProps) {
     keepClearOf([cardEl.current, sideEl.current, barEl.current, creditEl.current], stage.current, space);
 
     const selectedId = now.selected?.lounge.id ?? null;
-    const label = startLabel(now.nav, now.origin, now.geo, now.locatedByPhone, now.selected?.clears ?? null);
+    const label = startLabel(now.nav, now.origin, now.geo, now.locatedByPhone, now.selected);
     const walker = walkAt === null ? null : alongRoute(e.path, walkAt);
     const start = walkAt === null ? now.geo?.start : null;
     const mutedLast = [...now.pins].sort((a, b) => Number(isMuted(a.way)) - Number(isMuted(b.way)));

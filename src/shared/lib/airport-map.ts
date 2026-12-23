@@ -12,9 +12,11 @@ import {
   fixedGap,
   gapsBetween,
   inPocket,
+  isByTheBuilding,
   hasWalkGrid,
   walkGridStep,
   wallCells,
+  NARROW_PASSAGE_ROOM,
   nearestCell,
   nearestSeeds,
   nearestSeedsJob,
@@ -737,6 +739,25 @@ const isCellIn = (ix: ZoneIndex, k: number, cell: number) =>
   ix.label[cell] >= 0 && (hasZone(ix.sameFloorPlan[k], ix.label[cell]) || hasZone(ix.sharedGateZones[cell], k));
 
 const LONGEST_JET_BRIDGE_METERS = 160;
+const BESIDE_A_GATE_METERS = 15;
+const NEARLY_THERE_METERS = 12;
+const NEARLY_AS_NEAR_METERS = 6;
+
+function outOfPocket(g: WalkGrid, from: number, gate: Pt, otherGates: readonly Pt[], inZone: (cell: number) => boolean): number {
+  const roomiest = (accept: (cell: number) => boolean) =>
+    outOfArm(g, from, { want: 6, share: 1, radius: LONGEST_JET_BRIDGE_METERS, reach: LONGEST_JET_BRIDGE_METERS, accept });
+  const end = roomiest(inZone);
+  const isOnTheWay = (p: Pt) => distance(p, gate) > NEARLY_THERE_METERS && distance(p, cellCenter(g, end)) > NEARLY_THERE_METERS;
+  const wayOut = (cellPath(g, from, end) ?? []).map((i) => cellCenter(g, i)).filter(isOnTheWay);
+  const isPier = wayOut.some((p) => otherGates.some((other) => distance(p, other) < BESIDE_A_GATE_METERS));
+  if (!isPier || !isByTheBuilding(g, gate)) return end;
+  const isByThisGate = (i: number) => {
+    const p = cellCenter(g, i);
+    return inZone(i) && otherGates.every((other) => distance(p, other) > distance(p, gate) - NEARLY_AS_NEAR_METERS);
+  };
+  const byThisGate = roomiest(isByThisGate);
+  return g.room[byThisGate] >= NARROW_PASSAGE_ROOM ? byThisGate : end;
+}
 
 /**
  * Where a gate is, moved inside its concourse (off the facade or the apron, toward the middle): the zone's OSM gate,
@@ -758,11 +779,12 @@ function gateSpot(ix: ZoneIndex, data: AirportMapData, k: number, label: string)
     }
     // Out of a jet bridge or a gate's stub (JFK's B31), into the concourse it comes off.
     c = outOfArm(g, c, { accept: inZone });
-    if (inPocket(g, c)) c = outOfArm(g, c, { want: 6, share: 1, radius: LONGEST_JET_BRIDGE_METERS, reach: LONGEST_JET_BRIDGE_METERS, accept: inZone });
+    if (inPocket(g, c)) c = outOfPocket(g, c, p, otherGates, inZone);
     // Well inside the concourse (about 9 m from the real wall where it's that wide), on the gate's side of it.
     return cellCenter(g, nudgeCell(g, c, 30, PIN_ROOM, inZone, g.room));
   };
   const { own, loose } = gateCandidates(data, ix.nav, zone, label);
+  const otherGates = data.gates.filter((o) => !own.includes(o) && !loose.includes(o) && !refCovers(o.ref, label)).map((o): Pt => [o.x, o.y]);
   // A gate with several nodes (JFK's A6): the one nearest the zone's middle first.
   const anchor = ix.zones[k].anchor;
   const byMiddle = (gates: MapGate[]) => (anchor ? [...gates].sort((a, b) => distance([a.x, a.y], anchor) - distance([b.x, b.y], anchor)) : gates);

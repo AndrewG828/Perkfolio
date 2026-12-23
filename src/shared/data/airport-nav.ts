@@ -25,6 +25,7 @@ export interface NavZone {
    * exact spots aren't in this data, so they're approximate.
    */
   stations?: number;
+  minutesBetweenPiers?: number;
 }
 
 export interface NavLink {
@@ -110,7 +111,7 @@ export const airportNav: Record<string, AirportNav> = {
       { id: "4B", name: "Terminal 4, Concourse B", gates: letters("B"), terminals: ["Terminal 4, Concourse B"] },
       { id: "5", name: "Terminal 5", gates: numbers([501, 530]), terminals: ["Terminal 5"], checkpoint: "Terminal 5 security" },
       { id: "6", name: "Terminal 6", gates: numbers([601, 610]), terminals: ["Terminal 6"], checkpoint: "Terminal 6 security" },
-      { id: "8", name: "Terminal 8", gates: numbers([1, 20], [31, 47]), terminals: ["Terminal 8"], checkpoint: "Terminal 8 security" },
+      { id: "8", name: "Terminal 8", gates: numbers([1, 20], [31, 47]), minutesBetweenPiers: 7, terminals: ["Terminal 8"], checkpoint: "Terminal 8 security" },
     ],
     links: [
       { a: "4", b: "4A", mode: "walk", minutes: 5 },
@@ -195,6 +196,7 @@ export const airportNav: Record<string, AirportNav> = {
         name: "Tom Bradley International Terminal",
         aliases: ["TBIT", "International Terminal", "Terminal B", "Midfield Satellite", "West Gates"],
         gates: numbers([130, 160], [200, 235]),
+        minutesBetweenPiers: 10,
         terminals: ["Tom Bradley International Terminal"],
         checkpoint: "Tom Bradley security",
       },
@@ -247,9 +249,9 @@ export const airportNav: Record<string, AirportNav> = {
   SFO: {
     zones: [
       { id: "G", name: "International Terminal G", gates: letters("G"), terminals: ["International Terminal", "International Terminal G", "International Boarding Area G"], checkpoint: "International Terminal G security" },
-      { id: "3", name: "Terminal 3", gates: letters("E", "F"), terminals: ["Terminal 3"], checkpoint: "Terminal 3 security" },
+      { id: "3", name: "Terminal 3", gates: letters("E", "F"), minutesBetweenPiers: 7, terminals: ["Terminal 3"], checkpoint: "Terminal 3 security" },
       { id: "2", name: "Terminal 2", gates: letters("D"), terminals: ["Terminal 2", "Terminal 2, Concourse D"], checkpoint: "Terminal 2 security" },
-      { id: "1", name: "Harvey Milk Terminal 1", aliases: ["Terminal 1"], gates: letters("B", "C"), terminals: ["Harvey Milk Terminal 1"], checkpoint: "Terminal 1 security" },
+      { id: "1", name: "Harvey Milk Terminal 1", aliases: ["Terminal 1"], gates: letters("B", "C"), minutesBetweenPiers: 6, terminals: ["Harvey Milk Terminal 1"], checkpoint: "Terminal 1 security" },
       { id: "A", name: "International Terminal A", aliases: ["International Terminal"], gates: letters("A"), terminals: ["International Terminal A", "International Boarding Area A"], checkpoint: "International Terminal A security" },
     ],
     links: [
@@ -346,7 +348,7 @@ export const airportNav: Record<string, AirportNav> = {
   },
   LGA: {
     zones: [
-      { id: "B", name: "Terminal B", gates: numbers([11, 31], [40, 59]), terminals: ["Terminal B", "Eastern Concourse", "Western Concourse"], checkpoint: "Terminal B security" },
+      { id: "B", name: "Terminal B", gates: numbers([11, 31], [40, 59]), minutesBetweenPiers: 8, terminals: ["Terminal B", "Eastern Concourse", "Western Concourse"], checkpoint: "Terminal B security" },
       { id: "C", name: "Terminal C", gates: numbers([60, 98]), terminals: ["Terminal C"], checkpoint: "Terminal C security" },
     ],
     links: [],
@@ -371,8 +373,8 @@ export const airportNav: Record<string, AirportNav> = {
   },
   PHX: {
     zones: [
-      { id: "3", name: "Terminal 3", gates: letters("E", "F"), terminals: ["Terminal 3"], checkpoint: "Terminal 3 security" },
-      { id: "4", name: "Terminal 4", gates: letters("A", "B", "C", "D"), terminals: ["Terminal 4"], checkpoint: "Terminal 4 security" },
+      { id: "3", name: "Terminal 3", gates: letters("E", "F"), minutesBetweenPiers: 7, terminals: ["Terminal 3"], checkpoint: "Terminal 3 security" },
+      { id: "4", name: "Terminal 4", gates: letters("A", "B", "C", "D"), minutesBetweenPiers: 11, terminals: ["Terminal 4"], checkpoint: "Terminal 4 security" },
     ],
     links: [],
     landside: { how: "PHX Sky Train between terminals (free)", minutes: 5 },
@@ -661,7 +663,7 @@ export const airportNav: Record<string, AirportNav> = {
   YYZ: {
     zones: [
       { id: "3A", name: "Terminal 3, A gates", aliases: ["Terminal 3", "Terminal 3 U.S. departures", "Terminal 3 transborder", "Pier A"], gates: letters("A"), checkpoint: "Terminal 3 security and U.S. customs (A gates)" },
-      { id: "3BC", name: "Terminal 3, B and C gates", aliases: ["Terminal 3 domestic", "Terminal 3 international", "Pier B", "Pier C"], gates: letters("B", "C"), terminals: ["Terminal 3"], checkpoint: "Terminal 3 security for B and C gates" },
+      { id: "3BC", name: "Terminal 3, B and C gates", aliases: ["Terminal 3 domestic", "Terminal 3 international", "Pier B", "Pier C"], gates: letters("B", "C"), minutesBetweenPiers: 8, terminals: ["Terminal 3"], checkpoint: "Terminal 3 security for B and C gates" },
       { id: "1D", name: "Terminal 1, D gates", aliases: ["Terminal 1 domestic", "Pier D", "Concourse D"], gates: letters("D"), terminals: ["Terminal 1"], checkpoint: "Terminal 1 security for D gates" },
       { id: "1E", name: "Terminal 1, E gates", aliases: ["Terminal 1", "Terminal 1 international", "Pier E", "Concourse E"], gates: letters("E"), terminals: ["Terminal 1, E gates"], checkpoint: "Terminal 1 security for E gates" },
       { id: "1F", name: "Terminal 1, F gates", aliases: ["Terminal 1", "Terminal 1 U.S. departures", "Terminal 1 transborder", "Pier F", "Concourse F"], gates: letters("F"), checkpoint: "Terminal 1 security and U.S. customs (F gates)" },
@@ -928,7 +930,7 @@ export const airportNav: Record<string, AirportNav> = {
       { id: "East", name: "East Hall", aliases: ["Terminal 1", "Terminal 1 East Hall"], gates: numbers([1, 12], [511, 530]), checkpoint: "Terminal 1 security" },
       { id: "Sat", name: "T1 Satellite Concourse", aliases: ["Satellite", "North Satellite Concourse"], gates: numbers([13, 21]) },
       { id: "Central", name: "Central Concourse", aliases: ["Terminal 1"], gates: numbers([23, 36]) },
-      { id: "West", name: "West Hall", aliases: ["Northwest Concourse", "Southwest Concourse"], gates: numbers([40, 50], [60, 71]), terminals: ["Terminal 1"] },
+      { id: "West", name: "West Hall", aliases: ["Northwest Concourse", "Southwest Concourse"], gates: numbers([40, 50], [60, 71]), minutesBetweenPiers: 6, terminals: ["Terminal 1"] },
       { id: "Mid", name: "T1 Midfield Concourse", aliases: ["Midfield", "T1M"], gates: numbers([201, 230]) },
     ],
     links: [
