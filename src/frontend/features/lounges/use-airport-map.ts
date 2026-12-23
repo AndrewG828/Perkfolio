@@ -47,27 +47,29 @@ function loadMap(code: string) {
 }
 
 const SLICE_MS = 12;
+const LONGEST_WAIT_MS = 60;
+const PREPARE_PIECE_MS = 4;
 
-function whenIdle(fn: (budget: () => number) => void): () => void {
+function whenIdle(work: (msLeft: () => number) => void): () => void {
   const w = window as Window & {
     requestIdleCallback?: (cb: (deadline: { timeRemaining: () => number; didTimeout: boolean }) => void, opts?: { timeout: number }) => number;
     cancelIdleCallback?: (id: number) => void;
   };
-  const slice = () => {
-    const t0 = performance.now();
-    return () => SLICE_MS - (performance.now() - t0);
+  const startSlice = () => {
+    const start = performance.now();
+    return () => SLICE_MS - (performance.now() - start);
   };
   if (w.requestIdleCallback && w.cancelIdleCallback) {
     const id = w.requestIdleCallback(
       (deadline) => {
-        const left = slice();
-        fn(deadline.didTimeout ? left : () => Math.min(deadline.timeRemaining(), left()));
+        const msLeft = startSlice();
+        work(deadline.didTimeout ? msLeft : () => Math.min(deadline.timeRemaining(), msLeft()));
       },
-      { timeout: 60 },
+      { timeout: LONGEST_WAIT_MS },
     );
     return () => w.cancelIdleCallback!(id);
   }
-  const id = window.setTimeout(() => fn(slice()), 16);
+  const id = window.setTimeout(() => work(startSlice()), 16);
   return () => window.clearTimeout(id);
 }
 
@@ -84,14 +86,17 @@ function loadScene(code: string) {
   return scenes.get(code)!;
 }
 
+type StillLoading = undefined;
+type Unavailable = null;
+
 export interface AirportMapState {
-  data: AirportMapData | null | undefined;
-  scene: AirportScene | null | undefined;
+  data: AirportMapData | Unavailable | StillLoading;
+  scene: AirportScene | Unavailable | StillLoading;
 }
 
 export function useAirportMap(code: string, nav: AirportNav | null): AirportMapState {
-  const [data, setData] = useState<AirportMapData | null | undefined>(undefined);
-  const [scene, setScene] = useState<AirportScene | null | undefined>(undefined);
+  const [data, setData] = useState<AirportMapState["data"]>(undefined);
+  const [scene, setScene] = useState<AirportMapState["scene"]>(undefined);
   const [prepared, setPrepared] = useState<AirportMapData | null>(null);
 
   useEffect(() => {
@@ -108,10 +113,10 @@ export function useAirportMap(code: string, nav: AirportNav | null): AirportMapS
   useEffect(() => {
     if (!data || !nav || isMapPrepared(data, nav)) return;
     let cancel = () => {};
-    const step = (budget: () => number) => {
+    const step = (msLeft: () => number) => {
       do {
         if (prepareMapStep(data, nav)) return setPrepared(data);
-      } while (budget() > 4);
+      } while (msLeft() > PREPARE_PIECE_MS);
       cancel = whenIdle(step);
     };
     cancel = whenIdle(step);
@@ -121,57 +126,58 @@ export function useAirportMap(code: string, nav: AirportNav | null): AirportMapS
   return { data: data === null ? null : ready ? data : undefined, scene };
 }
 
-const measured = new WeakMap<AirportMapData, Map<string, MeasuredRoute | null>>();
+const routesByMap = new WeakMap<AirportMapData, Map<string, MeasuredRoute | null>>();
 
 const PATIENCE_MS = 4_000;
 const MOST_KEPT_ROUTES = 400;
 
-export interface MeasuredWays {
+interface MeasuredWays {
   routes: Map<string, MeasuredRoute> | null;
   pending: boolean;
   nothingYet: boolean;
 }
 
-export function useMeasuredRoutes(data: AirportMapData | null | undefined, nav: AirportNav | null, origin: Origin | null, lounges: readonly Lounge[]): MeasuredWays {
-  const key = data && nav && origin ? `${data.code}|${JSON.stringify(origin)}` : "";
-  const [done, setDone] = useState<{ key: string; routes: Map<string, MeasuredRoute> } | null>(null);
+export function useMeasuredRoutes(data: AirportMapState["data"], nav: AirportNav | null, origin: Origin | null, lounges: readonly Lounge[]): MeasuredWays {
+  const originKey = data && nav && origin ? `${data.code}|${JSON.stringify(origin)}` : "";
+  const [done, setDone] = useState<{ originKey: string; routes: Map<string, MeasuredRoute> } | null>(null);
   useEffect(() => {
     if (!data || !nav || !origin) return;
-    let known = measured.get(data);
-    if (!known) measured.set(data, (known = new Map()));
+    let known = routesByMap.get(data);
+    if (!known) routesByMap.set(data, (known = new Map()));
     if (known.size > MOST_KEPT_ROUTES) known.clear();
     const todo = [...lounges];
     const routes = new Map<string, MeasuredRoute>();
-    const run = (budget: () => number): boolean => {
+    const measureSome = (msLeft: () => number): boolean => {
       while (todo.length) {
         const l = todo[0];
-        const k = `${key}|${l.id}`;
+        const k = `${originKey}|${l.id}`;
         if (!known.has(k)) {
-          if (budget() <= 1) return false;
+          if (msLeft() <= 1) return false;
           known.set(k, measureRoute(data, nav, origin, l));
         }
         const m = known.get(k);
         if (m) routes.set(l.id, m);
         todo.shift();
       }
-      setDone({ key, routes });
+      setDone({ originKey, routes });
       return true;
     };
     let cancel = () => {};
-    const step = (budget: () => number) => {
-      if (!run(budget)) cancel = whenIdle(step);
+    const step = (msLeft: () => number) => {
+      if (!measureSome(msLeft)) cancel = whenIdle(step);
     };
     cancel = whenIdle(step);
     return () => cancel();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [key, data, nav]);
+  }, [originKey, data, nav]);
   const [late, setLate] = useState(false);
   useEffect(() => {
     if (data !== undefined) return;
     const t = window.setTimeout(() => setLate(true), PATIENCE_MS);
     return () => window.clearTimeout(t);
   }, [data]);
-  const routes = done && done.key === key ? done.routes : null;
-  const pending = Boolean(nav && origin) && !routes && (data === undefined ? !late : data !== null);
+  const routes = done && done.originKey === originKey ? done.routes : null;
+  const isMapWorthWaitingFor = data === undefined ? !late : data !== null;
+  const pending = Boolean(nav && origin) && !routes && isMapWorthWaitingFor;
   return { routes, pending, nothingYet: pending && !done && !late };
 }

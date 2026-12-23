@@ -17,17 +17,17 @@ const Loading = () => (
   </div>
 );
 
-const NoMap = ({ says = "" }: { says?: string }) => (
+const NoMap = ({ timesAreEstimates }: { timesAreEstimates?: boolean }) => (
   <div className="grid h-full w-full place-items-center rounded-xl border border-line bg-canvas p-6 text-center" role="status">
     <p className="max-w-xs text-sm text-ink-2">
       <MapPinOff className="mx-auto mb-2 h-5 w-5 text-ink-3" aria-hidden />
-      The map couldn&apos;t load. The times and steps still work{says}.
+      The map couldn&apos;t load. The times and steps still work{timesAreEstimates && ", from our estimates"}.
     </p>
   </div>
 );
 
 const NoFlat = () => <NoMap />;
-function No3D({ onUnsupported }: AirportMap3DProps) {
+function FallBackToFlat({ onUnsupported }: AirportMap3DProps) {
   useEffect(() => {
     onUnsupported();
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -36,7 +36,10 @@ function No3D({ onUnsupported }: AirportMap3DProps) {
 }
 
 const load3D = () => import("./map3d/airport-map-3d");
-const AirportMap3D = dynamic<AirportMap3DProps>(() => load3D().then((m) => m.default, () => No3D), { ssr: false, loading: Loading });
+const preload3D = () => {
+  load3D().catch(() => {});
+};
+const AirportMap3D = dynamic<AirportMap3DProps>(() => load3D().then((m) => m.default, () => FallBackToFlat), { ssr: false, loading: Loading });
 const AirportMap = dynamic<AirportMapProps>(() => import("./airport-map").then((m) => m.default, () => NoFlat), { ssr: false, loading: Loading });
 
 export function LoungeMap({
@@ -55,12 +58,10 @@ export function LoungeMap({
   flat: boolean;
   onFlat: () => void;
 }) {
-  useEffect(() => {
-    load3D().catch(() => {});
-  }, []);
+  useEffect(preload3D, []);
 
   if (map.data === undefined) return <Loading />;
-  if (map.data === null) return <NoMap says=", from our estimates" />;
+  if (map.data === null) return <NoMap timesAreEstimates />;
   if (flat) {
     const shut = new Set(props.ways.filter((w) => w.state === "closed").map((w) => w.lounge.id));
     return (

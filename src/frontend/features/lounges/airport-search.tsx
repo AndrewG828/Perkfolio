@@ -1,6 +1,6 @@
 "use client";
 
-import { useId, useMemo, useState, type MouseEvent } from "react";
+import { useId, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import { Search } from "lucide-react";
 import { airports } from "@/shared/data/lounges";
@@ -8,10 +8,9 @@ import type * as AirportPlaces from "@/shared/lib/airport-places";
 import { searchResults, type AirportResult } from "@/shared/lib/airport-query";
 import { loungeCountByAirport } from "@/shared/lib/lounge-directory";
 import { cn } from "@/shared/lib/format";
-import { PLACE_ICON } from "./place-icon";
+import { keepFocusInBox, PLACE_ICON } from "./suggestions";
 
-const ours = airports.filter((a) => loungeCountByAirport[a.code]);
-const keepFocusInBox = (e: MouseEvent) => e.preventDefault();
+const airportsWithLounges = airports.filter((a) => loungeCountByAirport[a.code]);
 
 export function AirportSearch({ carry = "", size = "md", className }: { carry?: string; size?: "md" | "lg"; className?: string }) {
   const id = useId();
@@ -20,16 +19,18 @@ export function AirportSearch({ carry = "", size = "md", className }: { carry?: 
   const [open, setOpen] = useState(false);
   const [active, setActive] = useState(0);
   const [terminals, setTerminals] = useState<typeof AirportPlaces | null>(null);
-  const load = () => {
+  const loadTerminals = () => {
     if (!terminals) import("@/shared/lib/airport-places").then(setTerminals).catch(() => {});
   };
 
-  const results = useMemo(() => searchResults(query, ours, terminals), [query, terminals]);
+  const results = useMemo(() => searchResults(query, airportsWithLounges, terminals), [query, terminals]);
 
   const shown = open && query.trim().length > 0;
-  const at = Math.min(active, results.length - 1);
+  const highlighted = Math.min(active, results.length - 1);
   const go = (r: AirportResult | undefined) => {
-    if (r) router.push(`/lounges/${r.airport.code}${r.from ? `${carry ? `${carry}&` : "?"}from=${encodeURIComponent(r.from)}` : carry}`);
+    if (!r) return;
+    const from = r.from ? `${carry ? "&" : "?"}from=${encodeURIComponent(r.from)}` : "";
+    router.push(`/lounges/${r.airport.code}${carry}${from}`);
   };
 
   return (
@@ -49,22 +50,22 @@ export function AirportSearch({ carry = "", size = "md", className }: { carry?: 
         placeholder="Airport and terminal, like JFK T4"
         value={query}
         onFocus={() => {
-          load();
+          loadTerminals();
           setOpen(true);
         }}
         onChange={(e) => {
-          load();
+          loadTerminals();
           setQuery(e.target.value);
           setActive(0);
           setOpen(true);
         }}
         onKeyDown={(e) => {
-          if (e.key === "Enter") go(results[at]);
+          if (e.key === "Enter") go(results[highlighted]);
           else if (e.key === "Escape") setOpen(false);
           else if ((e.key === "ArrowDown" || e.key === "ArrowUp") && results.length) {
             e.preventDefault();
             if (!open) return setOpen(true);
-            const next = (at + (e.key === "ArrowDown" ? 1 : results.length - 1)) % results.length;
+            const next = (highlighted + (e.key === "ArrowDown" ? 1 : results.length - 1)) % results.length;
             setActive(next);
             document.getElementById(`${id}-${next}`)?.scrollIntoView({ block: "nearest" });
           }
@@ -78,7 +79,7 @@ export function AirportSearch({ carry = "", size = "md", className }: { carry?: 
         aria-autocomplete="list"
         aria-expanded={shown}
         aria-controls={`${id}-results`}
-        aria-activedescendant={shown && results[at] ? `${id}-${at}` : undefined}
+        aria-activedescendant={shown && results[highlighted] ? `${id}-${highlighted}` : undefined}
       />
       {shown && (
         <ul
@@ -94,8 +95,8 @@ export function AirportSearch({ carry = "", size = "md", className }: { carry?: 
                 key={`${r.airport.code} ${r.place?.kind} ${r.place?.title} ${r.from}`}
                 id={`${id}-${i}`}
                 role="option"
-                aria-selected={i === at}
-                className={cn("flex cursor-pointer items-center gap-3 px-4 py-3", i === at ? "bg-sky" : "hover:bg-sky/60")}
+                aria-selected={i === highlighted}
+                className={cn("flex cursor-pointer items-center gap-3 px-4 py-3", i === highlighted ? "bg-sky" : "hover:bg-sky/60")}
                 onMouseDown={keepFocusInBox}
                 onClick={() => go(r)}
               >
