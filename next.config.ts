@@ -2,12 +2,27 @@ import type { NextConfig } from "next";
 
 const ALLOW_USE_MY_LOCATION = "geolocation=(self)";
 
+const IS_DEV = process.env.NODE_ENV === "development";
+
 /**
- * Security headers on every response. The CSP is deliberately narrow (no script rules, which would need per-request
- * nonces and break static rendering): it blocks framing (clickjacking), plugins and <base> hijacking.
+ * Inline scripts stay allowed: blocking them needs per-request nonces, which break static rendering.
  */
+const contentSecurityPolicy = [
+  "default-src 'self'",
+  `script-src 'self' 'unsafe-inline'${IS_DEV ? " 'unsafe-eval'" : ""}`,
+  "style-src 'self' 'unsafe-inline'",
+  "img-src 'self' data: blob:",
+  "font-src 'self' data:",
+  `connect-src 'self' https://overpass-api.de${IS_DEV ? " ws:" : ""}`,
+  "form-action 'self' https://accounts.google.com",
+  "frame-src 'none'",
+  "frame-ancestors 'none'",
+  "object-src 'none'",
+  "base-uri 'self'",
+].join("; ");
+
 const securityHeaders = [
-  { key: "Content-Security-Policy", value: "frame-ancestors 'none'; object-src 'none'; base-uri 'self'" },
+  { key: "Content-Security-Policy", value: contentSecurityPolicy },
   { key: "X-Frame-Options", value: "DENY" },
   { key: "X-Content-Type-Options", value: "nosniff" },
   { key: "Referrer-Policy", value: "strict-origin-when-cross-origin" },

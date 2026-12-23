@@ -188,6 +188,14 @@ The repository's upsert only writes if the stored version equals `base`; the new
   (`placeAt()`'s `beforeSecurity`). Nor can they tell floors apart: where areas with other lounges or flights are one
   above the other (`orIn`: Frankfurt's A and Z gates), the page asks which one you're in, by the gates each has at that
   stand (A50 or Z50), or by the halls' names when both have that number (Delhi's gate 27).
+- **Finding your airport:** "Use my location" under the search box on `/` and `/lounges` (`find-my-airport.tsx`) opens the
+  airport you're at and hands the spot over in memory (`phone-location.ts`, good for a minute, gone once read), so its page
+  picks the closest lounge without a second tap. `shared/lib/nearest-airport.ts` decides: away from every airport, or when
+  the spot is too rough to choose, it offers up to three airports with their distances instead.
+- **Location privacy:** one `getCurrentPosition` per tap, never `watchPosition`. `onLeavingApp()` clears everything taken
+  from the phone when the app is hidden or closed, as do opening another page and 15 minutes passing. A place that came
+  from the phone never goes in the URL (`isFromPhone`), the route cache, storage or a request, and airports suggested from
+  it aren't prefetched. The CSP in `next.config.ts` lists every host a page may contact.
 - **Directions:** `shared/data/airport-nav.ts` describes every airport in the directory as zones (gates, checkpoints,
   airside train/walk/bus links with minutes and optional `caution`, `connectingOnly` for a bus you can't take from
   outside security, `stopsAtGate` for the gates a bus stops at when a good source names them, and `landside`, the way

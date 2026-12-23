@@ -33,6 +33,7 @@ import {
   zoneForLounge,
   type Origin,
 } from "@/shared/lib/wayfinding";
+import { usesMiles } from "@/shared/lib/nearest-airport";
 import { shortCardName } from "@/shared/lib/card-name";
 import { isoDate } from "@/shared/lib/dates";
 import { useHydrated } from "@/frontend/state/wallet-store";
@@ -67,7 +68,7 @@ export function AirportView(props: AirportViewProps) {
 
 function Visit({ code, nav, photo }: AirportViewProps) {
   const airport = airportByCode.get(code)!;
-  const miles = airport.country === "United States";
+  const miles = usesMiles(airport);
   const access = useAccessSelection();
   const hydrated = useHydrated();
   const [onlyMine, setOnlyMine] = useState(false);
@@ -109,6 +110,7 @@ function Visit({ code, nav, photo }: AirportViewProps) {
   const [from, setFrom] = useState(() => placeIn(params));
   const [toId, setToId] = useState(() => params.get("to") ?? "");
   const [spot, setSpot] = useState<Spot | null>(null);
+  const [isFromPhone, setIsFromPhone] = useState(false);
   const [step, setStep] = useState<number | null>(null);
   const [flat, setFlat] = useState(false);
   const lastAddress = useRef<string | null>(null);
@@ -123,12 +125,13 @@ function Visit({ code, nav, photo }: AirportViewProps) {
       setFrom(placeIn(sp));
       setToId(sp.get("to") ?? "");
       setSpot(null);
+      setIsFromPhone(false);
       setStep(null);
       return true;
     };
     const writeAddress = () => {
       const sp = new URLSearchParams(window.location.search);
-      if (from) sp.set("from", from);
+      if (from && !isFromPhone) sp.set("from", from);
       else sp.delete("from");
       if (toId) sp.set("to", toId);
       else sp.delete("to");
@@ -140,7 +143,7 @@ function Visit({ code, nav, photo }: AirportViewProps) {
     const changedWhileHidden = followAddress();
     if (!changedWhileHidden) writeAddress();
     return () => window.removeEventListener("popstate", followAddress);
-  }, [from, toId]);
+  }, [from, toId, isFromPhone]);
 
   // Memoized on what was typed (the map redraws its route only when the origin or route really changes).
   const resolved = useMemo(() => (nav ? resolvePlace(nav, from, all) : null), [nav, from, all]);
@@ -181,13 +184,24 @@ function Visit({ code, nav, photo }: AirportViewProps) {
   const startFromSpot = (s: Spot) => {
     setSpot(s);
     setFrom(placeToShare(s));
+    setIsFromPhone(s.source === "phone");
     movedTo(s.zone);
   };
 
   const map = useAirportMap(code, nav);
   const { routes: measured, pending: timesPending, nothingYet } = useMeasuredRoutes(map.data, nav, origin, all);
   const orderPending = nothingYet && !nearestUnknown;
-  const locating = useLocation(code, map.data, nav, miles, startFromSpot);
+  const locating = useLocation(code, map.data, nav, miles, {
+    isUsed: isFromPhone,
+    onFound: startFromSpot,
+    onForget: () => {
+      if (!isFromPhone) return;
+      setSpot(null);
+      setFrom("");
+      setIsFromPhone(false);
+      setStep(null);
+    },
+  });
 
   // Closed lounges are never ranked or picked for you (you can still choose one to see where it is).
   const openToday = all.filter((l) => !closed(l));
@@ -278,6 +292,7 @@ function Visit({ code, nav, photo }: AirportViewProps) {
   const mapBox = useRef<HTMLDivElement>(null);
   const startFromPlace = (value: string, isStillTyping = false) => {
     locating.cancel();
+    setIsFromPhone(isFromPhone && value !== "" && value === notThroughYet?.value);
     setSpot(null);
     setFrom(value);
     const next = nav && value ? resolvePlace(nav, value, all) : null;
