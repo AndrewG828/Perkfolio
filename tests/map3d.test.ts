@@ -2,7 +2,7 @@ import { test, type TestContext } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { clampView, fitView, freeCenter, groundAt, metersPerPixel, mixView, project, raised, routeHeading, shortestTurn, viewProjection, wayView, type Frame, type View } from "../src/frontend/features/lounges/map3d/camera";
+import { aimedAbove, clampView, fitView, freeCenter, groundAt, metersPerPixel, mixView, project, raised, routeHeading, shortestTurn, viewProjection, wayView, type Frame, type View } from "../src/frontend/features/lounges/map3d/camera";
 import { MapEngine, type FrameInfo } from "../src/frontend/features/lounges/map3d/engine";
 import { airfieldMesh, alongRoute, beaconMesh, LINE_FLOATS, PALETTE, personMesh, planeMesh, routeMesh, shapesOf, terminalMesh, terminalShapes, trainMesh, VERTEX_BYTES, type MeshData } from "../src/frontend/features/lounges/map3d/geometry";
 import { attachGestures, dragTo, turnAt, zoomAt, type GestureHost } from "../src/frontend/features/lounges/map3d/gestures";
@@ -30,6 +30,18 @@ test("x is east and y south, headings turn clockwise from north, and a view with
   assert.ok(facingEast.y < middle.y, "and up the screen");
   const roof = project(down, wide, 0, 0, 30);
   assert.deepEqual([roof.x, roof.y], [middle.x, middle.y], "from straight above, a roof is over its floor");
+});
+
+test("aimed above a spot, the camera has that height in the middle, as near as the spot was", () => {
+  for (const tilt of [0, 47, 58])
+    for (const heading of [0, 75, 200])
+      for (const up of [0, 20, 60]) {
+        const p = project(aimedAbove({ ...view, tilt, heading }, up), phone, view.x, view.y, up);
+        const [cx, cy] = freeCenter(phone);
+        near(p.x, cx, 1e-6, "across");
+        near(p.y, cy, 1e-6, "down");
+        near(p.depth, view.dist, 1e-6, "away");
+      }
 });
 
 test("a pixel on the ground and the spot under it are each other's", () => {
@@ -651,6 +663,25 @@ test("the preview waits at each pause, rests at the lounge and then is over", (t
   near(paused.length * 10, 2500, 20, "ms at the pause");
   near(walked.length * 10, 6000 + 2500 + 1300, 50, "ms from the start to the end of the rest");
   assert.deepEqual(ends, ["over"]);
+});
+
+test("the preview keeps you in the middle of the map, also up on a train's arc", (t) => {
+  const { engine, frames, run } = engineWithoutPictures(t);
+  engine.resize(phone, 1);
+  engine.setRoute({ segments: [{ mode: "walk", pts: [[0, 0], [0, -40]] }, { mode: "train", pts: [[0, -40], [0, -1140]] }, { mode: "walk", pts: [[0, -1140], [0, -1180]] }], start: [0, 0], end: [0, -1180], startAt: "gate" }, [0, -1180]);
+  const { path } = engine;
+  assert.ok(Math.max(...path.map((p) => p.y)) > 40, "the arc is high");
+  engine.playWalk([], () => {});
+  run(4000, 16);
+  const walked = frames.filter((f) => f.walkAt !== null);
+  assert.ok(walked.length > 1000);
+  const [cx, cy] = freeCenter(phone);
+  for (const f of walked) {
+    const you = alongRoute(path, f.walkAt!)!;
+    const p = project(f.view, f.frame, you.x, you.z, you.y * f.heightScale);
+    near(p.x, cx, 4, `across, ${Math.round(f.walkAt!)} m on`);
+    near(p.y, cy, 45, `down, ${Math.round(f.walkAt!)} m on`);
+  }
 });
 
 test("a preview ends once, whatever takes the camera, also before it has flown to its start", (t) => {
