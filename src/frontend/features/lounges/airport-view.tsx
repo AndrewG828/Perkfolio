@@ -33,6 +33,7 @@ import {
   zoneForLounge,
   type Origin,
 } from "@/shared/lib/wayfinding";
+import { usesMiles } from "@/shared/lib/nearest-airport";
 import { shortCardName } from "@/shared/lib/card-name";
 import { isoDate } from "@/shared/lib/dates";
 import { useHydrated } from "@/frontend/state/wallet-store";
@@ -67,7 +68,7 @@ export function AirportView(props: AirportViewProps) {
 
 function Visit({ code, nav, photo }: AirportViewProps) {
   const airport = airportByCode.get(code)!;
-  const miles = airport.country === "United States";
+  const miles = usesMiles(airport);
   const access = useAccessSelection();
   const hydrated = useHydrated();
   const [onlyMine, setOnlyMine] = useState(false);

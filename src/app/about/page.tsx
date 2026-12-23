@@ -217,8 +217,8 @@ export default function AboutPage() {
               until you reset it on the tracker. We never ask for card numbers or bank logins.
             </p>
             <p>
-              &ldquo;Use my location&rdquo; on an airport&apos;s map asks your browser where you are, only when you tap it, and works out
-              your terminal on your device: your location isn&apos;t sent to us, saved, or put in the page&apos;s link. The maps are files
+              &ldquo;Use my location&rdquo; asks your browser where you are, only when you tap it, and works out your airport and
+              terminal on your device: your location isn&apos;t sent to us, saved, or put in the page&apos;s link. The maps are files
               on this site. If one can&apos;t load, your browser asks OpenStreetMap&apos;s Overpass service for the terminal outlines;
               that request names the airport, and nothing about you or your wallet. Use Export on the tracker to back up your data or move it without
               signing in.
