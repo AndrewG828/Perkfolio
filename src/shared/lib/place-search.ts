@@ -130,7 +130,7 @@ function vocabularyAt(nav: AirportNav, lounges: readonly Lounge[]): AirportVocab
 
 const DESCRIBING = wordSet("satellite north south east west main central international domestic national schengen nonschengen great head new building");
 const TOO_VAGUE_ALONE = [...DESCRIBING, ...GENERIC_WORDS].filter((w) => w !== "satellite");
-const SAID_OF_MANY_LOUNGES = wordSet("club business first class air airline airlines airways");
+const SAID_OF_MANY_LOUNGES = wordSet("club business first class airline airlines airways");
 
 function isOrStartsOneOf(words: Iterable<string>, { word, mayBeUnfinished }: Word): boolean {
   const mayStartOne = word.length >= (mayBeUnfinished ? 3 : 4) && !DESCRIBING.has(word);
@@ -383,7 +383,7 @@ function gatesNumbersCouldBe(nav: AirportNav, typed: readonly Thing[]): PlaceMat
   return labels.flatMap((label) => nav.zones.flatMap((z) => gatesIn(nav, z, label, false).map((g) => gatePlace(nav, z, g, scoreOf(g)))));
 }
 
-const COMMON_IN_LOUNGES = new Set([...SAID_OF_MANY_LOUNGES, ...DESCRIBING]);
+const COMMON_IN_LOUNGES = new Set([...SAID_OF_MANY_LOUNGES, ...DESCRIBING, "air"]);
 
 function knownThings(here: AirportVocabulary, things: readonly Thing[]): Thing[] {
   const isKnown = (t: Thing) => isInPlaceNames(here, t) || isInLoungeNames(here, t);

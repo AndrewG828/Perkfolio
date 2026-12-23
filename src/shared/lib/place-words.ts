@@ -80,8 +80,8 @@ const HOUR_OF_DAY = /\b\d{1,2}\s*(?:[ap]\.?m|o\W?clock)\b/;
 const HOURS_AND_MINUTES = /\b\d\d?h\d\d\b/;
 const LENGTH_OF_TIME = /\b\d+(?:\.\d+)?[\s-]*(?:more )?(?:min(?:ute)?s?|h(?:ou)?rs?|days?)\b(?! suites)/;
 const COMPANIONS = /\bwith \d+ [a-z]+/;
-const GROUP_SIZE = /\b\w+ of us\b|\b(?:family|party|group) of \w+|\bplus \d+\b/;
-const HOUR_OF_FLIGHT = /\b(?:(?:flight|departs|departing|departure|leaves|leaving|takes off|takeoff|boards)(?: is)? at|until|till) (?:1[0-2]|[1-9])\b(?!:)/;
+const GROUP_SIZE = /\b(?:\d+|two|three|four|five|six|both|all|some|(?:a )?(?:couple|few)|rest) of us\b|\b(?:family|party|group) of \w+|\bplus \d+\b/;
+const HOUR_OF_FLIGHT = /\b(?:(?:flight|departs|departing|departure|leaves|leaving|takes? off|takeoff|boards)(?: is)? at|until|till) (?:1[0-2]|[1-9])\b(?!:)/;
 const TIMES_AND_COUNTS = new RegExp(
   [CLOCK_TIME, HOUR_OF_DAY, HOURS_AND_MINUTES, LENGTH_OF_TIME, COMPANIONS, GROUP_SIZE, HOUR_OF_FLIGHT].map((r) => r.source).join("|"),
   "gi",
@@ -101,7 +101,7 @@ const NOT_YET =
   "(?:not|no|pas|never|havent|hasnt|didnt|cant|cannot|couldnt|almost|nearly|yet to|about to|before|going to|gonna|need to|needs to|have to|has to|trying to|waiting to|ready to)";
 const LINKING_WORDS = "(?: (?:i|we|he|hemos|encore|yet|been|be|gone|going|go|got|gotten|get|getting|make it|made it|even|quite|fully|to))*";
 const UNLESS_A_GATE = "(?! (?:the )?(?:gate|[a-z]{0,2} ?\\d))";
-const UNLESS_CUSTOMS = "(?!(?: the| going| clearing| passing| through| immigration and)* customs\\b)";
+const UNLESS_CUSTOMS = "(?!(?: the| with| going| clearing| passing| through| immigration and)* customs\\b)";
 const IN_FRONT_OF_A_TERMINAL = "in front of(?= (?:terminal \\w+|t ?(?:\\d\\w?|[a-g]))$)";
 const STATION = "(?:train|tube|metro|rail|railway) station";
 const ALWAYS_BEFORE_SECURITY = [
@@ -119,9 +119,14 @@ const anyOf = (parts: readonly string[], flags = "") => new RegExp(`\\b(?:${part
 
 const AFTER_GOING_THROUGH = new RegExp(`\\bafter (?:i |we )?(?:go|going|went|get|getting|got|clearing|passing)\\b${UNLESS_CUSTOMS}`);
 const NOT_THROUGH_YET = new RegExp(`\\b${NOT_YET}${LINKING_WORDS} (?:through|clear|cleared|clearing|airside|checked in)\\b${UNLESS_A_GATE}`);
-const DONE = "(?:done(?: with)?|did|finished|completed|exited|left(?! of| side)|out of)";
-const NOT_PAST_SECURITY = new RegExp(`\\b(?:${NOT_YET}${LINKING_WORDS} (?:past|pass|passed|in|inside|do|finish|complete|exit|leave|${DONE})|go(?:ing)? through)${UP_TO_4_WORDS} ${CHECKPOINT}\\b`);
-const PAST_SECURITY = new RegExp(`\\b(?:after|past|passed|through|cleared|beyond|behind|inside|post|other side of|${DONE})${UNLESS_CUSTOMS}${UP_TO_4_WORDS} ${CHECKPOINT}\\b`);
+const DONE = "(?:done|did|finished|completed|exited|just left|out of)";
+const SMALL_WORDS = "(?: (?:with|the|my|our|us|all|la|le|el|por|de|at|terminal \\w+|t ?\\d\\w?))*";
+const NOT_PAST_SECURITY = new RegExp(
+  `\\b(?:(?:${NOT_YET}${LINKING_WORDS} (?:past|pass|passed|in|inside|do|finish|finished|complete|completed|exit|leave|left|done with|out of)|go(?:ing)? through)${UP_TO_4_WORDS}|${NOT_YET}${LINKING_WORDS} ${DONE}${SMALL_WORDS}) ${CHECKPOINT}\\b`,
+);
+const PAST_SECURITY = new RegExp(
+  `\\b(?:(?:after|past|passed|through|cleared|beyond|behind|inside|post|other side of)${UNLESS_CUSTOMS}${UP_TO_4_WORDS}|${DONE}${UNLESS_CUSTOMS}${SMALL_WORDS}) ${CHECKPOINT}\\b`,
+);
 const SAYS_AIRSIDE = new RegExp(`\\bpostsecurity\\b|\\bairside\\b(?! \\d)|\\b${CHECKPOINT} (?:(?:is|was|all|already) )*(?:done|finished|completed?|cleared|passed)\\b`);
 const SIDE_BY_FIRST_MATCH: readonly [RegExp, "before" | "past"][] = [
   [AFTER_GOING_THROUGH, "past"],
@@ -167,6 +172,9 @@ const joinMultiWordNames = (s: string) =>
     .replace(/\bthe club\b/g, "theclub")
     .replace(/\bamerican express\b/g, "amex")
     .replace(/\bamerican eagle\b/g, "eagle")
+    .replace(/\bair lines?\b/g, "airlines")
+    .replace(/\bmoving (?:side|walk)\w*\b/g, "walkway")
+    .replace(/\b(?:pases?|passed) de abordar\b/g, "boarding")
     .replace(/\b(find|get|give|take|help|let|show|tell|bring|lead) us\b/g, "$1")
     .replace(/\bplane train\b/g, "planetrain")
     .replace(/\bnon (?=\w)|\bn[on] (?=schengen)/g, "non")
