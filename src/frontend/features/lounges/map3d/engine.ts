@@ -244,11 +244,11 @@ export class MapEngine {
     if (this.contextLost) return;
     if (!same || !this.meshes.floors) {
       const t = terminalMesh(data);
-      this.put("skirt", t.skirt);
+      this.put("skirt", t.shadeOutside);
       this.put("floors", t.floors);
-      this.put("shade", t.shade);
+      this.put("shade", t.shadeInside);
       this.put("walls", t.walls);
-      this.putLines("caps", t.caps);
+      this.putLines("caps", t.wallTops);
       this.floorRanges = t.floorRanges;
     }
     this.put("field", airfieldMesh(data, scene));
@@ -631,7 +631,7 @@ export class MapEngine {
     gl.uniform1f(this.line.u.uHalfWidth, Math.max(0.32, this.shot.mpp * 0.8));
     gl.uniform1f(this.line.u.uRaise, 0.02);
     gl.uniform1f(this.line.u.uReveal, WHOLE_LINE);
-    gl.uniform4f(this.line.u.uColor, ...unit(PALETTE.cap), 1);
+    gl.uniform4f(this.line.u.uColor, ...unit(PALETTE.wallTop), 1);
     this.drawMesh("caps");
   }
 

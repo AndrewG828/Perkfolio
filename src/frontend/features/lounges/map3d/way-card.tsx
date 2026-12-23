@@ -21,7 +21,8 @@ export function WayCard({ ref, way, step, onStep, playing, miles, full }: { ref:
   const onward = useRef<HTMLButtonElement>(null);
   const paged = useRef(false);
   useLayoutEffect(() => {
-    if (paged.current && document.activeElement === document.body) onward.current?.focus({ preventScroll: true });
+    const lostFocus = paged.current && document.activeElement === document.body;
+    if (lostFocus) onward.current?.focus({ preventScroll: true });
     paged.current = false;
   }, [step]);
   const onlyStepsCaution = full && steps.length === 1 ? steps[0].caution : undefined;

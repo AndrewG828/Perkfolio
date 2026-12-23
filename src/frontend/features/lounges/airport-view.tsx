@@ -377,8 +377,8 @@ function Visit({ code, nav, photo }: AirportViewProps) {
                 geo={geo}
                 pending={pending}
                 origin={origin}
-                here={spot?.source === "phone"}
-                zones={route?.zones ?? []}
+                locatedByPhone={spot?.source === "phone"}
+                zonesOnWay={route?.zones ?? []}
                 miles={miles}
                 step={step}
                 onStep={setStep}
