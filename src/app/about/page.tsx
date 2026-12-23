@@ -143,17 +143,35 @@ export default function AboutPage() {
           <section id="maps" className="scroll-mt-28 space-y-3">
             <h2 className="text-2xl font-semibold text-navy">Airport maps</h2>
             <p>
-              The 3D maps are drawn from OpenStreetMap data, published by the{" "}
+              The 3D maps are drawn from OpenStreetMap data: terminals, gates, jet bridges, aprons and the buildings around them. The
+              data is{" "}
+              <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener noreferrer" className="link">
+                ©&nbsp;OpenStreetMap contributors
+              </a>{" "}
+              (Open Database License) and published by the{" "}
               <a href="https://overturemaps.org" target="_blank" rel="noopener noreferrer" className="link">
                 Overture Maps Foundation
               </a>
-              : terminals, gates, jet bridges, aprons and the buildings around them. Which areas connect after security, and the
-              trains and walkways between them, come from the airports&apos; own pages and maps. The planes are there for scale: they
-              aren&apos;t live flights.
+              . Overture adds some buildings and a few roads from other open data: Microsoft ML Buildings, Google Open Buildings and
+              TomTom (also Open Database License), and Esri Community Maps and a{" "}
+              <a href="https://zenodo.org/records/8174931" target="_blank" rel="noopener noreferrer" className="link">
+                dataset of buildings in East Asia
+              </a>{" "}
+              by Qian Shi and others (both{" "}
+              <a href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noopener noreferrer" className="link">
+                CC BY 4.0
+              </a>
+              ). Some building heights come from the U.S. Geological Survey. We simplified the outlines.
+            </p>
+            <p>
+              Which areas connect after security, and the trains and walkways between them, come from the airports&apos; own pages
+              and maps where they publish them, otherwise from airlines, guides and travelers&apos; reports. The planes, and the jet
+              bridges where the map has none, are there for scale: the planes aren&apos;t live flights.
             </p>
             <p>
               The line follows the inside of the building, but it doesn&apos;t know about shops, barriers or a walkway closed for the
-              day, and walking times are estimates at an easy pace. Follow the airport&apos;s signs where they differ.
+              day, and walking times are estimates at an easy pace. Follow the airport&apos;s signs where they differ. Where nobody
+              publishes a lounge&apos;s exact spot, the map marks the part of the terminal with a dashed circle and gives no distance.
             </p>
           </section>
           <section id="photos" className="scroll-mt-28 space-y-3">

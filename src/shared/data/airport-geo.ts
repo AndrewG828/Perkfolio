@@ -1,12 +1,19 @@
 /**
- * Map data for airports in the lounge finder: the airport's reference point (for the embedded OpenStreetMap
- * view) and, where natural sorting gets it wrong, the real order of terminals/concourses (as you'd walk or ride
- * the train between them). Coordinates are the published airport reference points, rounded to ~100 m.
+ * Each airport's reference point (the published one, rounded to ~100 m) and, where natural sorting gets it wrong, the
+ * real order of its terminals/concourses (as you'd walk or ride the train between them).
+ *
+ * The point is where an airport's map starts counting: everything in public/airport-maps and public/airport-scenes is in
+ * meters from it, and "Use my location" is turned into meters from it too. So changing one means rebuilding that
+ * airport's map (npm run maps:build -- <raw-dir> <CODE> --replace), or people are shown away from where they are. An
+ * outline drawn by hand in scripts/map-fixes.ts (Paris's Terminal 2F) is in those meters too and has to be moved.
  */
 export interface AirportGeo {
   lat: number;
   lon: number;
-  /** Half-height of the map view in degrees; larger airports need a wider view. */
+  /**
+   * How far the airport reaches north and south of that point, in degrees (0.02 when not given): how much to ask
+   * OpenStreetMap for when the browser has to build the map itself.
+   */
   span?: number;
   /** Terminal names (as used in lounges.ts, before any comma) in physical order. */
   terminalOrder?: string[];
@@ -76,20 +83,3 @@ export const airportGeo: Record<string, AirportGeo> = {
   SYD: { lat: -33.9399, lon: 151.1753 },
   MEL: { lat: -37.669, lon: 144.841 },
 };
-
-const DEFAULT_SPAN = 0.02;
-
-/** OpenStreetMap embed URL centered on the airport (no API key; tiles load from openstreetmap.org). */
-export function osmEmbedUrl(code: string): string | null {
-  const g = airportGeo[code];
-  if (!g) return null;
-  const dLat = g.span ?? DEFAULT_SPAN;
-  const dLon = dLat * 1.6 / Math.max(0.3, Math.cos((g.lat * Math.PI) / 180));
-  const bbox = [g.lon - dLon, g.lat - dLat, g.lon + dLon, g.lat + dLat].map((n) => n.toFixed(4)).join(",");
-  return `https://www.openstreetmap.org/export/embed.html?bbox=${bbox}&layer=mapnik`;
-}
-
-export function osmLink(code: string): string | null {
-  const g = airportGeo[code];
-  return g ? `https://www.openstreetmap.org/?mlat=${g.lat}&mlon=${g.lon}#map=15/${g.lat}/${g.lon}` : null;
-}
