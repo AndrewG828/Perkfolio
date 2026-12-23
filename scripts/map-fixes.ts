@@ -10,6 +10,7 @@ interface MapFix {
   why: string;
   nameTerminals?: Record<OsmId, string>;
   drawTerminals?: Record<string, [x: number, y: number][]>;
+  splitTerminals?: Record<string, [name: string, xInside: number, yInside: number][]>;
   dropTerminals?: string[];
   cutOutBuildings?: OsmId[];
   strayGates?: [ref: string, x: number, y: number][];
@@ -36,6 +37,17 @@ export const MAP_FIXES: Record<string, MapFix> = {
   HKG: { why: "Passengers check in at Terminal 2 since May 2026. It has no gates of its own yet.", nameTerminals: { w1204348925: "Terminal 2" } },
   HND: { why: "A public building joined to Terminal 3, with a lounge in it.", nameTerminals: { w819644297: "Haneda Airport Garden" } },
   SIN: { why: "A public building joined to Terminal 1, with a lounge in it.", nameTerminals: { w744520551: "Jewel" } },
+  PEK: {
+    why: "Terminal 3's three buildings, a train ride apart, are mapped as one.",
+    splitTerminals: {
+      "Terminal 3": [
+        ["Terminal 3C", 967, 1967],
+        ["Terminal 3D", 733, 767],
+        ["Terminal 3E", 673, -467],
+      ],
+    },
+  },
+  PVG: { why: "Terminal 3 is under construction.", dropTerminals: ["Terminal 3"] },
   MEX: { why: "Terminal ADO is a bus station.", dropTerminals: ["Terminal ADO"] },
   YYZ: {
     why: "The Infield Concourse is a one-way bus ride after security, and which flights use it isn't confirmed, so the directions leave it out.",
@@ -107,7 +119,21 @@ export function fixMap(map: AirportMapData, elements: OsmElement[]): AirportMapD
     else terminals.push({ name, rings });
   }
   for (const [name, ring] of Object.entries(fix.drawTerminals ?? {})) if (!terminals.some((t) => t.name === name)) terminals.push({ name, rings: [ring] });
+  for (const [whole, parts] of Object.entries(fix.splitTerminals ?? {})) {
+    const at = terminals.findIndex((t) => t.name === whole);
+    if (at < 0) continue;
+    const { rings, holes = [] } = terminals[at];
+    const buildings = parts.map(([name, x, y]) => {
+      const ring = rings.find((r) => isInRing([x, y], r));
+      if (!ring) throw new Error(`${map.code}: no part of ${whole} around ${x}, ${y} for ${name}; look it up again`);
+      const itsHoles = holes.filter((h) => isInRing(h[0], ring));
+      return { name, rings: [ring], ...(itsHoles.length ? { holes: itsHoles } : {}) };
+    });
+    terminals.splice(at, 1, ...buildings);
+  }
   const isStray = (g: AirportMapData["gates"][number]) => (fix.strayGates ?? []).some(([ref, x, y]) => g.ref === ref && Math.hypot(g.x - x, g.y - y) < 5);
-  const gates = map.gates.filter((g) => !fix.dropTerminals?.includes(g.t ?? "") && !isStray(g));
+  const gates = map.gates
+    .filter((g) => !fix.dropTerminals?.includes(g.t ?? "") && !isStray(g))
+    .map((g) => (g.t && fix.splitTerminals?.[g.t] ? { ...g, t: null } : g));
   return { ...map, terminals, gates: labelGates(map.code, gates, terminals) };
 }

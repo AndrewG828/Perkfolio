@@ -315,3 +315,24 @@ test("the maps that ship have the terminals that map fixes name and draw, and no
     for (const [ref, x, y] of fix.strayGates ?? []) assert.ok(!mapOf(code).gates.some((g) => g.ref === ref && Math.hypot(g.x - x, g.y - y) < 5), `${code}: the stray ${ref} is still on the map`);
   }
 });
+
+test("in Beijing and Shanghai, gates carry the numbers on the signs, in the terminal they belong to", () => {
+  const terminalOfGate = (code: string, ref: string) => mapOf(code).gates.filter((g) => g.ref.split("/").includes(ref)).map((g) => g.t);
+  for (const [code, ref, terminal] of [
+    ["PEK", "5", "Terminal 2"],
+    ["PEK", "33", "Terminal 2"],
+    ["PEK", "A5", "West Satellite"],
+    ["PEK", "C28", "Terminal 3C"],
+    ["PEK", "D05", "Terminal 3D"],
+    ["PEK", "E19", "Terminal 3E"],
+    ["PKX", "B36", "Main Terminal"],
+    ["PKX", "E36", "Main Terminal"],
+    ["PVG", "15", "Terminal 1"],
+    ["PVG", "C73", "Terminal 2"],
+    ["PVG", "D73", "Terminal 2"],
+    ["PVG", "H159", "Satellite S2"],
+    ["PVG", "G137", "Satellite S1"],
+    ["SHA", "26", "Terminal 2"],
+  ])
+    assert.deepEqual(terminalOfGate(code, ref), [terminal], `${code} ${ref}`);
+});

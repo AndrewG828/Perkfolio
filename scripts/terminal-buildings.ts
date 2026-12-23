@@ -12,8 +12,8 @@ interface Building {
   gatesNear: number;
 }
 
-const TERMINAL_NAME = /\b(terminal|concourse|pier|satellite|gates?|airside|boarding area|flugsteig|halle?)\b/i;
-const EXACT_TERMINAL_NAME = /^(?:passenger |finger )?terminal [0-9a-z]{1,2}$/i;
+const TERMINAL_NAME = /\b(terminal|concourse|pier|satellite|gates?|airside|boarding area|flugsteig|halle?)\b|\d号航站楼|卫星厅/i;
+const EXACT_TERMINAL_NAME = /^(?:(?:passenger |finger )?terminal [0-9a-z]{1,2}|\d号航站楼)$/i;
 const TERMINAL_PART_NAME = /\b(ticketing|baggage|bag claim|customs|arrivals?|departures?|lobby|atrium|connector|security|rotunda|check-?in|main hall|skywalk|walkway|bridge)\b/i;
 const OTHER_BUILDING_NAME = /\b(parking|garage|cargo|freight|fedex|ups|dhl|executive|fbo|hotel|cruise|ferry|bus|coach|rental|fire|police|maintenance|catering|hangar|airmail|post|private|general aviation|signature|warehouse|office|hall of|town hall|city hall|station)\b/i;
 const OTHER_BUILDING_KINDS = new Set(["parking", "garage", "hotel", "hangar", "warehouse", "house", "residential", "apartments", "retail", "industrial", "train_station", "roof", "shed", "storage_tank", "carport", "school", "church", "office"]);

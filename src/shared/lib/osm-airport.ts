@@ -75,6 +75,21 @@ const GATE_LABELS: Record<string, (osmRef: string, terminal: string | null) => s
     const isCargoStand = /^C[A-E]\d$/.test(osmRef);
     return isCargoStand ? null : osmRef;
   },
+  PEK: (osmRef, terminal) => {
+    const [stand, hall, gate] = /^([12])(\d\d)$/.exec(osmRef) ?? [];
+    if (!stand) return osmRef;
+    if (hall === "1") return terminal === "West Satellite" ? `A${Number(gate)}` : null;
+    return terminal === "Terminal 2" ? String(Number(gate)) : null;
+  },
+  PVG: (osmRef, terminal) => {
+    const lettersOfHall: Record<string, string> = { "Terminal 2": "CD", "Satellite S1": "HG", "Satellite S2": "HG" };
+    const letters = lettersOfHall[terminal ?? ""];
+    const [first, last = first] = osmRef.split(/[-/]/).map(Number);
+    if (!letters || !(last - first < 5)) return osmRef;
+    const numbers = Array.from({ length: last - first + 1 }, (_, i) => first + i);
+    return [...letters].flatMap((letter) => numbers.map((n) => `${letter}${n}`)).join("/");
+  },
+  SHA: (osmRef, terminal) => (terminal === "Terminal 1" ? null : osmRef),
 };
 
 export function labelGates(code: string, gates: AirportMapData["gates"], terminals: AirportMapData["terminals"]): AirportMapData["gates"] {
@@ -119,10 +134,24 @@ function terminalOf(gate: [number, number], terminals: AirportMapData["terminals
   return nearest.name;
 }
 
+const NAMES_ABROAD: [RegExp, (digit: string) => string][] = [
+  [/第\s*(\d)\s*(?:旅客)?\s*ターミナル/, (digit) => `Terminal ${digit}`],
+  [/^S(\d)卫星厅$/, (digit) => `Satellite S${digit}`],
+  [/西区卫星厅$/, () => "West Satellite"],
+  [/(\d)号航站楼$/, (digit) => `Terminal ${digit}`],
+  [/^航站楼$/, () => "Main Terminal"],
+];
+
 const terminalName = (name: string | null) => {
-  const jp = /第\s*([0-9０-９])\s*(?:旅客)?\s*ターミナル/.exec(name ?? "");
-  return jp ? `Terminal ${jp[1].normalize("NFKC")}` : name;
+  const plain = name?.normalize("NFKC") ?? "";
+  for (const [pattern, english] of NAMES_ABROAD) {
+    const match = pattern.exec(plain);
+    if (match) return english(match[1]);
+  }
+  return name;
 };
+
+const GATE_NUMBER = /^[A-Z]?\d{1,3}$/;
 
 export function build(code: string, raw: { elements: OsmElement[] }): AirportMapData {
   const g = airportGeo[code];
@@ -143,15 +172,15 @@ export function build(code: string, raw: { elements: OsmElement[] }): AirportMap
       const rings = outline(code, e);
       const holes = courtyards(code, e);
       if (rings.length) terminals.push({ name: terminalName(t.name ?? t.ref ?? null), rings, ...(holes.length ? { holes } : {}) });
-    } else if (t.aeroway === "gate" && e.lat !== undefined && t.ref) {
-      const ref = gateRef(t.ref);
+    } else if (t.aeroway === "gate" && e.lat !== undefined && (t.ref || GATE_NUMBER.test(t.name ?? ""))) {
+      const ref = gateRef(t.ref ?? t.name!);
       const [x, y] = proj({ lat: e.lat, lon: e.lon! });
       if (ref) gates.push({ ref, x, y, t: null });
     }
   }
-  const area = passengerArea(gates, terminals);
   // Which named terminal building each gate is in (or nearest to), to tell apart same-numbered gates (JFK 1 vs 8).
   const labeled = labelGates(code, gates, terminals);
+  const area = passengerArea(gates, terminals) ?? passengerArea(labeled, terminals.filter((t) => t.name));
   return { code, origin: [g.lat, g.lon], terminals, ...(area ? { area } : {}), runways, gates: labeled, attribution: "© OpenStreetMap contributors (ODbL)" };
 }
 

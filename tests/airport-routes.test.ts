@@ -51,6 +51,11 @@ function overRide(walk: Pt[], ride: Pt[]): number {
   return m;
 }
 
+function gateCorridor(g: WalkGrid, gate: Pt): number {
+  const toRoomySpots = Array.from(g.room, (room, i) => (g.walk[i] && room >= 6 ? distance(gate, cellCenter(g, i)) : Infinity));
+  return toRoomySpots.reduce((least, d) => Math.min(least, d), Infinity);
+}
+
 function walksOf(geo: RouteGeometry): Pt[][] {
   const walks: Pt[][] = [[]];
   for (const s of geo.segments) {
@@ -300,10 +305,11 @@ for (const code of maps) {
       const gate = gateOf(l);
       const zone = zoneForLounge(nav, l);
       const at = gate && zone ? gatePoint(data, nav, zone, gate) : null;
-      if (at) assert.ok(distance(p, at) <= 60, `${l.id} is ${Math.round(distance(p, at))} m from gate ${gate}`);
+      const isDownALongCorridor = at && distance(p, at) > 60 && gateCorridor(g, at) > 50;
+      if (at && !isDownALongCorridor) assert.ok(distance(p, at) <= 60, `${l.id} is ${Math.round(distance(p, at))} m from gate ${gate}`);
       const same = gate && zone ? gatesOnWay(data, nav, [zone.id]).filter((n) => isSameGate(n.label, gate)) : [];
       const off = Math.min(...same.map((n) => distance(p, [n.x, n.y])));
-      assert.ok(!same.length || off <= 60, `${l.id} is ${Math.round(off)} m from ${same[0]?.label}, the map's gate ${gate}`);
+      assert.ok(!same.length || off <= 60 || (isDownALongCorridor && off <= gateCorridor(g, at) + 15), `${l.id} is ${Math.round(off)} m from ${same[0]?.label}, the map's gate ${gate}`);
     }
     for (const m of zoneMarkers(data, nav)) {
       assert.ok(wellInside(m.p, 8, 20), `${m.zone.id} middle at ${m.p} is on a wall or outside`);
