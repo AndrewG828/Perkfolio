@@ -1,7 +1,6 @@
 import Link from "next/link";
 import { cn } from "@/shared/lib/format";
 
-/** Whose data the airport maps are made of: wherever a map shows. The About page has the whole list, with licenses. */
 export function MapCredit({ className }: { className?: string }) {
   return (
     <p className={cn("text-ink-2", className)}>

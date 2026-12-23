@@ -1,12 +1,5 @@
 import { projector, type OsmElement } from "../src/shared/lib/osm-airport";
 
-/**
- * Which buildings make up an airport's terminals, for airports whose map is built from Overture data (it keeps every
- * building but not OpenStreetMap's "aeroway=terminal" tag): the buildings gates are at, the ones named like a terminal
- * next to them or as big as one, and the halls and connectors that touch those. What this gets wrong at one airport
- * goes in map-fixes.ts.
- */
-
 type Pt = [number, number];
 interface Building {
   e: OsmElement;
@@ -15,16 +8,13 @@ interface Building {
   rings: Pt[][];
   box: [number, number, number, number];
   area: number;
-  /** Gates this is the closest building to. */
   gates: number;
-  /** Gates it's close to, whatever stands between (a canopy, a walkway). */
   near: number;
 }
 
 const TERMINAL_NAME = /\b(terminal|concourse|pier|satellite|gates?|airside|boarding area|flugsteig|halle?)\b/i;
 const PART_NAME = /\b(ticketing|baggage|bag claim|customs|arrivals?|departures?|lobby|atrium|connector|security|rotunda|check-?in|main hall|skywalk|walkway|bridge)\b/i;
 const NOT_TERMINAL = /\b(parking|garage|cargo|freight|fedex|ups|dhl|executive|fbo|hotel|cruise|ferry|bus|coach|rental|fire|police|maintenance|catering|hangar|airmail|post|private|general aviation|signature|warehouse|office|hall of|town hall|city hall|station)\b/i;
-/** "Terminal C" and nothing more: a terminal even when no gate is mapped at it (Monterrey's). */
 const IS_TERMINAL = /^(?:passenger |finger )?terminal [0-9a-z]{1,2}$/i;
 const NOT_CLASS = new Set(["parking", "garage", "hotel", "hangar", "warehouse", "house", "residential", "apartments", "retail", "industrial", "train_station", "roof", "shed", "storage_tank", "carport", "school", "church", "office"]);
 
@@ -65,7 +55,6 @@ export function terminalBuildings(code: string, elements: OsmElement[]): OsmElem
     if (area < 60) continue;
     all.push({ e, id: e.tags.osm ?? "", name: e.tags.name ?? "", rings, box, area, gates: 0, near: 0 });
   }
-  // Each gate counts for the building it's at.
   for (const g of gates) {
     let best: { d: number; b: Building | null } = { d: 25, b: null };
     for (const b of all) {
@@ -97,15 +86,12 @@ export function terminalBuildings(code: string, elements: OsmElement[]): OsmElem
       }
     }
   }
-  // An outline drawn over several concourses ("Central Terminal" over E, F and G) hides which one a gate is in: leave it
-  // out when the concourses cover it anyway. The most specific building comes first, so gates take its name.
   const specific = (b: Building) => (/\b(concourse|pier|satellite|gates?)\b/i.test(b.name) ? 0 : b.name ? 1 : 2);
   const parts = [...picked].sort((a, b) => (Math.abs(a.area - b.area) < 0.03 * a.area ? specific(a) - specific(b) : 0) || a.area - b.area);
   const kept = parts.filter((b, i) => !coveredBy(b, parts.slice(0, i).filter((p) => TERMINAL_NAME.test(p.name))));
   return kept.map((b) => ({ ...b.e, tags: { ...b.e.tags, aeroway: "terminal" } }));
 }
 
-/** True when nearly all of a building lies in the others (checked on a 6 m grid). */
 function coveredBy(b: Building, others: Building[]): boolean {
   const over = others.filter((o) => boxesNear(o.box, b.box, 0));
   if (!over.length) return false;

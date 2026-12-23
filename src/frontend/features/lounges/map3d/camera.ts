@@ -1,25 +1,14 @@
-/**
- * The 3D map's camera: it looks at a point on the ground (x east, y south, in meters) from a distance, turned by a
- * heading (degrees clockwise from north at the top of the screen) and tilted away from straight down. World axes in the
- * matrices are x = east, y = up, z = south. Pure math, so it's tested without a browser.
- */
-
 export type Pt = [number, number];
 export type Mat4 = Float32Array;
 
 export interface View {
-  /** Point on the ground at the center of the free area. */
   x: number;
   y: number;
-  /** Meters from the camera to that point. */
   dist: number;
-  /** Direction that's up on the screen, in degrees clockwise from north. */
   heading: number;
-  /** 0 looks straight down (a flat map); more leans toward the horizon. */
   tilt: number;
 }
 
-/** The map's size in CSS pixels, and the edges covered by panels and controls. */
 export interface Frame {
   width: number;
   height: number;
@@ -33,17 +22,13 @@ export const MAX_DIST = 14_000;
 
 const rad = (deg: number) => (deg * Math.PI) / 180;
 
-/** Pixels per unit of slope: how big one meter looks one meter away. */
 export const focal = (f: Frame) => f.height / 2 / Math.tan(rad(FOV) / 2);
 
-/** Meters on the ground that one CSS pixel covers at the point the camera looks at. */
 export const metersPerPixel = (v: View, f: Frame) => v.dist / focal(f);
 
-/** Center of the part of the map no panel covers, in CSS pixels. */
 export const freeCenter = (f: Frame): Pt => [(f.pad.left + f.width - f.pad.right) / 2, (f.pad.top + f.height - f.pad.bottom) / 2];
 
 interface Basis {
-  /** Ground directions (east, south) that are right and up on the screen. */
   right: Pt;
   ahead: Pt;
   sin: number;
@@ -56,7 +41,6 @@ function basis(v: View): Basis {
   return { right: [Math.cos(h), Math.sin(h)], ahead: [Math.sin(h), -Math.cos(h)], sin: Math.sin(t), cos: Math.cos(t) };
 }
 
-/** Where a point (at a height above the ground) is on the map, in CSS pixels, with its distance from the camera. */
 export function project(v: View, f: Frame, x: number, y: number, up = 0): { x: number; y: number; depth: number } {
   const b = basis(v);
   const [dx, dy] = [x - v.x, y - v.y];
@@ -68,14 +52,12 @@ export function project(v: View, f: Frame, x: number, y: number, up = 0): { x: n
   return { x: cx + r * k, y: cy - (a * b.cos + up * b.sin) * k, depth };
 }
 
-/** The point on the ground under a pixel, or null above the horizon. */
 export function groundAt(v: View, f: Frame, px: number, py: number): Pt | null {
   const b = basis(v);
   const [cx, cy] = freeCenter(f);
   const F = focal(f);
   const sx = (px - cx) / F;
   const sy = (cy - py) / F;
-  // On the ground: a·cos = sy·(dist + a·sin), so a = sy·dist / (cos − sy·sin).
   const den = b.cos - sy * b.sin;
   if (den < 1e-3) return null;
   const a = (sy * v.dist) / den;
@@ -83,7 +65,6 @@ export function groundAt(v: View, f: Frame, px: number, py: number): Pt | null {
   return [v.x + r * b.right[0] + a * b.ahead[0], v.y + r * b.right[1] + a * b.ahead[1]];
 }
 
-/** Angle difference b − a in degrees, −180…180. */
 export const turn = (a: number, b: number) => ((((b - a) % 360) + 540) % 360) - 180;
 
 export const clampView = (v: View): View => ({
@@ -93,11 +74,6 @@ export const clampView = (v: View): View => ({
   heading: ((v.heading % 360) + 360) % 360,
 });
 
-/**
- * The closest view with this heading and tilt that keeps every point (with its height, e.g. a pin's) inside the free
- * area. `margin` is the space left around them in pixels; `pad` is for edges to keep clear this time that aren't the
- * frame's own (a card that's only there now: the camera still looks at the middle of the frame's free area).
- */
 export function fitView(points: readonly (readonly [number, number, number?])[], heading: number, tilt: number, f: Frame, margin = 36, minDist = MIN_DIST, pad = f.pad): View {
   if (!points.length) return { x: 0, y: 0, dist: 2000, heading, tilt };
   const xs = points.map((p) => p[0]);
@@ -140,16 +116,11 @@ export function fitView(points: readonly (readonly [number, number, number?])[],
   return clampView(v);
 }
 
-/**
- * The way to turn the map for a route: you at the bottom, the lounge toward the top. On a wide map the route leans
- * across it, which uses the width; on a tall one it runs straight up.
- */
 export function routeHeading(points: readonly Pt[], f: Frame): number {
   if (points.length < 2) return 0;
   const [a, b] = [points[0], points[points.length - 1]];
   let [dx, dy] = [b[0] - a[0], b[1] - a[1]];
   if (Math.hypot(dx, dy) < 25) {
-    // A loop back to where it starts: use its farthest point.
     const far = points.reduce((m, p) => (Math.hypot(p[0] - a[0], p[1] - a[1]) > Math.hypot(m[0] - a[0], m[1] - a[1]) ? p : m), a);
     [dx, dy] = [far[0] - a[0], far[1] - a[1]];
   }
@@ -157,13 +128,11 @@ export function routeHeading(points: readonly Pt[], f: Frame): number {
   const bearing = (Math.atan2(dx, -dy) * 180) / Math.PI;
   const aspect = (f.width - f.pad.left - f.pad.right) / Math.max(1, f.height - f.pad.top - f.pad.bottom);
   const lean = Math.max(0, Math.min(58, (aspect - 0.8) * 62));
-  // Lean left or right, whichever leaves north closer to the top.
   const options = [bearing - lean, bearing + lean];
   const best = options.reduce((m, h) => (Math.abs(turn(0, h)) < Math.abs(turn(0, m)) ? h : m));
   return ((best % 360) + 360) % 360;
 }
 
-/** The view of a way, or a stretch of it: under the card at the top left, or beside it when that's closer. */
 export function wayView(way: readonly (readonly [number, number, number])[], f: Frame, o: { card: { right: number; bottom: number }; flat: boolean; closest: number; heading?: number; pin?: Pt; pinHeight: number }): View {
   const MARGIN = 34;
   const below = (gap: number) => ({ ...f.pad, top: Math.max(f.pad.top, o.card.bottom + gap) });
@@ -182,7 +151,6 @@ export function wayView(way: readonly (readonly [number, number, number])[], f: 
   return beside.dist < under.dist ? beside : under;
 }
 
-/** The view a share `t` (0–1) of the way from one to another, turning the short way round and zooming evenly. */
 export function mixView(a: View, b: View, t: number): View {
   return {
     x: a.x + (b.x - a.x) * t,
@@ -193,17 +161,14 @@ export function mixView(a: View, b: View, t: number): View {
   };
 }
 
-/** Where the camera is, in world axes (east, up, south). */
 export function eye(v: View): [number, number, number] {
   const b = basis(v);
   return [v.x - b.ahead[0] * v.dist * b.sin, v.dist * b.cos, v.y - b.ahead[1] * v.dist * b.sin];
 }
 
-/** World → clip space (column-major, for WebGL), with the view's point at the center of the free area. */
 export function viewProjection(v: View, f: Frame): Mat4 {
   const b = basis(v);
   const [ex, ey, ez] = eye(v);
-  // Camera axes in world coordinates: right, up, and back (away from what it looks at).
   const rx = [b.right[0], 0, b.right[1]];
   const ux = [b.ahead[0] * b.cos, b.sin, b.ahead[1] * b.cos];
   const bx = [-b.ahead[0] * b.sin, b.cos, -b.ahead[1] * b.sin];
@@ -214,7 +179,6 @@ export function viewProjection(v: View, f: Frame): Mat4 {
   const px = (2 * F) / f.width;
   const py = (2 * F) / f.height;
   const [cx, cy] = freeCenter(f);
-  // Shifts the image so the point looked at lands on the free area's center.
   const ox = (2 * cx) / f.width - 1;
   const oy = 1 - (2 * cy) / f.height;
   const zz = (far + near) / (near - far);
@@ -226,7 +190,6 @@ export function viewProjection(v: View, f: Frame): Mat4 {
     m[8 + i] = z;
     m[12 + i] = w;
   };
-  // clip.w = distance in front of the camera = −(back · (p − eye)).
   row(0, px * rx[0] - ox * bx[0], px * rx[1] - ox * bx[1], px * rx[2] - ox * bx[2], -px * dot(rx) + ox * dot(bx));
   row(1, py * ux[0] - oy * bx[0], py * ux[1] - oy * bx[1], py * ux[2] - oy * bx[2], -py * dot(ux) + oy * dot(bx));
   row(2, zz * bx[0], zz * bx[1], zz * bx[2], -zz * dot(bx) + zw);

@@ -4,7 +4,6 @@ import { MapPinned, Navigation } from "lucide-react";
 import type { Airport, Lounge } from "@/shared/data/types";
 import { appleMapsUrl, googleMapsUrl } from "@/shared/lib/wayfinding";
 
-/** Where we have no terminal map of our own: hand the chosen lounge to Apple or Google Maps, which walk you there. */
 export function MapAppsPanel({
   airport,
   lounges,

@@ -12,12 +12,11 @@ import type { Origin } from "@/shared/lib/wayfinding";
 
 const cache = new Map<string, Promise<AirportMapData | null>>();
 const scenes = new Map<string, Promise<AirportScene | null>>();
-const LOCAL_KEY = (code: string) => `perkfolio:airport-map:v1:${code}`;
+const localKey = (code: string) => `perkfolio:airport-map:v1:${code}`;
 
-/** Builds the map in the browser from OpenStreetMap when there's no pre-built file for this airport. */
 async function buildFromOsm(code: string): Promise<AirportMapData | null> {
   try {
-    const saved = window.localStorage.getItem(LOCAL_KEY(code));
+    const saved = window.localStorage.getItem(localKey(code));
     if (saved) return JSON.parse(saved) as AirportMapData;
   } catch {}
   const res = await fetch("https://overpass-api.de/api/interpreter", {
@@ -29,7 +28,7 @@ async function buildFromOsm(code: string): Promise<AirportMapData | null> {
   const data = build(code, await res.json());
   if (data.gates.length === 0 && data.terminals.length === 0) return null;
   try {
-    window.localStorage.setItem(LOCAL_KEY(code), JSON.stringify(data));
+    window.localStorage.setItem(localKey(code), JSON.stringify(data));
   } catch {}
   return data;
 }
@@ -47,19 +46,16 @@ function loadMap(code: string) {
   return cache.get(code)!;
 }
 
-/**
- * Runs `fn` when the browser is idle, or soon anyway (the map may keep it busy drawing), passing how many milliseconds
- * it may take before it should yield; returns a cancel function.
- */
+const SLICE_MS = 12;
+
 function whenIdle(fn: (budget: () => number) => void): () => void {
   const w = window as Window & {
     requestIdleCallback?: (cb: (deadline: { timeRemaining: () => number; didTimeout: boolean }) => void, opts?: { timeout: number }) => number;
     cancelIdleCallback?: (id: number) => void;
   };
-  /** Up to 12 ms from now. */
   const slice = () => {
     const t0 = performance.now();
-    return () => 12 - (performance.now() - t0);
+    return () => SLICE_MS - (performance.now() - t0);
   };
   if (w.requestIdleCallback && w.cancelIdleCallback) {
     const id = w.requestIdleCallback(
@@ -75,7 +71,6 @@ function whenIdle(fn: (budget: () => number) => void): () => void {
   return () => window.clearTimeout(id);
 }
 
-/** What's around the terminals (planes, taxiways, roads): only for airports with a pre-built map, and never required. */
 function loadScene(code: string) {
   if (!scenes.has(code))
     scenes.set(
@@ -90,12 +85,10 @@ function loadScene(code: string) {
 }
 
 export interface AirportMapState {
-  /** The map, once it's loaded and its zones and pins are worked out; null when it couldn't load. */
   data: AirportMapData | null | undefined;
   scene: AirportScene | null | undefined;
 }
 
-/** Loads an airport's map and works out its walkable grid, zones and pins in idle time (once per airport). */
 export function useAirportMap(code: string, nav: AirportNav | null): AirportMapState {
   const [data, setData] = useState<AirportMapData | null | undefined>(undefined);
   const [scene, setScene] = useState<AirportScene | null | undefined>(undefined);
@@ -111,13 +104,10 @@ export function useAirportMap(code: string, nav: AirportNav | null): AirportMapS
     };
   }, [code, nav]);
 
-  // The walkable grid, zones, pins and crossings take ~150–350 ms to work out the first time: do it in pieces of a
-  // few milliseconds when the browser is idle, not in a render. Later visits to the same airport find it cached.
   const ready = Boolean(data && nav && (prepared === data || isMapPrepared(data, nav)));
   useEffect(() => {
     if (!data || !nav || isMapPrepared(data, nav)) return;
     let cancel = () => {};
-    // A few pieces per idle period, while it has time to spare (each piece takes a few milliseconds).
     const step = (budget: () => number) => {
       do {
         if (prepareMapStep(data, nav)) return setPrepared(data);
@@ -133,22 +123,15 @@ export function useAirportMap(code: string, nav: AirportNav | null): AirportMapS
 
 const measured = new WeakMap<AirportMapData, Map<string, MeasuredRoute | null>>();
 
-/** How long to hold out for the map before going by our own estimates of the times. */
-const PATIENCE = 4_000;
+const PATIENCE_MS = 4_000;
+const MOST_KEPT_ROUTES = 400;
 
 export interface MeasuredWays {
-  /** The way to every lounge from where the traveler is, or null while there's none (yet). */
   routes: Map<string, MeasuredRoute> | null;
-  /** They're on their way, and worth waiting for. */
   pending: boolean;
-  /** Nothing's been measured or shown yet: until the map is here, which lounge is the closest is only a guess. */
-  first: boolean;
+  nothingYet: boolean;
 }
 
-/**
- * The way to every lounge, measured on the map from where the traveler is. It takes well under a second once the map is
- * here, in pieces while the browser is idle.
- */
 export function useMeasuredRoutes(data: AirportMapData | null | undefined, nav: AirportNav | null, origin: Origin | null, lounges: readonly Lounge[]): MeasuredWays {
   const key = data && nav && origin ? `${data.code}|${JSON.stringify(origin)}` : "";
   const [done, setDone] = useState<{ key: string; routes: Map<string, MeasuredRoute> } | null>(null);
@@ -156,8 +139,7 @@ export function useMeasuredRoutes(data: AirportMapData | null | undefined, nav: 
     if (!data || !nav || !origin) return;
     let known = measured.get(data);
     if (!known) measured.set(data, (known = new Map()));
-    // Only where you are now is worth keeping.
-    if (known.size > 400) known.clear();
+    if (known.size > MOST_KEPT_ROUTES) known.clear();
     const todo = [...lounges];
     const routes = new Map<string, MeasuredRoute>();
     const run = (budget: () => number): boolean => {
@@ -181,17 +163,15 @@ export function useMeasuredRoutes(data: AirportMapData | null | undefined, nav: 
     };
     cancel = whenIdle(step);
     return () => cancel();
-    // The key says everything about the origin; the lounges come with the airport.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [key, data, nav]);
-  // A map that doesn't come (a stalled connection) mustn't leave the page without times.
   const [late, setLate] = useState(false);
   useEffect(() => {
     if (data !== undefined) return;
-    const t = window.setTimeout(() => setLate(true), PATIENCE);
+    const t = window.setTimeout(() => setLate(true), PATIENCE_MS);
     return () => window.clearTimeout(t);
   }, [data]);
   const routes = done && done.key === key ? done.routes : null;
   const pending = Boolean(nav && origin) && !routes && (data === undefined ? !late : data !== null);
-  return { routes, pending, first: pending && !done && !late };
+  return { routes, pending, nothingYet: pending && !done && !late };
 }

@@ -27,7 +27,6 @@ test("gates are parsed from locations and lounges sort by gate", () => {
   assert.deepEqual(e.lounges.map(gateOf).slice(0, 2), ["E11", "E15"]);
   assert.equal(gateOf({ ...e.lounges[0], location: "Mezzanine level near gate 64" }), "64");
   assert.equal(gateOf({ ...e.lounges[0], location: "After security" }), null);
-  // On the way to a range of gates isn't by the first of them; a lounge between two gates is.
   assert.equal(gateOf({ ...e.lounges[0], location: "One level up on the way to gates 13–22" }), null);
   assert.equal(gateOf({ ...e.lounges[0], location: "Near gates D11-D18" }), null);
   assert.equal(gateOf({ ...e.lounges[0], location: "On the way to gates 13–22, near gate 9" }), "9");
@@ -97,9 +96,8 @@ test("a lounge for certain gates' flights, or before security, says so in its ow
       for (const id of l.flightsFrom) assert.ok(nav.zones.some((z) => z.id === id), `${l.id}: there's no ${id} at ${l.airportCode}`);
       assert.match(l.notes ?? "", /\bonly for\b/i, l.id);
       const zone = zoneForLounge(nav, l)!;
-      assert.ok(l.flightsFrom.includes(zone.outside ?? zone.id), `${l.id} doesn't take flights from where it is`);
+      assert.ok(l.flightsFrom.includes(zone.landsideOf ?? zone.id), `${l.id} doesn't take flights from where it is`);
     }
-    // One that good sources disagree about says that instead.
     assert.equal(/\bbefore (?:security|immigration)\b/i.test(l.location ?? ""), l.beforeSecurity === true, `${l.id}: "${l.location}"`);
     assert.equal(/Sources disagree/.test(l.notes ?? ""), l.beforeSecurity === "likely", l.id);
   }

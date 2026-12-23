@@ -17,7 +17,6 @@ const Loading = () => (
   </div>
 );
 
-/** `says`: where the times come from then. */
 const NoMap = ({ says = "" }: { says?: string }) => (
   <div className="grid h-full w-full place-items-center rounded-xl border border-line bg-canvas p-6 text-center" role="status">
     <p className="max-w-xs text-sm text-ink-2">
@@ -27,13 +26,10 @@ const NoMap = ({ says = "" }: { says?: string }) => (
   </div>
 );
 
-/** In place of the flat map when its code doesn't load either. */
 const NoFlat = () => <NoMap />;
-/** In place of the 3D map when its code doesn't load (a lost connection, or a page from before an update): the flat one. */
 function No3D({ onUnsupported }: AirportMap3DProps) {
   useEffect(() => {
     onUnsupported();
-    // Once, not each time the page renders.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
   return <Loading />;
@@ -43,7 +39,6 @@ const load3D = () => import("./map3d/airport-map-3d");
 const AirportMap3D = dynamic<AirportMap3DProps>(() => load3D().then((m) => m.default, () => No3D), { ssr: false, loading: Loading });
 const AirportMap = dynamic<AirportMapProps>(() => import("./airport-map").then((m) => m.default, () => NoFlat), { ssr: false, loading: Loading });
 
-/** The airport map: in 3D where the browser can draw it, else flat; and a word when the airport's map won't load. */
 export function LoungeMap({
   map,
   route,
@@ -54,14 +49,12 @@ export function LoungeMap({
   ...props
 }: Omit<AirportMap3DProps, "data" | "scene" | "onUnsupported"> & {
   map: AirportMapState;
-  /** For the flat map. */
   route: Route | null;
   grants: Map<string, LoungeAccessGrant[]>;
   checking: boolean;
   flat: boolean;
   onFlat: () => void;
 }) {
-  // Fetch the 3D code while the airport's map loads, not after it.
   useEffect(() => {
     load3D().catch(() => {});
   }, []);

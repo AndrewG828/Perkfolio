@@ -1,7 +1,6 @@
 import type { Photo } from "@/shared/data/points/types";
 import { PhotoAttribution, PhotoFrame } from "@/frontend/components/photo-frame";
 
-/** An airport's photo on its lounge page, with the full credit underneath. */
 export function AirportPhoto({ photo }: { photo: Photo }) {
   return (
     <figure className="min-w-0">

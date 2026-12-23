@@ -54,19 +54,11 @@ interface AirportViewProps {
   photo?: ReactNode;
 }
 
-/**
- * The airport's page starts afresh each time it's opened: the router keeps pages you've left as they were, so searching
- * for another gate here would otherwise find the last one still in the box. Going Back still finds everything in place.
- */
 export function AirportView(props: AirportViewProps) {
   const { bfcacheId } = useRouter();
   return <Visit key={bfcacheId} {...props} />;
 }
 
-/**
- * One airport: say where you are and see the closest lounges, with the way to any of them on a 3D map; then which ones
- * your cards open, the concourse overview and the full list.
- */
 function Visit({ code, nav, photo }: AirportViewProps) {
   const airport = airportByCode.get(code)!;
   const miles = airport.country === "United States";
@@ -106,11 +98,9 @@ function Visit({ code, nav, photo }: AirportViewProps) {
   const visible = (l: Lounge) => inNetwork(l) && (!onlyMine || !checking || (!closed(l) && canEnter(l)));
   const others = bigAirports.filter((a) => a.code !== code).slice(0, 12);
 
-  // --- Where you are, and where to ---------------------------------------------------------------------------
   const params = useSearchParams();
   const [from, setFrom] = useState(() => params.get("from") ?? "");
   const [toId, setToId] = useState(() => params.get("to") ?? "");
-  /** An exact spot, tapped on the map or from the phone. It stays here: the address bar only gets a tapped gate or zone. */
   const [spot, setSpot] = useState<Spot | null>(null);
   const [step, setStep] = useState<number | null>(null);
   const [flat, setFlat] = useState(false);
@@ -143,7 +133,7 @@ function Visit({ code, nav, photo }: AirportViewProps) {
 
   // Memoized on what was typed (the map redraws its route only when the origin or route really changes).
   const resolved = useMemo(() => (nav ? resolvePlace(nav, from, all) : null), [nav, from, all]);
-  // Until the traveler says where they are, routes start at security so there's always a way to show.
+  // Until the traveler gives a gate, show the route from security so directions are always visible.
   const origin = useMemo<Origin | null>(() => {
     if (!nav) return null;
     if (spot) return originAt(nav, spot);
@@ -164,30 +154,25 @@ function Visit({ code, nav, photo }: AirportViewProps) {
   const separate = Boolean(nav && terminalsSeparate(nav));
   const stateOf = (l: Lounge): WayState => (closed(l) ? "closed" : !checking || !hydrated ? "any" : canEnter(l) ? "open" : "no");
 
-  /** The lounge they picked, if any. One the filters hide stays picked, in the address, for when they're off again. */
   const picked = all.find((l) => l.id === toId) ?? null;
   const explicit = picked && visible(picked) ? picked : null;
-  /** A change of place keeps the lounge you chose while you can still walk to it; from elsewhere it's back to the closest. */
   const moved = (zone?: string) => {
     setStep(null);
     if (!picked || !known || !nav || !zone) return;
     if (routeTo(nav, { kind: "zone", zone }, picked)?.reclearsSecurity ?? true) setToId("");
   };
 
-  // Every lounge's way, measured on the map once it's here; our own estimates until then, or without one.
   const map = useAirportMap(code, nav);
-  const { routes: measured, pending, first } = useMeasuredRoutes(map.data, nav, origin, all);
-  const waiting = first && !nearestUnknown;
+  const { routes: measured, pending, nothingYet } = useMeasuredRoutes(map.data, nav, origin, all);
+  const waiting = nothingYet && !nearestUnknown;
   const locating = useLocation(code, map.data, nav, miles, (s) => {
     setSpot(s);
     setFrom("");
     moved(s.zone);
   });
 
-  // Closest first. Closed lounges are never ranked or picked for you (you can still choose one to see where it is).
+  // Closed lounges are never ranked or picked for you (you can still choose one to see where it is).
   const openToday = all.filter((l) => !closed(l));
-  // Equally near ones (several in a hall, their exact spots unknown) keep this order: Priority Pass lounges, which most
-  // cards open, come after a card's or an airline's own.
   const inOrder = [...openToday].sort((a, b) => Number(a.network === "priority-pass") - Number(b.network === "priority-pass"));
   const ranked: Lounge[] =
     nav && origin
@@ -195,15 +180,12 @@ function Visit({ code, nav, photo }: AirportViewProps) {
         ? rankMeasured(inOrder.flatMap((l) => measured.get(l.id) ?? [])).map((m) => m.lounge)
         : rankByDistance(nav, origin, inOrder).map((r) => r.lounge)
       : [];
-  /** Those the filters leave: the list, and what's picked for you, go by them. */
   const near = ranked.filter(visible);
   const routeOf = (l: Lounge) => measured?.get(l.id)?.route ?? (nav && origin ? routeTo(nav, origin, l) : null);
-  /** Without the ones across passport control, for other flights than the traveler's: those are theirs to pick. */
   const here = near.filter((l) => !routeOf(l)?.otherSide);
   const seen = nearestUnknown ? all.filter((l) => near.includes(l)) : near;
   const mine = seen.filter((l) => stateOf(l) !== "no");
   const rest = seen.filter((l) => stateOf(l) === "no");
-  /** Ones the ranking leaves out: for other gates' passengers, or behind checkpoints you can't use from where you are. */
   const elsewhere = openToday.filter((l) => !ranked.includes(l) && visible(l));
   const forOthers = (l: Lounge) => routeOf(l)?.offLimits === "lounges";
   const shut = all.filter((l) => closed(l) && visible(l));
@@ -231,16 +213,11 @@ function Visit({ code, nav, photo }: AirportViewProps) {
     };
   };
 
-  // The automatic destination, when checking cards, is only ever a lounge they open: the nearest one the ranking
-  // reaches (at Heathrow, in your own terminal), or with no directions here, the first one. None: no destination, and
-  // the panel says why. Without cards to check, the nearest lounge (or the first open one). Where nothing is nearest yet
-  // the map shows the whole airport until you say where you are or pick a lounge.
   const checked = checking && hydrated;
   const openSeen = open.filter(visible);
   const target =
     explicit ??
     (nav ? (nearestUnknown ? null : ((checked ? here.find(canEnter) : here[0]) ?? null)) : ((checked ? openSeen[0] : openToday.find(visible)) ?? null));
-  /** The ones your cards open, when you can't use any of them from where you are (Heathrow's other terminals). */
   const outOfReach = nav && checked && !near.some(canEnter) ? elsewhere.filter(canEnter) : [];
   const route = nav && origin && target ? routeTo(nav, origin, target) : null;
   const selected = target ? wayOf(target) : null;
@@ -249,7 +226,6 @@ function Visit({ code, nav, photo }: AirportViewProps) {
     setStepOf(target?.id);
     setStep(null);
   }
-  /** All there is to go to, when it's all across passport control. */
   const across = nearestUnknown ? [] : near.filter((l) => !checked || canEnter(l)).map(wayOf);
   const acrossOnly = across.length > 0 && across.every((w) => w.otherSide);
   const geo = target ? (measured?.get(target.id)?.geo ?? null) : null;
@@ -258,16 +234,12 @@ function Visit({ code, nav, photo }: AirportViewProps) {
     { title: null, ways: mine.map(wayOf).filter((w) => !w.otherSide) },
     { title: "Past passport control", ways: mine.map(wayOf).filter((w) => w.otherSide) },
     { title: "Not with your cards", ways: rest.map(wayOf) },
-    // Toronto's are for passengers of other gates; Heathrow's are past checkpoints you can't use, some of them (Mexico
-    // City, Paris) in the same terminal.
     { title: "Behind other security checkpoints", ways: elsewhere.filter((l) => !forOthers(l)).map(wayOf) },
     { title: "For flights from other gates", ways: elsewhere.filter(forOthers).map(wayOf) },
     { title: "Closed for now", ways: shut.map(wayOf) },
   ];
   const listed = wayGroups.flatMap((g) => g.ways);
 
-  // A gate the map doesn't have: the walks are measured from close by, so say from where. (Once they're measured: the
-  // map isn't ready to be asked before.)
   const startsAt = useMemo(
     () => (measured && map.data && nav && origin?.kind === "gate" && origin.gate && !origin.at ? (originGeometry(map.data, nav, origin)?.startAt ?? null) : null),
     [measured, map.data, nav, origin],
@@ -299,10 +271,8 @@ function Visit({ code, nav, photo }: AirportViewProps) {
   const pick = (l: Lounge) => {
     setToId(l.id);
     setStep(null);
-    // From the lists further down, back up to the map.
     if (mapBox.current && mapBox.current.getBoundingClientRect().bottom < 200) stage.current?.scrollIntoView({ block: "start" });
   };
-  /** A step picked in the list. On a phone the map it shows on is above, by now partly out of sight. */
   const showStep = (i: number | null) => {
     setStep(i);
     if (i !== null && mapBox.current && mapBox.current.getBoundingClientRect().top < 0) mapBox.current.scrollIntoView({ block: "nearest" });
@@ -342,10 +312,8 @@ function Visit({ code, nav, photo }: AirportViewProps) {
       </a>
     </p>
   );
-  /** "Priority Pass lounge", or just "lounge". */
   const kind = `${network === "all" ? "" : `${loungeNetworks[network].short} `}lounge`;
   const onlyShut = closedHere.some((l) => inNetwork(l) && canEnter(l));
-  /** Why there's no lounge to show the way to yet, or what the list is going by. */
   const notice = !nav ? null : !listed.length ? (
     <>
       {onlyShut ? `The ${kind} your cards open here is closed for now.` : `Your cards don't open any ${kind} here.`}{" "}
@@ -394,7 +362,6 @@ function Visit({ code, nav, photo }: AirportViewProps) {
     <div className="bg-canvas">
       {nav && resolved && (
         <section ref={stage} aria-labelledby="closest-title" className="scroll-mt-20 pt-4 lg:pt-6 lg:[@media(max-height:800px)]:pt-4">
-          {/* Large screens: the box and the list beside the map. Phones: the box, the map, then the lounges to swipe through. */}
           <div className="mx-auto grid w-full max-w-[1440px] gap-3 lg:h-[clamp(520px,calc(100dvh-14.5rem),860px)] lg:grid-cols-[390px_minmax(0,1fr)] lg:grid-rows-[auto_minmax(0,1fr)] lg:gap-0 lg:px-8 lg:[@media(max-height:800px)]:h-[max(440px,calc(100dvh-12rem))]">
             <div className="relative z-20 min-w-0 px-4 lg:[grid-area:1/1/2/2] lg:rounded-tl-xl lg:border-t lg:border-l lg:border-line lg:bg-white lg:p-5 lg:pb-4">
               <PlacePicker nav={nav} airport={airport} lounges={all} value={from} label={label} note={note} result={spot ? { ok: true, origin: origin!, label: label! } : resolved} notYet={checkpoint?.checkpoint ? { past: clearedAt(checkpoint.checkpoint)!, value: `landside:${checkpoint.id}` } : null} onPick={place} locating={locating} />

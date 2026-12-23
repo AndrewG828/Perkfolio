@@ -1,25 +1,10 @@
-/**
- * Builds the airport maps from the raw map data, projected to meters:
- *   public/airport-maps/<CODE>.json    what routes are found on: terminal outlines, gates (with each one's terminal), runways
- *   public/airport-scenes/<CODE>.json  what's around them in 3D: aprons, taxiways, jet bridges, planes, roads, buildings
- *
- *   npm run maps:fetch -- <raw-dir> [CODE …]             # download the raw data first (scripts/overture.ts)
- *   npm run maps:build -- <raw-dir> [CODE …] [--replace] # then build
- *
- * An airport that already has a map keeps it, since its routes are tested against that outline (and only its scene is
- * rebuilt); --replace rebuilds the map too. Either way the map gets its fixes (map-fixes.ts). The raw data can also be
- * Overpass JSON saved as <raw-dir>/<CODE>.json, but an area whose outline it splits over several lines isn't drawn then.
- *
- * Map data © OpenStreetMap contributors (ODbL), Overture Maps Foundation. The app credits it on each map, and the About
- * page names the other sources in it.
- */
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { airportNav } from "../src/shared/data/airport-nav";
 import type { AirportMapData } from "../src/shared/lib/airport-map";
 import { build, type OsmElement } from "../src/shared/lib/osm-airport";
 import { buildScene } from "./airport-scene";
-import { fixMap } from "./map-fixes";
+import { fixMap, MAP_FIXES } from "./map-fixes";
 import { terminalBuildings } from "./terminal-buildings";
 
 export { build };
@@ -50,7 +35,6 @@ function main() {
         console.log(`${code}: map fixed (${map.terminals.length} terminal shapes, ${map.gates.length} gates)`);
       }
     } else {
-      // Overture's buildings carry their OpenStreetMap id (Overpass data has terminals already tagged as such).
       const overture = raw.elements.some((e) => e.tags?.building && e.tags.osm);
       const elements = overture
         ? [...terminalBuildings(code, raw.elements).map((e, i) => ({ ...e, id: -1 - i })), ...raw.elements.filter((e) => !e.tags?.building && e.tags?.aeroway !== "terminal")]
@@ -59,6 +43,7 @@ function main() {
       writeFileSync(mapFile, JSON.stringify(map));
       console.log(`${code}: ${map.terminals.length} terminal shapes, ${map.gates.length} gates, ${map.runways.length} runways`);
     }
+    if (MAP_FIXES[code]) console.log(`${code} map fixes: ${MAP_FIXES[code].why}`);
     const scene = buildScene(code, raw.elements, map);
     const json = JSON.stringify(scene);
     writeFileSync(join(scenes, `${code}.json`), json);

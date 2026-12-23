@@ -1,17 +1,3 @@
-/**
- * Wayfinding data for every airport in the lounge directory: zones (concourses or terminals), which gates are in each,
- * where you can clear security, and how zones connect *after* security (train, walkway or airside bus). Routing between
- * zones that aren't connected airside goes landside and through security again.
- *
- * Times are typical minutes, not measurements: walks on a map are measured on it instead. Connections change with
- * construction, so every route in the UI says "follow airport signs". The big airports were researched in November 2026
- * (LAX, SFO, ORD, MIA and PHX checked against recent reports), the rest in December 2026.
- *
- * `terminals` lists the exact `terminal` strings used for lounges in lounges.ts that belong to the zone (a test
- * checks every lounge at these airports lands in a zone), and what the map calls the zone's buildings where that's
- * something else (Paris Terminal 1's "Satellite T"), so the gates in them count as the zone's.
- */
-
 export type LinkMode = "walk" | "train" | "bus";
 
 export interface GateRule {
@@ -26,23 +12,12 @@ export interface NavZone {
   name: string;
   gates?: GateRule[];
   terminals?: string[];
-  /** Other buildings its gates are in, as the map names them. */
-  buildings?: string[];
-  /** Other names travelers use for it ("TBIT", "Main terminal"), so typing one finds it. */
+  alsoInBuildings?: string[];
   aliases?: string[];
   /** Security checkpoint that puts you in this zone, if there is one. */
   checkpoint?: string;
-  /**
-   * For a public building people may be in (Singapore's Jewel), the zone whose terminal it's joined to: being there is
-   * being before security, and that terminal's checkpoint is the one to go through.
-   */
-  outside?: string;
-  /**
-   * A hall where people only check in (Denver's Jeppesen Terminal): past its own security there's just the train to the
-   * gates, so being there is being before security.
-   */
-  checkIn?: true;
-  /** Which flights leave from here, where an airport splits them by passport control: within the Schengen area, or leaving it. */
+  landsideOf?: string;
+  checkInOnly?: true;
   flights?: "schengen" | "non-schengen";
   /**
    * How many stations the zone's train stops at, when it's more than one (in the zone's middle): DFW's terminals have
@@ -68,16 +43,8 @@ export interface AirportNav {
   zones: NavZone[];
   /** Airside connections; each works both ways. */
   links: NavLink[];
-  /**
-   * How to get between zones that aren't connected after security. `indoors`: it's a walk through the terminal's public
-   * halls (Miami), so the map draws it inside the building.
-   */
+  /** How to get between zones that aren't connected after security. */
   landside: { how: string; minutes: number; indoors?: boolean };
-  /**
-   * A lounge across a landside trip isn't one you can use, so it's left out of the nearest lounges and the automatic
-   * destination: "security" where departing travelers can only clear security in their own terminal (Heathrow),
-   * "lounges" where the lounges only take passengers flying from their own terminal (Toronto).
-   */
   ownTerminalOnly?: "security" | "lounges";
   note?: string;
 }
@@ -104,8 +71,7 @@ const chain = (ids: string[], mode: LinkMode, minutes: number, via?: string): Na
 const allPairs = (ids: string[], mode: LinkMode, minutes: number, via?: string): NavLink[] =>
   ids.flatMap((a, i) => ids.slice(i + 1).map((b) => ({ a, b, mode, minutes, via })));
 
-/** Heathrow Terminal 5's transit runs both ways, but coming back it's the arriving passengers' train. */
-const T5_BACK = "Travelers report that the transit train back to the main building lets you off in arrivals, so walk.";
+const T5_TRANSIT_BACK = "Travelers report that the transit train back to the main building lets you off in arrivals, so walk.";
 
 export const airportNav: Record<string, AirportNav> = {
   ATL: {
@@ -175,7 +141,7 @@ export const airportNav: Record<string, AirportNav> = {
   },
   DEN: {
     zones: [
-      { id: "J", name: "Jeppesen Terminal", aliases: ["Main Terminal", "Great Hall"], checkpoint: "Jeppesen Terminal security", checkIn: true },
+      { id: "J", name: "Jeppesen Terminal", aliases: ["Main Terminal", "Great Hall"], checkpoint: "Jeppesen Terminal security", checkInOnly: true },
       concourse("A"),
       concourse("B"),
       concourse("C"),
@@ -205,7 +171,6 @@ export const airportNav: Record<string, AirportNav> = {
       { a: "A", b: "B", mode: "walk", minutes: 5 },
       { a: "Main", b: "C", mode: "train", minutes: 5, via: "AeroTrain" },
       { a: "C", b: "D", mode: "walk", minutes: 3 },
-      // Opened November 10, 2026, over the AeroTrain station that also serves Concourses C and D.
       { a: "Main", b: "E", mode: "train", minutes: 5, via: "AeroTrain" },
       { a: "C", b: "E", mode: "walk", minutes: 4, via: "the underground walkway" },
     ],
@@ -227,7 +192,6 @@ export const airportNav: Record<string, AirportNav> = {
       },
       { id: "4", name: "Terminal 4", gates: numbers([40, 49]), terminals: ["Terminal 4"], checkpoint: "Terminal 4 security" },
       { id: "5", name: "Terminal 5", gates: numbers([50, 51], [53, 59]), terminals: ["Terminal 5"], checkpoint: "Terminal 5 security" },
-      // A building of its own on the far side of Terminal 8, for regional flights.
       { id: "5E", name: "American Eagle Terminal", aliases: ["Regional Terminal", "Eagle terminal"], gates: numbers([52, 52]), terminals: ["American Eagle Terminal"] },
       { id: "6", name: "Terminal 6", gates: numbers([60, 69]), terminals: ["Terminal 6"], checkpoint: "Terminal 6 security" },
       { id: "7", name: "Terminal 7", gates: numbers([70, 79]), terminals: ["Terminal 7"], checkpoint: "Terminal 7 security" },
@@ -308,7 +272,6 @@ export const airportNav: Record<string, AirportNav> = {
     landside: { how: "Everything at CLT is connected after security", minutes: 0 },
   },
   IAH: {
-    // Terminal B's own checkpoint is closed while its hall is rebuilt: its gates are reached through Terminal C's.
     zones: [terminal("A"), terminal("B", { checkpoint: undefined }), terminal("C"), terminal("D"), terminal("E")],
     links: [
       { a: "A", b: "B", mode: "train", minutes: 3, via: "Skyway train" },
@@ -364,11 +327,10 @@ export const airportNav: Record<string, AirportNav> = {
       { id: "5B", name: "Terminal 5, B gates", gates: [{ prefix: "B", from: 32, to: 48 }], terminals: ["Terminal 5B"] },
       { id: "5C", name: "Terminal 5, C gates", gates: [{ prefix: "C", from: 52, to: 66 }], terminals: ["Terminal 5C"] },
     ],
-    // Every lounge we list is in a main building, so these are walked toward it.
     links: [
       { a: "2", b: "2B", mode: "walk", minutes: 12, via: "the underground walkway" },
-      { a: "5", b: "5B", mode: "walk", minutes: 8, via: "the underground walkway", caution: T5_BACK },
-      { a: "5B", b: "5C", mode: "walk", minutes: 7, via: "the underground walkway", caution: T5_BACK },
+      { a: "5", b: "5B", mode: "walk", minutes: 8, via: "the underground walkway", caution: T5_TRANSIT_BACK },
+      { a: "5B", b: "5C", mode: "walk", minutes: 7, via: "the underground walkway", caution: T5_TRANSIT_BACK },
     ],
     landside: { how: "Free train between terminals (Elizabeth line or Heathrow Express; Terminals 2 and 3 share a station)", minutes: 15 },
     ownTerminalOnly: "security",
@@ -409,7 +371,6 @@ export const airportNav: Record<string, AirportNav> = {
     note: "Terminals 3 and 4 aren't connected after security.",
   },
 
-  // Rest of the United States (researched December 2026)
   AUS: {
     zones: [
       { id: "BJ", name: "Barbara Jordan Terminal", aliases: ["Main terminal", "Barbara Jordan"], gates: numbers([1, 37]), terminals: ["Barbara Jordan Terminal"], checkpoint: "Barbara Jordan Terminal security" },
@@ -689,7 +650,6 @@ export const airportNav: Record<string, AirportNav> = {
     note: "In Terminal B, security is in Concourse B, a short people mover ride from the main building.",
   },
 
-  // Rest of the Americas (researched December 2026)
   YYZ: {
     zones: [
       { id: "3A", name: "Terminal 3, A gates", aliases: ["Terminal 3", "Terminal 3 U.S. departures", "Terminal 3 transborder", "Pier A"], gates: letters("A"), checkpoint: "Terminal 3 security and U.S. customs (A gates)" },
@@ -755,7 +715,6 @@ export const airportNav: Record<string, AirportNav> = {
     note: "The lounges in Terminal B are past passport control, so they're only for international flights; domestic flights leave from Terminal C, which has its own security.",
   },
 
-  // Europe and the Gulf (researched December 2026)
   AMS: {
     zones: [
       { id: "B", name: "Pier B", aliases: ["B gates"], gates: letters("B"), flights: "schengen" },
@@ -930,7 +889,6 @@ export const airportNav: Record<string, AirportNav> = {
     note: "Terminals 1 and 3 aren't connected after security. The Maple Leaf Lounge in Terminal 1 and the Priority and SkyTeam lounges in Terminal 3 are past passport control, for flights that leave the Schengen area.",
   },
 
-  // Asia-Pacific (researched December 2026)
   BOM: {
     zones: [
       { id: "1", name: "Terminal 1", aliases: ["Terminal 1B", "Terminal 1C"], gates: numbers([1, 30]), checkpoint: "Terminal 1 security" },
@@ -946,10 +904,8 @@ export const airportNav: Record<string, AirportNav> = {
     zones: [
       { id: "1", name: "Terminal 1", aliases: ["Terminal 1D", "T1D"], gates: [{ prefix: "", from: 1, to: 33 }, { prefix: "D" }], terminals: ["Terminal 1"], checkpoint: "Terminal 1 security" },
       { id: "2", name: "Terminal 2", gates: [{ prefix: "T", from: 4 }], terminals: ["Terminal 2"], checkpoint: "Terminal 2 security" },
-      // Pier C's gates (27–41) went from domestic to international flights in September 2026. Not every sign and map has
-      // caught up, so those gates are in both, and the page asks.
       { id: "3D", name: "Terminal 3 domestic departures", aliases: ["Terminal 3"], gates: numbers([27, 62]), terminals: ["Terminal 3, domestic departures"], checkpoint: "Terminal 3 domestic security" },
-      { id: "3I", name: "Terminal 3 international departures", aliases: ["Terminal 3", "International Terminal"], gates: numbers([1, 41]), terminals: ["Terminal 3, international departures"], buildings: ["Terminal 3 Domestic"], checkpoint: "Terminal 3 international security" },
+      { id: "3I", name: "Terminal 3 international departures", aliases: ["Terminal 3", "International Terminal"], gates: numbers([1, 41]), terminals: ["Terminal 3, international departures"], alsoInBuildings: ["Terminal 3 Domestic"], checkpoint: "Terminal 3 international security" },
     ],
     links: [],
     landside: { how: "Shuttle bus every 20 minutes, free with a connecting ticket (20 to 25 minutes between Terminal 1 and Terminals 2 and 3). Terminals 2 and 3 are next to each other", minutes: 35 },
@@ -958,7 +914,7 @@ export const airportNav: Record<string, AirportNav> = {
   },
   HKG: {
     zones: [
-      { id: "T2", name: "Terminal 2", gates: [], terminals: ["Terminal 2"], checkpoint: "Terminal 2 security", checkIn: true },
+      { id: "T2", name: "Terminal 2", gates: [], terminals: ["Terminal 2"], checkpoint: "Terminal 2 security", checkInOnly: true },
       { id: "East", name: "East Hall", aliases: ["Terminal 1", "Terminal 1 East Hall"], gates: numbers([1, 12], [511, 530]), checkpoint: "Terminal 1 security" },
       { id: "Sat", name: "T1 Satellite Concourse", aliases: ["Satellite", "North Satellite Concourse"], gates: numbers([13, 21]) },
       { id: "Central", name: "Central Concourse", aliases: ["Terminal 1"], gates: numbers([23, 36]) },
@@ -998,7 +954,7 @@ export const airportNav: Record<string, AirportNav> = {
       { id: "2", name: "Terminal 2", gates: numbers([50, 73], [500, 513], [700, 702]), terminals: ["Terminal 2"], checkpoint: "Terminal 2 security" },
       { id: "2S", name: "Terminal 2 Satellite", aliases: ["Satellite"], gates: numbers([47, 49]) },
       { id: "3", name: "Terminal 3", aliases: ["International Terminal"], gates: numbers([105, 114], [131, 149]), terminals: ["Terminal 3"], checkpoint: "Terminal 3 security" },
-      { id: "3G", name: "Haneda Airport Garden", aliases: ["Airport Garden"], terminals: ["Terminal 3, Haneda Airport Garden"], outside: "3" },
+      { id: "3G", name: "Haneda Airport Garden", aliases: ["Airport Garden"], terminals: ["Terminal 3, Haneda Airport Garden"], landsideOf: "3" },
     ],
     links: [
       { a: "1", b: "1N", mode: "walk", minutes: 15 },
@@ -1045,14 +1001,12 @@ export const airportNav: Record<string, AirportNav> = {
       { id: "2E", name: "Terminal 2, E gates", gates: [{ prefix: "E", from: 1, to: 28 }], terminals: ["Terminal 2"], checkpoint: "Terminal 2 immigration" },
       { id: "2F", name: "Terminal 2, F gates", aliases: ["Terminal 2"], gates: [{ prefix: "F", from: 30, to: 60 }], terminals: ["Terminal 2, F gates"], checkpoint: "Terminal 2 immigration" },
       { id: "4", name: "Terminal 4", gates: [{ prefix: "G", from: 1, to: 21 }, { prefix: "H", from: 1, to: 8 }], terminals: ["Terminal 4"], checkpoint: "Terminal 4 immigration and security" },
-      { id: "J", name: "Jewel", aliases: ["Jewel Changi Airport"], terminals: ["Jewel"], outside: "1D" },
+      { id: "J", name: "Jewel", aliases: ["Jewel Changi Airport"], terminals: ["Jewel"], landsideOf: "1D" },
     ],
     links: [
       { a: "3A", b: "3B", mode: "walk", minutes: 7 },
       { a: "3B", b: "1C", mode: "train", minutes: 5, via: "Skytrain (or the moving walkways)" },
       { a: "1C", b: "1D", mode: "walk", minutes: 5 },
-      // 2 minutes more than the other Skytrain rides: the walks to and from it are longer, and with 5 the D gates were
-      // sent to Terminal 3 by way of Terminal 2, which takes about 3 minutes longer than by Terminal 1.
       { a: "1D", b: "2E", mode: "train", minutes: 7, via: "Skytrain (or the moving walkways)" },
       { a: "2E", b: "2F", mode: "walk", minutes: 6 },
       { a: "2F", b: "3A", mode: "train", minutes: 5, via: "Skytrain (or the moving walkways)" },
