@@ -31,6 +31,7 @@ export const MAP_FIXES: Record<string, MapFix> = {
   },
   LAX: { why: "Opened in September 2025 as part of the West Gates, and has no name yet.", nameTerminals: { w1343236011: "Midfield Satellite Concourse South" } },
   ARN: { why: "The hall behind security between Piers E and F has no name yet.", nameTerminals: { w1415784760: "Terminal 5 Marketplace" } },
+  CVG: { why: "Everyone checks in and goes through security at the main terminal, which stands apart from the concourses and has no gates.", nameTerminals: { w47280261: "Main Terminal" } },
   DEL: { why: "Terminal 2, next to Terminal 3, is mapped without its name.", nameTerminals: { w35261858: "Terminal 2" } },
   HKG: { why: "Passengers check in at Terminal 2 since May 2026. It has no gates of its own yet.", nameTerminals: { w1204348925: "Terminal 2" } },
   HND: { why: "A public building joined to Terminal 3, with a lounge in it.", nameTerminals: { w819644297: "Haneda Airport Garden" } },

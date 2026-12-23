@@ -178,8 +178,14 @@ test("Hong Kong: from Terminal 2, through its own security and over by train, or
   ], "the train doesn't bring anyone back to Terminal 2");
 });
 
-test("a hall where people only check in is before security: Denver's Jeppesen Terminal, Hong Kong's Terminal 2", () => {
-  for (const [code, zone, id, train] of [["DEN", "J", "centurion-den-c", /^Take the .*Concourse C/], ["HKG", "T2", "plaza-premium-hkg-gate1", /^Take the Automated People Mover/]] as const) {
+test("a hall where people only check in is before security, and the train to the gates comes after it", () => {
+  for (const [code, zone, id, train] of [
+    ["DEN", "J", "centurion-den-c", /^Take the .*Concourse C/],
+    ["HKG", "T2", "plaza-premium-hkg-gate1", /^Take the Automated People Mover/],
+    ["MCO", "W", "united-club-mco-3", /^Take the Gate Link train to Airside 3/],
+    ["MCO", "E", "delta-sky-club-mco-4", /^Take the Gate Link train to Airside 4/],
+    ["CVG", "M", "escape-cvg-b", /^Take the underground train 2 stops to Concourse B/],
+  ] as const) {
     const nav = airportNav[code];
     const typed = resolveOrigin(nav, `@${zone}`);
     assert.ok(typed.ok && typed.origin.kind === "landside" && typed.origin.zone === zone, code);
@@ -189,6 +195,22 @@ test("a hall where people only check in is before security: Denver's Jeppesen Te
     assert.ok(steps.some((s) => train.test(s.text)), steps.map((s) => s.text).join(" | "));
   }
   for (const [code, { zones }] of Object.entries(airportNav)) for (const z of zones.filter((z) => z.checkInOnly)) assert.ok(z.checkpoint && !z.gates?.length && !z.landsideOf, `${code} ${z.name}`);
+});
+
+test("after security no way leads through a check-in hall, and before it one that names the gates starts in their hall", () => {
+  for (const [code, nav] of Object.entries(airportNav))
+    for (const from of nav.zones.filter((z) => z.gates?.length))
+      for (const l of loungesAt(code)) {
+        const r = routeTo(nav, { kind: "gate", zone: from.id }, l)!;
+        const between = r.zones.slice(1, -1).filter((id) => nav.zones.some((z) => z.id === id && z.checkInOnly));
+        assert.ok(!between.length || r.changesTerminal || l.beforeSecurity, `${code} ${from.name} → ${l.id}: through ${between}`);
+      }
+  const airside = routeTo(airportNav.MCO, { kind: "gate", zone: "1", gate: parseGate("5")! }, lounge("MCO", "united-club-mco-3"))!;
+  assert.deepEqual([airside.zones, airside.reclearsSecurity], [["1", "3"], false]);
+  assert.match(airside.steps.find((s) => s.kind === "train")!.caution!, /^Change trains in the main terminal without leaving security/);
+  const beforeGates = routeTo(airportNav.MCO, { kind: "landside", zone: "3" }, lounge("MCO", "pp-mco-the-club-1"))!;
+  assert.deepEqual([beforeGates.zones, beforeGates.steps[0].text], [["W", "1"], "Clear security for gates 1–59"]);
+  assert.equal(routeTo(airportNav.MCO, { kind: "landside", zone: "W" }, lounge("MCO", "delta-sky-club-mco-4"))!.offLimits, "security");
 });
 
 test("Frankfurt's Concourse B and Stockholm's Pier F are split at passport control, and Frankfurt's Z gates are past it", () => {

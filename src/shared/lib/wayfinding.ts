@@ -124,6 +124,7 @@ function airsidePath(nav: AirportNav, from: string, to: string, closed: readonly
     if (cur === null) break;
     todo.delete(cur);
     if (cur === to) break;
+    if (cur !== from && isZoneBeforeSecurity(nav, cur)) continue;
     for (const l of nav.links) {
       const next = l.a === cur ? l.b : l.b === cur ? l.a : null;
       if (!next || !todo.has(next) || closed.includes(l)) continue;
@@ -447,7 +448,8 @@ export function resolveOrigin(nav: AirportNav, from: string): OriginResult {
   if (from.startsWith("landside:")) {
     const zone = nav.zones.find((z) => z.id === from.slice("landside:".length));
     if (!zone) return { ok: false, reason: "unknown", options: nav.zones };
-    return { ok: true, origin: { kind: "landside", zone: zone.id }, label: `Before security · ${zone.name}` };
+    const label = isBeforeSecurity(zone) ? `${zone.name} · before security` : `Before security · ${zone.name}`;
+    return { ok: true, origin: { kind: "landside", zone: zone.id }, label };
   }
   if (from.startsWith("@")) {
     const [zoneId, gateText] = from.slice(1).split(":");

@@ -193,9 +193,11 @@ The repository's upsert only writes if the stored version equals `base`; the new
   no map (`minutesBetweenPiers` for a terminal whose piers are far apart). A lounge marked `beforeSecurity` is reached
   without any, and from the gates by going out of it first (`"likely"`, when sources disagree, says so: Monterrey's
   Terminal B). Two kinds of zone have no gates because they're before security: a public building joined to a terminal
-  (`landsideOf`: Singapore's Jewel) and a hall where people only check in (`checkInOnly`: Hong Kong's Terminal 2). A
-  terminal that's closed says so in its name (Los Angeles's Terminal 5). Any lounge can be picked. Add a new lounge's
-  terminal string to a zone's `terminals`. Times are estimates; re-verify links when airports announce construction.
+  (`landsideOf`: Singapore's Jewel) and a hall where people only check in and clear security, with a train from there to
+  the gates (`checkInOnly`: Denver's Jeppesen Terminal; Orlando's main terminal is two, one for each checkpoint); no way
+  after security leads back through one. A terminal that's closed says so in its name (Los Angeles's Terminal 5). Any
+  lounge can be picked. Add a new lounge's terminal string to a zone's `terminals`. Times are estimates; re-verify links
+  when airports announce construction.
 - **Which lounge is the closest:** only ones you can use rank. `ownTerminalOnly` leaves out lounges across a landside
   trip: `security` where you can only clear security in your own terminal (Heathrow), `lounges` where they only take
   their own terminal's passengers (Toronto); a lounge with `flightsFromZones` takes only passengers of those zones

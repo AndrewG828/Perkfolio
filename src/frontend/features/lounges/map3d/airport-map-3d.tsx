@@ -254,6 +254,7 @@ export default function AirportMap3D(given: AirportMap3DProps) {
       space,
     );
     movePins(pinEls.current, pinNames.current, placed.pins, selectedId, f.width);
+    const isOnYourTag = (name: string) => placed.yourTag !== null && label.endsWith(` ${name}`);
 
     const pixelRatio = canvas.width / Math.max(1, f.width);
     ctx.setTransform(pixelRatio, 0, 0, pixelRatio, 0, 0);
@@ -263,7 +264,7 @@ export default function AirportMap3D(given: AirportMap3DProps) {
       {
         yourTag: placed.yourTag ? { ...placed.yourTag, text: label } : null,
         rides: rideLabels(e, now.steps),
-        zones: now.markers.map((z) => ({ text: z.text, onWay: now.zonesOnWay.includes(z.id), spots: z.spots })),
+        zones: now.markers.filter((z) => !isOnYourTag(z.text)).map((z) => ({ text: z.text, onWay: now.zonesOnWay.includes(z.id), spots: z.spots })),
         gates: now.data.gates.map((g) => ({ ref: gateText(g.ref), x: g.x, y: g.y, atEnd: now.gatesAtEnds.has(g) })),
         pins: placed.pins,
         selectedId,
