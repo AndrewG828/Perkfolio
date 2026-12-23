@@ -1,10 +1,11 @@
 import type { AirportMapData } from "../src/shared/lib/airport-map";
-import { labelGates, outline, type OsmElement } from "../src/shared/lib/osm-airport";
-import { inRing, shareInside } from "./airport-scene";
+import { inside, labelGates, outline, type OsmElement } from "../src/shared/lib/osm-airport";
+import { shareInside } from "./airport-scene";
 
 type OsmId = `${"w" | "r"}${number}`;
+type Rings = AirportMapData["terminals"][number]["rings"];
 
-export interface MapFix {
+interface MapFix {
   why: string;
   nameTerminals?: Record<OsmId, string>;
   drawTerminals?: Record<string, [x: number, y: number][]>;
@@ -87,22 +88,20 @@ export function fixMap(map: AirportMapData, elements: OsmElement[]): AirportMapD
     if (!rings.length) throw new Error(`${map.code}: no building ${osm} in the raw data; look it up again`);
     return rings;
   };
-  const others = (fix.cutOutBuildings ?? []).flatMap(building);
+  const sameRings = (a: Rings, b: Rings) => JSON.stringify(a) === JSON.stringify(b);
+  const cutOut = (fix.cutOutBuildings ?? []).flatMap(building);
   const terminals: AirportMapData["terminals"] = [];
-  const seen = new Set<string>();
   for (const t of map.terminals) {
     if (fix.dropTerminals?.includes(t.name ?? "")) continue;
-    const rings = t.rings.filter((r) => !others.some((o) => shareInside(r, (p) => inRing(p, o)) > 0.5));
-    const key = JSON.stringify([t.name, rings]);
-    if (!rings.length || seen.has(key)) continue;
-    seen.add(key);
-    terminals.push({ ...t, rings });
+    const rings = t.rings.filter((r) => !cutOut.some((o) => shareInside(r, (p) => inside(p, o)) > 0.5));
+    const isRepeated = terminals.some((other) => other.name === t.name && sameRings(other.rings, rings));
+    if (rings.length && !isRepeated) terminals.push({ ...t, rings });
   }
   for (const [osm, name] of Object.entries(fix.nameTerminals ?? {})) {
     if (terminals.some((t) => t.name === name)) continue;
     const rings = building(osm);
-    const same = terminals.findIndex((t) => !t.name && JSON.stringify(t.rings) === JSON.stringify(rings));
-    if (same >= 0) terminals[same] = { ...terminals[same], name };
+    const unnamed = terminals.findIndex((t) => !t.name && sameRings(t.rings, rings));
+    if (unnamed >= 0) terminals[unnamed] = { ...terminals[unnamed], name };
     else terminals.push({ name, rings });
   }
   for (const [name, ring] of Object.entries(fix.drawTerminals ?? {})) if (!terminals.some((t) => t.name === name)) terminals.push({ name, rings: [ring] });

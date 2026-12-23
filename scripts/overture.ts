@@ -7,9 +7,11 @@ import type { OsmElement } from "../src/shared/lib/osm-airport";
 import { loungeCountByAirport } from "../src/shared/lib/lounge-directory";
 
 const BUCKET = "https://overturemaps-us-west-2.s3.us-west-2.amazonaws.com/";
+const FILES_AT_ONCE = 12;
+const FOOTER_FETCH_BYTES = 2 * 1024 * 1024;
 
 type Position = [number, number];
-export interface OvertureRow {
+interface OvertureRow {
   geometry: { type: string; coordinates: unknown };
   names?: { primary?: string | null } | null;
   subtype?: string | null;
@@ -28,7 +30,7 @@ interface Layer {
   name: "airport" | "buildings" | "ways" | "water";
   path: string;
   columns: string[];
-  km: number;
+  anyPartWithinKm: number;
   keep?: (r: OvertureRow) => boolean;
 }
 
@@ -37,28 +39,28 @@ const LAYERS: Layer[] = [
     name: "airport",
     path: "theme=base/type=infrastructure",
     columns: ["geometry", "names", "subtype", "class", "source_tags"],
-    km: 3.6,
+    anyPartWithinKm: 3.6,
     keep: (r) => Boolean(r.source_tags?.aeroway),
   },
   {
     name: "buildings",
     path: "theme=buildings/type=building",
     columns: ["geometry", "names", "subtype", "class", "height", "num_floors", "is_underground", "sources"],
-    km: 3.2,
+    anyPartWithinKm: 3.2,
     keep: (r) => !r.is_underground,
   },
   {
     name: "ways",
     path: "theme=transportation/type=segment",
     columns: ["geometry", "names", "subtype", "class", "subclass", "rail_flags", "road_flags", "sources"],
-    km: 2.6,
+    anyPartWithinKm: 2.6,
   },
-  { name: "water", path: "theme=base/type=water", columns: ["geometry", "names", "subtype", "class"], km: 3.2 },
+  { name: "water", path: "theme=base/type=water", columns: ["geometry", "names", "subtype", "class"], anyPartWithinKm: 3.2 },
 ];
 
 const flags = (f: OvertureRow["rail_flags"]) => new Set((f ?? []).flatMap((x) => x.values ?? []));
 
-function tagsOf(layer: Layer["name"], r: OvertureRow): Record<string, string> {
+function osmTags(layer: Layer["name"], r: OvertureRow): Record<string, string> {
   const t: Record<string, string> = {};
   const name = r.names?.primary;
   if (name) t.name = name;
@@ -67,8 +69,8 @@ function tagsOf(layer: Layer["name"], r: OvertureRow): Record<string, string> {
     t.building = r.class ?? "yes";
     if (r.height) t.height = String(Math.round(r.height * 10) / 10);
     if (r.num_floors) t["building:levels"] = String(r.num_floors);
-    const osm = r.sources?.find((s) => s.dataset === "OpenStreetMap")?.record_id;
-    t.osm = osm ? osm.split("@")[0] : "other";
+    const idAtVersion = r.sources?.find((s) => s.dataset === "OpenStreetMap")?.record_id;
+    t.osm = idAtVersion ? idAtVersion.split("@")[0] : "other";
     return t;
   }
   if (layer === "water") return { ...t, natural: "water", water: r.class ?? r.subtype ?? "water" };
@@ -85,7 +87,7 @@ const latLon = ([lon, lat]: Position) => ({ lat, lon });
 
 export function toElement(layer: Layer["name"], r: OvertureRow, id: number): OsmElement | null {
   const g = r.geometry;
-  const tags = tagsOf(layer, r);
+  const tags = osmTags(layer, r);
   if (g.type === "Point") return { type: "node", id, ...latLon(g.coordinates as Position), tags };
   if (g.type === "LineString") return { type: "way", id, tags, geometry: (g.coordinates as Position[]).map(latLon) };
   const polygons = g.type === "Polygon" ? [g.coordinates as Position[][]] : g.type === "MultiPolygon" ? (g.coordinates as Position[][][]) : null;
@@ -115,10 +117,10 @@ async function retry<T>(what: string, fn: () => Promise<T>): Promise<T> {
   }
 }
 
-async function pool<T>(items: T[], width: number, fn: (item: T) => Promise<void>) {
+async function pool<T>(items: T[], atOnce: number, fn: (item: T) => Promise<void>) {
   const todo = items.slice();
   await Promise.all(
-    Array.from({ length: width }, async () => {
+    Array.from({ length: atOnce }, async () => {
       for (let next = todo.shift(); next !== undefined; next = todo.shift()) await fn(next);
     }),
   );
@@ -150,13 +152,13 @@ function blockBox(md: FileMetaData, group: number): Box | null {
 }
 
 async function readLayer(release: string, layer: Layer, codes: string[], add: (code: string, r: OvertureRow) => void) {
-  const boxes = codes.map((code) => ({ code, box: boxAround(code, layer.km) }));
+  const boxes = codes.map((code) => ({ code, box: boxAround(code, layer.anyPartWithinKm) }));
   const xml = await list(`release/${release}/${layer.path}/`);
   const files = [...xml.matchAll(/<Key>([^<]+\.parquet)<\/Key>[\s\S]*?<Size>(\d+)<\/Size>/g)].map((m) => ({ url: BUCKET + m[1], byteLength: Number(m[2]) }));
   let blocks = 0;
-  await pool(files, 12, async (f) => {
+  await pool(files, FILES_AT_ONCE, async (f) => {
     const file = await asyncBufferFromUrl(f);
-    const metadata = await retry(f.url, () => parquetMetadataAsync(file, { initialFetchSize: 1 << 21 }));
+    const metadata = await retry(f.url, () => parquetMetadataAsync(file, { initialFetchSize: FOOTER_FETCH_BYTES }));
     let rowStart = 0;
     for (let g = 0; g < metadata.row_groups.length; g++) {
       const rowEnd = rowStart + Number(metadata.row_groups[g].num_rows);

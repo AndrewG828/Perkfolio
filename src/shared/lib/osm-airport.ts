@@ -29,7 +29,7 @@ export function overpassQuery(code: string): string {
   return `[out:json][timeout:170];(way["aeroway"="terminal"](${b});relation["aeroway"="terminal"](${b});way["building"="terminal"](${b});node["aeroway"="gate"](${b});way["aeroway"="runway"](${b}););out geom;`;
 }
 
-export function projector(code: string): (p: LatLon) => [number, number] {
+export function projector(code: string): (p: LatLon) => [metersEast: number, metersSouth: number] {
   const g = airportGeo[code];
   const k = Math.cos((g.lat * Math.PI) / 180);
   return (p) => [Math.round((p.lon - g.lon) * 111_320 * k), Math.round(-(p.lat - g.lat) * 110_540)];
@@ -62,7 +62,7 @@ export function simplifyRing(pts: [number, number][], tol: number): [number, num
   return [...simplify(pts.slice(0, far + 1), tol).slice(0, -1), ...simplify(pts.slice(far), tol)];
 }
 
-function inside([x, y]: [number, number], ring: [number, number][]) {
+export function inside([x, y]: [number, number], ring: [number, number][]) {
   let c = false;
   for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
     const [xi, yi] = ring[i];
@@ -72,59 +72,79 @@ function inside([x, y]: [number, number], ring: [number, number][]) {
   return c;
 }
 
-export const GATE_LABELS: Record<string, (ref: string, terminal: string | null) => string | null> = {
-  LHR: (ref, terminal) => {
-    const m = /^([24])(\d\d)[LR]?$/.exec(ref);
-    if (!m || !terminal?.startsWith(`Terminal ${m[1]}`)) return ref;
-    const n = Number(m[2]);
-    if (m[1] === "4") return n >= 1 && n <= 25 ? String(n) : ref;
-    return `${n <= 26 ? "A" : "B"}${n}`;
+export const areaOf = (r: [number, number][]) => Math.abs(r.reduce((s, [x, y], i) => s + x * r[(i + 1) % r.length][1] - r[(i + 1) % r.length][0] * y, 0)) / 2;
+
+export type Box = [minX: number, minY: number, maxX: number, maxY: number];
+
+export function boxOf(pts: [number, number][]): Box {
+  const [xs, ys] = [pts.map((p) => p[0]), pts.map((p) => p[1])];
+  return [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)];
+}
+
+export const boxesWithin = (a: Box, b: Box, distance: number) =>
+  a[0] - distance <= b[2] && a[2] + distance >= b[0] && a[1] - distance <= b[3] && a[3] + distance >= b[1];
+
+export function closestOnSegment(p: [number, number], a: [number, number], b: [number, number]): { point: [number, number]; distance: number } {
+  const [dx, dy] = [b[0] - a[0], b[1] - a[1]];
+  const t = Math.max(0, Math.min(1, ((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / (dx * dx + dy * dy || 1)));
+  const point: [number, number] = [a[0] + t * dx, a[1] + t * dy];
+  return { point, distance: Math.hypot(p[0] - point[0], p[1] - point[1]) };
+}
+
+const GATE_LABELS: Record<string, (osmRef: string, terminal: string | null) => string | null> = {
+  LHR: (osmRef, terminal) => {
+    const [stand, terminalDigit, gateDigits] = /^([24])(\d\d)[LR]?$/.exec(osmRef) ?? [];
+    if (!stand || !terminal?.startsWith(`Terminal ${terminalDigit}`)) return osmRef;
+    const gate = Number(gateDigits);
+    if (terminalDigit === "4") return gate >= 1 && gate <= 25 ? String(gate) : osmRef;
+    return `${gate <= 26 ? "A" : "B"}${gate}`;
   },
-  IAH: (ref) => (/^C[A-E]\d$/.test(ref) ? null : ref),
+  IAH: (osmRef) => {
+    const isCargoStand = /^C[A-E]\d$/.test(osmRef);
+    return isCargoStand ? null : osmRef;
+  },
 };
 
 export function labelGates(code: string, gates: AirportMapData["gates"], terminals: AirportMapData["terminals"]): AirportMapData["gates"] {
   return gates.flatMap((g) => {
     const t = g.t ?? terminalOf([g.x, g.y], terminals);
-    const plain = gateRef(g.ref);
-    const ref = plain && GATE_LABELS[code] ? GATE_LABELS[code](plain, t) : plain;
-    return ref ? [{ ...g, ref, t }] : [];
+    const osmRef = gateRef(g.ref);
+    const label = osmRef && GATE_LABELS[code] ? GATE_LABELS[code](osmRef, t) : osmRef;
+    return label ? [{ ...g, ref: label, t }] : [];
   });
 }
 
-const areaOf = (r: [number, number][]) => Math.abs(r.reduce((s, [x, y], i) => s + x * r[(i + 1) % r.length][1] - r[(i + 1) % r.length][0] * y, 0)) / 2;
-
-const COURTYARD = 500;
+const OUTLINE_TOLERANCE_METERS = 1.5;
+const MIN_COURTYARD_SQUARE_METERS = 500;
 
 export function outline(code: string, e: OsmElement): [number, number][][] {
   const proj = projector(code);
   const lines = e.geometry ? [e.geometry] : (e.members ?? []).filter((m) => m.role !== "inner" && m.geometry).map((m) => m.geometry!);
-  return lines.map((l) => simplifyRing(l.map(proj), 1.5)).filter((r) => r.length >= 3);
+  return lines.map((l) => simplifyRing(l.map(proj), OUTLINE_TOLERANCE_METERS)).filter((r) => r.length >= 3);
 }
 
-export function courtyards(code: string, e: OsmElement): [number, number][][] {
+function courtyards(code: string, e: OsmElement): [number, number][][] {
   const proj = projector(code);
   return (e.members ?? [])
     .filter((m) => m.role === "inner" && m.geometry)
-    .map((m) => simplifyRing(m.geometry!.map(proj), 1.5))
-    .filter((r) => r.length >= 3 && areaOf(r) >= COURTYARD);
+    .map((m) => simplifyRing(m.geometry!.map(proj), OUTLINE_TOLERANCE_METERS))
+    .filter((r) => r.length >= 3 && areaOf(r) >= MIN_COURTYARD_SQUARE_METERS);
 }
 
-export function terminalOf([x, y]: [number, number], terminals: AirportMapData["terminals"]): string | null {
+const MAX_GATE_TO_TERMINAL_METERS = 120;
+
+function terminalOf(gate: [number, number], terminals: AirportMapData["terminals"]): string | null {
   const named = terminals.filter((t) => t.name);
-  const hit = named.find((t) => t.rings.some((r) => inside([x, y], r)));
+  const hit = named.find((t) => t.rings.some((r) => inside(gate, r)));
   if (hit) return hit.name;
-  let best: { d: number; name: string | null } = { d: 120, name: null };
+  let nearest: { distance: number; name: string | null } = { distance: MAX_GATE_TO_TERMINAL_METERS, name: null };
   for (const t of named)
     for (const r of t.rings)
       r.forEach((a, i) => {
-        const b = r[(i + 1) % r.length];
-        const [dx, dy] = [b[0] - a[0], b[1] - a[1]];
-        const k = Math.max(0, Math.min(1, ((x - a[0]) * dx + (y - a[1]) * dy) / (dx * dx + dy * dy || 1)));
-        const d = Math.hypot(a[0] + k * dx - x, a[1] + k * dy - y);
-        if (d < best.d) best = { d, name: t.name };
+        const { distance } = closestOnSegment(gate, a, r[(i + 1) % r.length]);
+        if (distance < nearest.distance) nearest = { distance, name: t.name };
       });
-  return best.name;
+  return nearest.name;
 }
 
 const terminalName = (name: string | null) => {
@@ -157,22 +177,19 @@ export function build(code: string, raw: { elements: OsmElement[] }): AirportMap
       if (ref) gates.push({ ref, x, y, t: null });
     }
   }
-  // Which named terminal building each gate is in (or nearest to), to tell apart same-numbered gates (JFK 1 vs 8).
   const area = passengerArea(gates, terminals);
-  return { code, origin: [g.lat, g.lon], terminals, ...(area ? { area } : {}), runways, gates: labelGates(code, gates, terminals), attribution: "© OpenStreetMap contributors (ODbL)" };
+  // Which named terminal building each gate is in (or nearest to), to tell apart same-numbered gates (JFK 1 vs 8).
+  const labeled = labelGates(code, gates, terminals);
+  return { code, origin: [g.lat, g.lon], terminals, ...(area ? { area } : {}), runways, gates: labeled, attribution: "© OpenStreetMap contributors (ODbL)" };
 }
 
-function passengerArea(gates: AirportMapData["gates"], terminals: AirportMapData["terminals"]): AirportMapData["area"] | null {
+const FAR_FROM_GATES_METERS = 300;
+
+function passengerArea(gates: AirportMapData["gates"], terminals: AirportMapData["terminals"]): Box | null {
   if (!gates.length) return null;
-  const box = (pts: [number, number][]): [number, number, number, number] => {
-    const [xs, ys] = [pts.map((p) => p[0]), pts.map((p) => p[1])];
-    return [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)];
-  };
-  const around = box(gates.map((g) => [g.x, g.y]));
-  const out = terminals.filter((t) => {
-    const b = box(t.rings.flat());
-    return b[0] > around[2] + 300 || b[2] < around[0] - 300 || b[1] > around[3] + 300 || b[3] < around[1] - 300;
-  });
-  return out.length ? box([...gates.map((g): [number, number] => [g.x, g.y]), ...out.flatMap((t) => t.rings.flat())]) : null;
+  const gateSpots = gates.map((g): [number, number] => [g.x, g.y]);
+  const gatesBox = boxOf(gateSpots);
+  const farTerminals = terminals.map((t) => t.rings.flat()).filter((corners) => !boxesWithin(gatesBox, boxOf(corners), FAR_FROM_GATES_METERS));
+  return farTerminals.length ? boxOf([...gateSpots, ...farTerminals.flat()]) : null;
 }
 
