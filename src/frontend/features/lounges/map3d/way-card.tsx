@@ -62,7 +62,7 @@ export function WayCard({ ref, way, step, onStep, playing, miles, full }: { ref:
         </div>
       ) : (
         <div className="flex items-center gap-2.5 rounded-xl bg-white/95 p-2 shadow-[var(--shadow-lift)] backdrop-blur-sm">
-          <span className={cn("grid h-10 w-10 shrink-0 place-items-center rounded-lg text-white", way.minutes === null ? "bg-ink-2" : "bg-brand")}>
+          <span className={cn("grid h-10 w-10 shrink-0 place-items-center rounded-lg text-white max-[359px]:hidden", way.minutes === null ? "bg-ink-2" : "bg-brand")}>
             {way.minutes === null ? <MapPin className="h-5 w-5" aria-hidden /> : <StepIcon step={{ kind: "walk" }} className="h-5 w-5" />}
           </span>
           <div className="min-w-0 flex-1 sm:pr-2">

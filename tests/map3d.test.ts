@@ -6,7 +6,7 @@ import { aimedAbove, clampView, fitView, freeCenter, groundAt, metersPerPixel, m
 import { MapEngine, type FrameInfo } from "../src/frontend/features/lounges/map3d/engine";
 import { airfieldMesh, alongRoute, beaconMesh, LINE_FLOATS, PALETTE, personMesh, planeMesh, routeMesh, shapesOf, terminalMesh, terminalShapes, trainMesh, VERTEX_BYTES, type MeshData } from "../src/frontend/features/lounges/map3d/geometry";
 import { attachGestures, dragTo, turnAt, zoomAt, type GestureHost } from "../src/frontend/features/lounges/map3d/gestures";
-import { placeMarks, placePopup, Space, TAKEN, type Marks, type PinSpec } from "../src/frontend/features/lounges/map3d/overlay";
+import { placeMarks, placePopup, Space, type Marks, type PinSpec } from "../src/frontend/features/lounges/map3d/overlay";
 import { DISC_FS, DISC_VS, LINE_FS, LINE_VS, SHADOW_FS, SOLID_FS, SOLID_VS, UNIFORMS } from "../src/frontend/features/lounges/map3d/shaders";
 import { shortZoneName, zoneLabels } from "../src/frontend/features/lounges/map-labels";
 import { airportNav } from "../src/shared/data/airport-nav";
@@ -351,7 +351,7 @@ const overlap = (a: Rect, b: Rect) =>
 const above: View = { x: 0, y: 0, dist: 800, heading: 0, tilt: 50 };
 const place = (f: Frame, marks: Partial<Marks>, cards: Rect[] = []) => {
   const space = new Space(f.width, f.height);
-  for (const c of cards) space.take(c.x, c.y, c.w, c.h, TAKEN.panel);
+  for (const c of cards) space.takePanel(c.x, c.y, c.w, c.h);
   return { ...placeMarks({ pins: [], you: null, way: [], nameAll: true, ...marks }, above, f, space), space };
 };
 const card: Rect = { x: 0, y: 0, w: 300, h: 90 };
@@ -452,7 +452,7 @@ test("on a phone, the busiest airports' pins cover neither each other nor the ch
     for (const heading of [0, 90, 180, 270])
       for (const chosen of all) {
         const space = new Space(phone.width, phone.height);
-        for (const c of cards) space.take(c.x, c.y, c.w, c.h, TAKEN.panel);
+        for (const c of cards) space.takePanel(c.x, c.y, c.w, c.h);
         const turned = { ...v, heading };
         const pins = all.map((p) => ({ ...p, selected: p === chosen }));
         const placed = placeMarks({ pins, you: null, way: [], nameAll: false }, turned, phone, space).pins;
@@ -460,7 +460,7 @@ test("on a phone, the busiest airports' pins cover neither each other nor the ch
         const inTheOpen = all.filter((p) => {
           const g = project(turned, phone, p.x, p.y);
           const isOver = (c: Rect, margin: number) => g.x > c.x - margin && g.x < c.x + c.w + margin && g.y > c.y - margin && g.y < c.y + c.h + margin;
-          return isOver({ x: 0, y: 0, w: phone.width, h: phone.height }, -10) && !cards.some((c) => isOver(c, 10));
+          return isOver({ x: 0, y: 0, w: phone.width, h: phone.height }, -13) && !cards.some((c) => isOver(c, 1));
         });
         for (const p of inTheOpen) assert.ok(placed.some((q) => q.id === p.id), `${where}: ${p.id} has no pin`);
         const its = placed.find((p) => p.id === chosen.id);
@@ -477,6 +477,12 @@ test("a lounge off the map or under a card has no pin, but the chosen one keeps 
   const onTop: Rect = { x: middle.x - 20, y: middle.y - 10, w: 40, h: 20 };
   assert.equal(place(phone, { pins: [pin("other", 0, 0)] }, [onTop]).pins.length, 0, "under a card");
   assert.equal(place(phone, { pins: [pin("chosen", 0, 0, true)] }, [onTop]).pins.length, 1, "chosen, under a card");
+  const justAbove: Rect = { x: middle.x - 140, y: middle.y - 60, w: 280, h: 56 };
+  const [beside] = place(phone, { pins: [pin("other", 0, 0)] }, [justAbove]).pins;
+  assert.ok(beside && !overlap(badge(beside), justAbove), "right below a card, its pin is clear of it");
+  const nearTheEdge: Rect = { x: middle.x + 6, y: 12, w: phone.width - middle.x - 18, h: phone.height - 24 };
+  const [x, y] = groundAt(above, phone, phone.width - 6, middle.y)!;
+  assert.equal(place(phone, { pins: [pin("other", x, y)] }, [nearTheEdge]).pins.length, 0, "in the strip between a card and the map's edge");
   const [, southOfTheMap] = groundAt(above, phone, middle.x, phone.height + 40)!;
   assert.equal(place(phone, { pins: [pin("other", 0, southOfTheMap)] }).pins.length, 0, "just off the map");
   assert.equal(place(phone, { pins: [pin("chosen", 0, southOfTheMap, true)] }).pins.length, 1, "chosen, just off the map");
@@ -506,7 +512,7 @@ test("a button about a spot stays on the map, clear of the cards and other butto
   const buttons: Rect = { x: f.width - 54, y: 0, w: 54, h: 236 };
   const put = (x: number, y: number) => {
     const space = new Space(f.width, f.height);
-    for (const c of [card, buttons]) space.take(c.x, c.y, c.w, c.h, TAKEN.panel);
+    for (const c of [card, buttons]) space.takePanel(c.x, c.y, c.w, c.h);
     return placePopup({ x, y, depth: 100 }, size, f, space);
   };
   for (let x = 4; x < f.width - 54; x += 7)

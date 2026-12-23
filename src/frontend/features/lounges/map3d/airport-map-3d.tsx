@@ -21,7 +21,7 @@ import { clampView, fitView, freeCenter, groundAt, metersPerPixel, project, rad,
 import { MapEngine, type FrameInfo } from "./engine";
 import { alongRoute, type RouteMesh } from "./geometry";
 import { attachGestures, turnAt, zoomAt } from "./gestures";
-import { PIN_R, PIN_R_SELECTED, ROOM_FOR_SELECTED_PIN, Space, TAKEN, drawLabels, placeMarks, placePopup, yourTagSize, type LabelScene, type PlacedPin } from "./overlay";
+import { PIN_R, PIN_R_SELECTED, ROOM_FOR_SELECTED_PIN, Space, drawLabels, placeMarks, placePopup, yourTagSize, type LabelScene, type PlacedPin } from "./overlay";
 import { useFullScreen } from "./use-full-screen";
 import { WayCard } from "./way-card";
 
@@ -105,7 +105,7 @@ function keepClearOf(panels: readonly (HTMLElement | null)[], stage: HTMLElement
   const edge = stage.getBoundingClientRect();
   for (const el of panels) {
     const r = el?.getBoundingClientRect();
-    if (r?.width) space.take(r.left - edge.left - 5, r.top - edge.top - 5, r.width + 10, r.height + 10, TAKEN.panel);
+    if (r?.width) space.takePanel(r.left - edge.left, r.top - edge.top, r.width, r.height);
   }
 }
 
