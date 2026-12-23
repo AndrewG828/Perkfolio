@@ -1731,8 +1731,8 @@ function facades(ix: ZoneIndex, runways: Pt[][]): Facade[] {
   const main = ix.zones.map(({ anchor }) => (anchor ? g.comp[cellAt(g, anchor)] : -1));
   const lists: number[][] = ix.zones.map(() => []);
   for (const i of wallCells(g)) {
-    const k = label[i];
-    if (k >= 0 && g.comp[i] === main[k]) lists[k].push(i);
+    if (label[i] < 0) continue;
+    for (let k = 0; k < lists.length; k++) if (g.comp[i] === main[k] && isCellIn(ix, k, i)) lists[k].push(i);
   }
   return (ix.facades = lists.map((all) => {
     const cells = all.filter((_, x) => x % 2 === 0);
@@ -1795,7 +1795,7 @@ function busStops(ix: ZoneIndex, runways: Pt[][], area: "airside" | "landside", 
       if (out.length >= upTo || rank(x) === Infinity) break;
       const at: Pt = [f.x[x], f.y[x]];
       if (out.some((o) => distance(o.at, at) < 60)) continue;
-      out.push({ at, p: cellCenter(g, nudgeCell(g, f.cells[x], 20, 8, (c) => ix.label[c] === k, g.room)), extra: cost[x] - least });
+      out.push({ at, p: cellCenter(g, nudgeCell(g, f.cells[x], 20, 8, (c) => isCellIn(ix, k, c), g.room)), extra: cost[x] - least });
     }
   };
   addStops(3, (x) => cost[x]);
@@ -1822,6 +1822,8 @@ const BOWS = [0.2, 0.3, 0.45, 0.7, 1];
 const NEARLY_STRAIGHT_BOWS = [0.1, 0.05, 0.02];
 const DETOUR_COST_OF_FLATTEST_BOW = 0.016;
 const POOR_ARC_OVER_BUILDINGS_METERS = 40;
+const CROSSES_A_BUILDING_METERS = 25;
+const CROSSES_A_BUILDING_COST = 120;
 const POOR_ARC_DETOUR = 1.6;
 
 /**
@@ -1902,7 +1904,9 @@ function arc(
       const turnsCost = (from ? sharpTurnCost(turn(from, a, pts[2])) : 0) + (to ? sharpTurnCost(turn(pts[n - 2], b, to)) : 0);
       const wrongSideCost = airfield !== 0 && side === (area === "airside" ? -airfield : airfield) ? 60 : 0;
       const nearlyStraightCost = NEARLY_STRAIGHT_BOWS.includes(share) ? 15 + DETOUR_COST_OF_FLATTEST_BOW * len : 0;
-      let score = 3 * over(pts) + 0.15 * (lengthOf(pts) - len) + turnsCost + wrongSideCost + nearlyStraightCost;
+      const metersOver = over(pts);
+      const crossingCost = metersOver > CROSSES_A_BUILDING_METERS ? CROSSES_A_BUILDING_COST : 0;
+      let score = 3 * metersOver + crossingCost + 0.15 * (lengthOf(pts) - len) + turnsCost + wrongSideCost + nearlyStraightCost;
       if (score < bestScore) score += RUNWAY_CROSSING_COST * Math.max(0, runwayCrossings(runways, pts) - unavoidable);
       if (score < bestScore) [best, bestScore] = [pts, score];
     }
