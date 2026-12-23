@@ -237,9 +237,11 @@ function measureSteps(
   };
 
   let pendingWalks: RouteStep[] = [];
-  const addWalkToStop = (stop: string) => {
+  const addWalkToStop = (stop: string, gate: string | undefined) => {
     const walksToZones = pendingWalks.filter((s) => !s.leavingGate);
-    addWalk(walksToZones.length ? walksToZones : [{ kind: "walk", text: `Walk to the ${stop}` }]);
+    const last = walksToZones.pop();
+    const lastWalk = last && { ...last, text: gate ? `${last.text}: the ${stop} leaves from gate ${gate}` : last.text };
+    addWalk([...walksToZones, lastWalk ?? { kind: "walk", text: gate ? `Walk to the ${stop} at gate ${gate}` : `Walk to the ${stop}` }]);
     pendingWalks = [];
   };
   for (const s of joinRides(route.steps)) {
@@ -253,7 +255,7 @@ function measureSteps(
       isAmongGates = true;
     } else if (s.kind === "landside" && s.by === "walk") addTrip(s, takeSegments(isWalk).length);
     else {
-      addWalkToStop(s.by ?? s.kind);
+      addWalkToStop(s.by ?? s.kind, s.boardAtGate);
       addTrip(s);
     }
   }

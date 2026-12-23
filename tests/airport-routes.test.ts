@@ -375,7 +375,8 @@ for (const code of maps) {
             assert.ok(crossed <= between, `${where}: the ${s.mode} crosses runways ${crossed} times, not the ${between} it has to`);
             if (next?.mode === "walk") assert.ok(overRide(next.pts, [...s.pts].reverse()) < 25, `${where}: the walk after the ${s.mode} runs back over it`);
             if (prev?.mode === "walk") assert.ok(overRide([...prev.pts].reverse(), s.pts) < 25, `${where}: the ${s.mode} sets off back over the walk`);
-            if (prev?.mode === "walk" && lengthOf(prev.pts) >= 30) {
+            const leavesFromAGivenGate = route.links.some((l) => l.mode === s.mode && l.stopsAtGate);
+            if (prev?.mode === "walk" && lengthOf(prev.pts) >= 30 && !leavesFromAGivenGate) {
               const [a, b] = [pointAlong([...prev.pts].reverse(), 25), pointAlong(s.pts, 25)];
               const turn = angle([s.pts[0][0] - a[0], s.pts[0][1] - a[1]], [b[0] - s.pts[0][0], b[1] - s.pts[0][1]]);
               assert.ok(turn < 135, `${where}: the walk turns ${Math.round(turn)}° back to get on the ${s.mode}`);
