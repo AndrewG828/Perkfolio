@@ -144,19 +144,20 @@ export function TerminalMap({
                     )}
                   />
                   {items.map((it, i) => {
-                    const left = `${((i + 0.5) / items.length) * 100}%`;
+                    const slot = { left: `${((i + 0.5) / items.length) * 100}%`, width: `${100 / items.length}%` };
+                    const underPin = cn(
+                      "absolute left-1/2 flex w-max -translate-x-1/2 flex-col items-center text-[11px]",
+                      crowded && i % 2 === 1 ? "top-[78px]" : "top-[46px]",
+                      crowded ? "max-w-[min(7rem,200%)]" : "max-w-[min(5rem,100%)]",
+                    );
                     if (it.kind === "you") {
                       return (
-                        <span
-                          key="you"
-                          className="absolute top-0 flex -translate-x-1/2 flex-col items-center"
-                          style={{ left, width: `min(${crowded ? 7 : 5}rem, ${(crowded ? 2 : 1) * (100 / items.length)}%)` }}
-                        >
-                          <span className="grid h-8 w-8 place-items-center rounded-full border-2 border-white bg-navy text-[10px] font-bold text-white shadow-md ring-4 ring-navy/20">
+                        <span key="you" className="pointer-events-none absolute top-0 h-8 -translate-x-1/2" style={slot}>
+                          <span className="mx-auto grid h-8 w-8 place-items-center rounded-full border-2 border-white bg-navy text-[10px] font-bold text-white shadow-md ring-4 ring-navy/20">
                             You
                           </span>
-                          <span className={cn("max-w-full truncate text-[11px] font-semibold text-navy", crowded && i % 2 === 1 ? "mt-[46px]" : "mt-[14px]")}>
-                            {it.label}
+                          <span className={underPin}>
+                            <span className="max-w-full truncate font-semibold text-navy">{it.label}</span>
                           </span>
                         </span>
                       );
@@ -167,9 +168,6 @@ export function TerminalMap({
                     const ok = !shut && (grants.get(l.id)?.length ?? 0) > 0;
                     const target = route?.targetId === l.id;
                     const label = pinLabel(l, row.title);
-                    // Staggered labels may use two slots' width; otherwise one slot's, up to 5rem.
-                    const slot = 100 / items.length;
-                    const low = crowded && i % 2 === 1;
                     return (
                       <button
                         key={l.id}
@@ -178,12 +176,12 @@ export function TerminalMap({
                         title={`${l.name} (${net.label})${shut ? " — closed for now" : checking ? (ok ? " — you can get in" : " — not with these cards") : ""}. Click for directions.`}
                         aria-label={`Directions to ${l.name}, ${label || row.title}${shut ? " (closed for now)" : ""}`}
                         aria-pressed={target}
-                        className="group absolute top-0 flex -translate-x-1/2 flex-col items-center text-center"
-                        style={{ left, width: `min(${crowded ? 7 : 5}rem, ${(crowded ? 2 : 1) * slot}%)` }}
+                        className="group absolute top-0 h-8 max-w-20 -translate-x-1/2"
+                        style={slot}
                       >
                         <span
                           className={cn(
-                            "grid h-8 w-8 place-items-center rounded-full border-2 shadow-sm transition-transform group-hover:scale-110",
+                            "mx-auto grid h-8 w-8 place-items-center rounded-full border-2 shadow-sm transition-transform group-hover:scale-110",
                             shut
                               ? "border-dashed border-warn bg-white text-warn"
                               : !checking || ok
@@ -195,11 +193,9 @@ export function TerminalMap({
                         >
                           {shut ? <Clock className="h-3.5 w-3.5" /> : checking && !ok ? <Lock className="h-3.5 w-3.5" /> : <Check className="h-4 w-4" />}
                         </span>
-                        <span className={cn("max-w-full truncate text-[11px] font-semibold text-ink-2", low ? "mt-[46px]" : "mt-[14px]")}>
-                          {label || "\u00a0"}
-                        </span>
-                        <span className={cn("max-w-full truncate text-[11px] group-hover:text-brand", target ? "font-semibold text-brand" : "text-ink-3")}>
-                          {net.short}
+                        <span className={underPin}>
+                          <span className="max-w-full truncate font-semibold text-ink-2">{label || "\u00a0"}</span>
+                          <span className={cn("max-w-full truncate group-hover:text-brand", target ? "font-semibold text-brand" : "text-ink-3")}>{net.short}</span>
                         </span>
                       </button>
                     );
