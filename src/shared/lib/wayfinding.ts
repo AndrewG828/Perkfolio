@@ -88,7 +88,7 @@ export function landsideMode(how: string): LinkMode {
     const i = how.search(re);
     return i < 0 ? Infinity : i;
   };
-  const [walk, bus, train] = [/\bwalk/i, /\b(bus|shuttle|coach)\b/i, /\b(train|rail|metro|airtrain)\b|aerotr|cdgval|skyline/i].map(firstMention);
+  const [walk, bus, train] = [/\bwalk/i, /\b(bus|shuttle|coach)\b/i, /train\b|\b(rail|metro)\b|aerotr|cdgval|skyline/i].map(firstMention);
   return train < Math.min(walk, bus) ? "train" : bus < walk ? "bus" : "walk";
 }
 
@@ -296,10 +296,11 @@ export function routeTo(nav: AirportNav, origin: Origin, lounge: Lounge): Route 
 
   const goLandside = (from: string, to: NavZone) => {
     const isInOneHall = sharePublicHall(nav, from, to.id);
+    const betweenTerminals = nav.landside.exceptFor?.find((way) => way.zone === from || way.zone === to.id) ?? nav.landside;
     const { how, minutes } =
       isInOneHall && !nav.landside.indoors
         ? { how: `walk through the public part of ${terminalBuildingOf(nav, to.id)}`, minutes: PUBLIC_HALL_WALK_MINUTES }
-        : { how: nav.landside.how.replace(/^(Walk|Free|Shuttle|Covered|Ride)\b/, (w) => w.toLowerCase()), minutes: nav.landside.minutes };
+        : { how: betweenTerminals.how.replace(/^(Walk|Free|Shuttle|Covered|Ride)\b/, (w) => w.toLowerCase()), minutes: betweenTerminals.minutes };
     const text = isInOneHall && zoneOf(from)?.landsideOf ? `Walk over to ${to.checkpoint ?? to.name}` : `Go to ${to.name}: ${how}`;
     steps.push({ kind: "landside", text, minutes, by: landsideMode(how), indoors: isInOneHall || undefined });
   };

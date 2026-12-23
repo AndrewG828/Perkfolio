@@ -14,7 +14,6 @@ export interface MapStep {
   caution?: string;
   minutes: number;
   meters?: number;
-  turn?: "left" | "right" | "straight";
   by?: LinkMode;
   span?: RouteStretch;
 }
@@ -49,7 +48,7 @@ function pointAlong(pts: readonly Pt[], meters: number): Pt {
 const STRAIGHT_ON_DEGREES = 35;
 const TURNING_BACK_DEGREES = 155;
 
-export function turnFor(facing: Pt, way: Pt): MapStep["turn"] | null {
+export function turnFor(facing: Pt, way: Pt): "left" | "right" | "straight" | null {
   const degreesClockwise = (Math.atan2(facing[0] * way[1] - facing[1] * way[0], facing[0] * way[0] + facing[1] * way[1]) * 180) / Math.PI;
   if (Math.abs(degreesClockwise) < STRAIGHT_ON_DEGREES) return "straight";
   if (Math.abs(degreesClockwise) > TURNING_BACK_DEGREES) return null;
@@ -82,7 +81,24 @@ function gatesAlong(gates: ReturnType<typeof gatesOnWay>, pts: readonly Pt[], sk
   return out;
 }
 
-export function passing(gates: readonly string[]): string | undefined {
+function sideOf(label: string, end: string): number {
+  const [gate, own] = [parseGate(label), parseGate(end)];
+  return gate && own && gate.prefix === own.prefix ? Math.sign(gate.number - own.number) : 0;
+}
+
+function withoutGatesBehind(passed: readonly string[], ends: ReadonlySet<string>): readonly string[] {
+  let ahead = passed;
+  for (const end of ends) {
+    const sides = ahead.map((label) => sideOf(label, end));
+    const lastSide = sides.reduce((last, side) => side || last, 0);
+    const sideYouPass = sides.reduce((sum, side) => sum + side, 0) || lastSide;
+    ahead = ahead.filter((_, i) => sides[i] * sideYouPass >= 0);
+  }
+  return ahead;
+}
+
+export function passing(passed: readonly string[], ends: ReadonlySet<string> = new Set()): string | undefined {
+  const gates = passed.length > 2 ? withoutGatesBehind(passed, ends) : passed;
   if (!gates.length) return undefined;
   if (gates.length === 1) return `Past gate ${gates[0]}`;
   if (gates.length === 2) return `Past gates ${gates[0]} and ${gates[1]}`;
@@ -155,7 +171,7 @@ const isWalk = (mode: SegmentMode) => mode === "walk" || mode === "connector" ||
 const AT_ITS_DOOR_METERS = 25;
 const ZONE_ENTRY_STRIDE_METERS = 4;
 
-function measureSteps(data: AirportMapData, nav: AirportNav, route: Route, geo: RouteGeometry, skip: ReadonlySet<string>): TimedStep[] | null {
+function measureSteps(data: AirportMapData, nav: AirportNav, route: Route, geo: RouteGeometry, atBothEnds: ReadonlySet<string>): TimedStep[] | null {
   const segs = geo.segments;
   const atItsDoor = geo.start && geo.end && route.zones.length === 1 && dist(geo.start, geo.end) < AT_ITS_DOOR_METERS;
   if (!segs.length && !atItsDoor) return null;
@@ -190,7 +206,7 @@ function measureSteps(data: AirportMapData, nav: AirportNav, route: Route, geo: 
         end = isZoneOnlyRunPast ? at : (entry ?? length);
       }
       const meters = end - at;
-      const note = pts.length > 1 && meters > 1 ? passing(gatesAlong(gates, partOfLine(pts, at, end), skip)) : undefined;
+      const note = pts.length > 1 && meters > 1 ? passing(gatesAlong(gates, partOfLine(pts, at, end), atBothEnds), atBothEnds) : undefined;
       steps.push({ kind: s.kind, text: s.text, note, caution: s.caution, meters, exactMinutes: meters / WALK_METERS_PER_MINUTE, span: spanOf(from + at, from + end) });
       at = end;
     });
@@ -298,7 +314,7 @@ function sayTurn(data: AirportMapData, nav: AirportNav, geo: RouteGeometry, zone
   const turn = turnFor([start[0] - door[0], start[1] - door[1]], [ahead[0] - start[0], ahead[1] - start[1]]);
   if (!turn) return step;
   const out = turn === "straight" ? `Go straight out of gate ${gate}` : `Turn ${turn} out of gate ${gate}`;
-  return { ...step, turn, text: `${out} and ${inSentence(lowerFirst(step.text))}` };
+  return { ...step, text: `${out} and ${inSentence(lowerFirst(step.text))}` };
 }
 
 function inWholeMinutes(steps: readonly TimedStep[], total: number): MapStep[] {

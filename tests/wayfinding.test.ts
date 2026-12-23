@@ -130,7 +130,12 @@ test("a public building joined to a terminal (Singapore's Jewel) is before secur
   assert.deepEqual(texts(jewel, "pp-sin-changi-lounge-jewel"), ["Walk to Changi Lounge in Jewel"]);
   assert.deepEqual(texts(jewel, "plaza-premium-sin-t1").slice(0, 2), ["Walk over to Terminal 1 immigration", "Clear Terminal 1 immigration"]);
   assert.deepEqual(texts({ kind: "gate", zone: "1C" }, "pp-sin-changi-lounge-jewel"), ["Leave the secure area in Terminal 1, C gates and walk to Changi Lounge in Jewel"]);
-  assert.equal(routeTo(nav, { kind: "landside", zone: "3A" }, lounge("SIN", "pp-sin-changi-lounge-jewel"))!.steps[0].kind, "landside", "from Terminal 3 it's a trip over");
+  const wayOver = (zone: string) => {
+    const { kind, by, text } = routeTo(nav, { kind: "landside", zone }, lounge("SIN", "pp-sin-changi-lounge-jewel"))!.steps[0];
+    return [kind, by, text];
+  };
+  assert.deepEqual(wayOver("3A"), ["landside", "walk", "Go to Jewel: walk over the link bridge from the departure hall"]);
+  assert.deepEqual(wayOver("4"), ["landside", "bus", "Go to Jewel: free shuttle bus between Terminal 4 and the other terminals, before immigration"]);
   assert.equal(routeTo(nav, jewel, lounge("SIN", "plaza-premium-sin-t4"))!.offLimits, "lounges", "Terminal 4's lounge is for its own passengers");
   const typed = resolveOrigin(nav, "@J");
   assert.ok(typed.ok && typed.origin.kind === "landside" && typed.origin.zone === "J");

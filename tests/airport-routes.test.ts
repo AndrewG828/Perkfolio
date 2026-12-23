@@ -233,6 +233,14 @@ function passedAt(line: Pt[], from: number, to: number, spots: { x: number; y: n
   return Infinity;
 }
 
+function isBetween(gate: ParsedGate, first: string, last: string): boolean {
+  const sides = [first, last].map((label) => {
+    const passed = parseGate(label);
+    return passed?.prefix === gate.prefix ? Math.sign(passed.number - gate.number) : 0;
+  });
+  return sides[0] * sides[1] < 0;
+}
+
 function checkList(data: AirportMapData, nav: AirportNav, origin: Origin, name: string) {
   const list = rankMeasured(loungesAt(data.code).flatMap((l) => measureRoute(data, nav, origin, l) ?? []));
   const times = new Map<string, MeasuredRoute>();
@@ -251,6 +259,8 @@ function checkList(data: AirportMapData, nav: AirportNav, origin: Origin, name: 
       assert.ok(s.kind !== "walk" || s.meters! >= 15, `${where}: "${s.text}" is a step of its own for ${Math.round(s.meters ?? 0)} m`);
       const [, first, last] = /^Past gates (\S+) to (\S+)$/.exec(s.note ?? "") ?? [];
       if (!first) continue;
+      const ends = [origin.kind === "gate" ? origin.gate : null, parseGate(gateOf(m.lounge) ?? "")];
+      for (const own of ends) assert.ok(!own || !isBetween(own, first, last), `${where}: "${s.note}" from or to gate ${own?.label}`);
       const [a, b] = [first, last].map((label) => passedAt(line, s.span![0] * total, s.span![1] * total, gates.filter((g) => g.label === label)));
       assert.ok(a <= b + 25, `${where}: "${s.note}", but ${last} comes ${Math.round(a - b)} m before ${first}`);
     }
