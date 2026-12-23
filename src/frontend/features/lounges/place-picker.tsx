@@ -8,6 +8,7 @@ import { cn } from "@/shared/lib/format";
 import { allPlaces, clearWinner, findPlaces, placeValue, type PlaceMatch } from "@/shared/lib/place-search";
 import { checkpointWord, nearestNeedsOrigin, type OriginResult } from "@/shared/lib/wayfinding";
 import { keepFocusInBox, PLACE_ICON } from "./suggestions";
+import type { Spot } from "./use-location";
 
 const TYPING_PAUSE_MS = 450;
 export const MOST_PLACES = 9;
@@ -16,7 +17,9 @@ export interface Locating {
   available: boolean;
   busy: boolean;
   problem: string | null;
+  couldBeAt: readonly Spot[];
   start: () => void;
+  pick: (spot: Spot) => void;
 }
 
 export function PlacePicker({
@@ -53,7 +56,10 @@ export function PlacePicker({
   const [open, setOpen] = useState(false);
   const [arrowedTo, setArrowedTo] = useState(-1);
   const places = useMemo(() => (text?.trim() ? findPlaces(nav, text, lounges).slice(0, MOST_PLACES) : allPlaces(nav)), [nav, text, lounges]);
-  const shown = text ?? label ?? value;
+  const isTyping = text !== null;
+  const isLocationUnclear = !isTyping && !label && !value && locating.couldBeAt.length > 0;
+  const isBlank = !label && !value && !text && !isLocationUnclear;
+  const shown = text ?? label ?? (isLocationUnclear ? "Your location" : value);
   const highlighted = arrowedTo >= 0 ? arrowedTo : text?.trim() ? 0 : -1;
 
   const latest = useRef({ onPick, value });
@@ -89,19 +95,30 @@ export function PlacePicker({
     onPick(placeValue(nav, typed, lounges));
   };
 
-  const isTyping = text !== null;
   const needsCheckpoint = !isTyping && result.ok && result.origin.kind === "landside" && !result.origin.zone && nearestNeedsOrigin(nav);
-  const asking = needsCheckpoint || (!isTyping && !result.ok && result.reason !== "empty");
-  const candidates = !asking ? [] : needsCheckpoint ? findPlaces(nav, "before security", lounges).filter((p) => p.zone) : findPlaces(nav, value, lounges).slice(0, MOST_PLACES);
+  const asking = isLocationUnclear || needsCheckpoint || (!isTyping && !result.ok && result.reason !== "empty");
+  const candidates = !asking || isLocationUnclear ? [] : needsCheckpoint ? findPlaces(nav, "before security", lounges).filter((p) => p.zone) : findPlaces(nav, value, lounges).slice(0, MOST_PLACES);
   const isGateInSeveralTerminals = candidates.length > 1 && candidates.every((p) => p.kind === "gate" && p.title === candidates[0].title);
+  const zoneName = (zone: string | undefined) => nav.zones.find((z) => z.id === zone)?.name;
   const chipText = (p: PlaceMatch) => {
     if (isGateInSeveralTerminals || needsCheckpoint) return p.detail;
     if (p.kind === "gate") return `${p.title} · ${p.detail}`;
     if (p.kind !== "lounge") return p.title;
     const gate = p.value.split(":")[1];
-    return [p.title, nav.zones.find((z) => z.id === p.zone)?.name, p.value.startsWith("@") && gate && `gate ${gate}`].filter(Boolean).join(" · ");
+    return [p.title, zoneName(p.zone), p.value.startsWith("@") && gate && `gate ${gate}`].filter(Boolean).join(" · ");
   };
-  const chips = candidates.length ? candidates.map((p) => ({ ...p, text: chipText(p) })) : allPlaces(nav).map((p) => ({ ...p, text: p.title }));
+  const placeChip = (p: PlaceMatch, chip: string) => ({ key: `${p.kind}${p.value}${p.title}`, text: chip, pick: () => onPick(p.value) });
+  const chips = isLocationUnclear
+    ? locating.couldBeAt.map((spot) => ({ key: spot.zone, text: zoneName(spot.zone) ?? spot.zone, pick: () => locating.pick(spot) }))
+    : candidates.length
+      ? candidates.map((p) => placeChip(p, chipText(p)))
+      : allPlaces(nav).map((p) => placeChip(p, p.title));
+  const question = () => {
+    if (isLocationUnclear) return "You could be in more than one area. Which one?";
+    if (needsCheckpoint) return `${airport.code} has more than one ${checkpointWord(nav)}. Which one will you go through?`;
+    if (isGateInSeveralTerminals) return `${candidates[0].title} is in more than one terminal at ${airport.code}. Which one?`;
+    return candidates.length ? "That could be more than one place. Which one?" : `We don't know “${value}” at ${airport.code}. Pick where you are:`;
+  };
   const listId = `${id}-places`;
 
   useEffect(() => {
@@ -173,7 +190,7 @@ export function PlacePicker({
           maxLength={60}
         />
         <div className="absolute inset-y-0 right-1.5 flex items-center">
-          {(label || value || text) && (
+          {!isBlank && (
             <button
               type="button"
               className="grid h-9 w-9 place-items-center rounded-md text-ink-3 hover:bg-canvas hover:text-ink"
@@ -188,7 +205,7 @@ export function PlacePicker({
               <X className="h-[18px] w-[18px]" />
             </button>
           )}
-          {locating.available && !label && !value && !text && (
+          {locating.available && isBlank && (
             <button
               type="button"
               className="grid h-9 w-9 place-items-center rounded-md text-brand hover:bg-sky"
@@ -253,17 +270,7 @@ export function PlacePicker({
             </button>
           </p>
         )}
-        {asking && (
-          <p className="mt-2 text-sm text-warn">
-            {needsCheckpoint
-              ? `${airport.code} has more than one ${checkpointWord(nav)}. Which one will you go through?`
-              : isGateInSeveralTerminals
-                ? `${candidates[0].title} is in more than one terminal at ${airport.code}. Which one?`
-                : candidates.length
-                  ? "That could be more than one place. Which one?"
-                  : `We don't know “${value}” at ${airport.code}. Pick where you are:`}
-          </p>
-        )}
+        {asking && <p className="mt-2 text-sm text-warn">{question()}</p>}
       </div>
       {(asking || (!result.ok && !label)) && (
         <div
@@ -273,9 +280,9 @@ export function PlacePicker({
         >
           {chips.map((c) => (
             <button
-              key={`${c.kind}${c.value}${c.title}`}
+              key={c.key}
               type="button"
-              onClick={() => onPick(c.value)}
+              onClick={c.pick}
               className="max-w-[18rem] shrink-0 cursor-pointer truncate rounded-full border border-line bg-white px-3 py-1.5 text-[13px] font-medium whitespace-nowrap text-ink-2 hover:border-brand hover:text-brand"
             >
               {c.text.replace("International", "Intl")}

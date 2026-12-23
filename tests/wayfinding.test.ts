@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { airportNav, type AirportNav } from "../src/shared/data/airport-nav";
 import { bigAirports, loungesAt } from "../src/shared/lib/lounge-access";
-import { checkpointWord, isConnected, originAt, parseGate, rankByDistance, resolveOrigin, routeTo, sharePublicHall, zoneForLounge, zonesForGate, type Origin } from "../src/shared/lib/wayfinding";
+import { checkpointWord, isConnected, parseGate, rankByDistance, resolveOrigin, routeTo, sharePublicHall, zoneForLounge, zonesForGate, type Origin } from "../src/shared/lib/wayfinding";
 
 const lounge = (code: string, id: string) => loungesAt(code).find((l) => l.id === id)!;
 
@@ -156,8 +156,6 @@ test("a public building joined to a terminal (Singapore's Jewel) is before secur
   assert.equal(routeTo(nav, jewel, lounge("SIN", "plaza-premium-sin-t4"))!.offLimits, "lounges", "Terminal 4's lounge is for its own passengers");
   const typed = resolveOrigin(nav, "@J");
   assert.ok(typed.ok && typed.origin.kind === "landside" && typed.origin.zone === "J");
-  assert.deepEqual(originAt(nav, { zone: "J", gate: null, at: [1, 2] }), { kind: "landside", zone: "J", at: [1, 2] });
-  assert.equal(originAt(nav, { zone: "1D", gate: null, at: [1, 2] }).kind, "gate");
   for (const [code, { zones, links }] of Object.entries(airportNav))
     for (const z of zones.filter((z) => z.landsideOf)) {
       assert.ok(zones.find((o) => o.id === z.landsideOf)?.checkpoint, `${code} ${z.name}`);
@@ -189,7 +187,6 @@ test("a hall where people only check in is before security, and the train to the
     const nav = airportNav[code];
     const typed = resolveOrigin(nav, `@${zone}`);
     assert.ok(typed.ok && typed.origin.kind === "landside" && typed.origin.zone === zone, code);
-    assert.deepEqual(originAt(nav, { zone, gate: null, at: [1, 2] }), { kind: "landside", zone, at: [1, 2] });
     const steps = routeTo(nav, typed.origin, lounge(code, id))!.steps;
     assert.equal(steps[0].kind, "security", code);
     assert.ok(steps.some((s) => train.test(s.text)), steps.map((s) => s.text).join(" | "));

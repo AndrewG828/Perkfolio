@@ -181,7 +181,9 @@ The repository's upsert only writes if the stored version equals `base`; the new
   and place together ("JFK T4": `airport-query.ts`, with `airport-places.ts` loading the nav data only then). A tap on
   the map or "Use my location" (`use-location.ts`; refused when vaguer than 250 m) is an exact spot (`Origin.at`) that
   stays in memory: never sent, stored or put in the URL. Neither can tell which side of security you're on, so in a
-  terminal they count as past it and "Not through yet?" switches.
+  terminal they count as past it and "Not through yet?" switches; in a hall no gates share they count as before it
+  (`placeAt()`'s `beforeSecurity`). Nor can they tell floors apart: where areas with other lounges or flights are one
+  above the other (`orIn`: Frankfurt's A and Z gates), the page asks which one you're in.
 - **Directions:** `shared/data/airport-nav.ts` describes every airport in the directory as zones (gates, checkpoints,
   airside train/walk/bus links with minutes and optional `caution`, `connectingOnly` for a bus you can't take from
   outside security, and `landside`, the way between terminals before security, `exceptFor` those with another, like

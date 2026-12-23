@@ -67,8 +67,8 @@ export const isBeforeSecurity = (z: NavZone): boolean => Boolean(z.landsideOf ||
 
 export const isZoneBeforeSecurity = (nav: AirportNav, zone: string | undefined): boolean => nav.zones.some((z) => z.id === zone && isBeforeSecurity(z));
 
-export const originAt = (nav: AirportNav, { zone, gate, at }: { zone: string; gate: ParsedGate | null; at: ExactSpot }): Origin =>
-  isZoneBeforeSecurity(nav, zone) ? { kind: "landside", zone, at } : { kind: "gate", zone, gate: gate ?? undefined, at };
+export const originAt = ({ zone, gate, at, beforeSecurity }: { zone: string; gate: ParsedGate | null; at: ExactSpot; beforeSecurity: boolean }): Origin =>
+  beforeSecurity ? { kind: "landside", zone, at } : { kind: "gate", zone, gate: gate ?? undefined, at };
 
 export type StepKind = LinkMode | "security" | "exit" | "landside" | "arrive";
 

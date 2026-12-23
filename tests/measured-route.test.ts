@@ -8,7 +8,7 @@ import { isClosed } from "../src/shared/lib/lounge-access";
 import { gateOf, loungesAt } from "../src/shared/lib/lounge-directory";
 import { distance, type Pt } from "../src/shared/lib/map-geometry";
 import { distanceAndTime, formatWalk, measureRoute, passing, pausesOf, rankMeasured, stretchOf, turnFor, type MeasuredRoute } from "../src/shared/lib/measured-route";
-import { landsideMode, parseGate, resolveOrigin, routeTo, type Origin, type ParsedGate } from "../src/shared/lib/wayfinding";
+import { landsideMode, originAt, parseGate, resolveOrigin, routeTo, type Origin, type ParsedGate } from "../src/shared/lib/wayfinding";
 import { withLounges } from "./lounge-data";
 
 const maps = new Map<string, AirportMapData>();
@@ -257,6 +257,37 @@ test("a tap or the phone's location is that spot: its zone, its gate when one is
   const geo = routeGeometry(data, nav, origin, routeTo(nav, origin, lounge)!, lounge);
   assert.equal(geo.startAt, "spot");
   assert.ok(geo.start && distance(geo.start, spot) < 60, "within a few steps of the tap");
+});
+
+test("a spot two gate areas share could be in either, and the way starts there whichever it is", () => {
+  const byGate = (code: string, zone: string, gate: string) => gatePoint(mapOf(code), airportNav[code], airportNav[code].zones.find((z) => z.id === zone)!, gate)!;
+  const middleOf = (code: string, building: string): Pt => {
+    const ring = mapOf(code).terminals.find((t) => t.name === building)!.rings[0];
+    const middle = (i: 0 | 1) => (Math.min(...ring.map((p) => p[i])) + Math.max(...ring.map((p) => p[i]))) / 2;
+    return [middle(0), middle(1)];
+  };
+  const spots: [string, Pt, string[], boolean][] = [
+    ["YYZ", byGate("YYZ", "1F", "F57"), ["1D", "1F"], false],
+    ["AMS", byGate("AMS", "D", "D48"), ["D", "DS"], false],
+    ["FRA", byGate("FRA", "A", "A15"), ["A", "Z"], false],
+    ["DEN", byGate("DEN", "B", "B32"), ["B"], false],
+    ["BOM", middleOf("BOM", "Terminal 2"), ["2D", "2I"], false],
+    ["CDG", middleOf("CDG", "Terminal 1"), ["1", "1S"], true],
+    ["MCO", middleOf("MCO", "Terminal A"), ["E", "W"], true],
+    ["DEN", middleOf("DEN", "Jeppesen Terminal"), ["J"], true],
+  ];
+  for (const [code, p, zones, beforeSecurity] of spots) {
+    const place = placeAt(mapOf(code), airportNav[code], p)!;
+    const areas = [place, ...place.orIn];
+    assert.deepEqual(areas.map((a) => a.zone).sort(), zones, code);
+    assert.equal(place.beforeSecurity, beforeSecurity, code);
+    for (const area of areas) {
+      const origin = originAt({ ...place, ...area });
+      const start = originGeometry(mapOf(code), airportNav[code], origin);
+      assert.deepEqual([origin.kind, origin.zone, start?.startAt], [beforeSecurity ? "landside" : "gate", area.zone, "spot"], code);
+      assert.ok(distance(start!.start!, p) < 25, `${code} ${area.zone}: ${distance(start!.start!, p)} m off`);
+    }
+  }
 });
 
 test("only typed a terminal: the line starts in the middle of it, on its own floor", () => {
