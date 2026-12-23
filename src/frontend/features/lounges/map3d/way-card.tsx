@@ -34,19 +34,20 @@ export function WayCard({ ref, way, step, onStep, playing, miles, full }: { ref:
   const [first, last] = [step === 0, step === steps.length - 1];
   const arriving = last || steps.length === 1;
   const inShort = !full && (playing || !last);
+  const inFullOnSmallMap = !full && !inShort;
   return (
     <div ref={ref} className="absolute top-3 left-3 z-10 max-w-[calc(100%-4.75rem)] sm:max-w-[360px]" aria-live="polite">
       {now ? (
         <div className="grid grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-x-2.5 rounded-xl bg-white/95 p-2 shadow-[var(--shadow-lift)] backdrop-blur-sm [grid-template-areas:'icon_text_text'_'icon_time_pager'_'icon_more_more'] sm:[grid-template-areas:'icon_text_pager'_'icon_time_pager'_'icon_more_pager']">
-          <span className="grid h-10 w-10 place-items-center self-start rounded-lg bg-brand text-white [grid-area:icon] sm:self-center">
+          <span className={cn("grid h-10 w-10 place-items-center self-start rounded-lg bg-brand text-white [grid-area:icon] sm:self-center", inFullOnSmallMap && "max-sm:hidden")}>
             <StepIcon step={now} className="h-5 w-5" />
           </span>
-          <p className={cn("text-[13px] leading-snug font-semibold text-ink [grid-area:text] sm:text-sm", inShort && "max-sm:line-clamp-3")}>{now.text}</p>
+          <p className={cn("text-[13px] leading-snug font-semibold text-ink [grid-area:text] sm:text-sm", inShort && "max-sm:line-clamp-3", inFullOnSmallMap && "max-[359px]:line-clamp-5")}>{now.text}</p>
           <p className="text-xs text-ink-2 [grid-area:time] sm:mt-0.5">{distanceAndTime(now, miles)}</p>
           {(now.note || now.caution) && (
             <div className="space-y-0.5 text-xs leading-snug [grid-area:more] sm:mt-0.5">
               {now.note && <p className={cn("text-ink-2", inShort && (now.caution ? "max-sm:line-clamp-1" : "max-sm:line-clamp-2"))}>{now.note}</p>}
-              {now.caution && <Caution text={now.caution} className={cn(inShort && "max-sm:line-clamp-2")} />}
+              {now.caution && <Caution text={now.caution} className={cn(inShort ? "max-sm:line-clamp-2" : !full && "max-[359px]:line-clamp-2")} />}
             </div>
           )}
           {!playing && steps.length > 1 && (

@@ -58,6 +58,7 @@ const ROOM_FOR_CONTROLS_NARROW = { ...ROOM_FOR_CONTROLS, right: 50, left: 12 };
 const CLOSEST_METERS = { airport: 500, way: 330, step: 240 };
 const SHORTEST_FOCUS_METERS = 8;
 const TAP_REACH_METERS = 14;
+const AT_THE_LOUNGE_METERS = 60;
 const ASSUMED_HEIGHT_SCALE = 1.6;
 const UNMEASURED_NAME = { w: 120, h: 22 };
 const FLIGHT_MS = 950;
@@ -305,13 +306,13 @@ export default function AirportMap3D(given: AirportMap3DProps) {
     if (noWayToIt) for (const p of [now.geo?.start, now.end]) if (p) points.push([...p, 0]);
     if (!points.length) return airportView(now.data, now.nav, now.pins.map((p) => p.at), f, now.flat);
     const tooShortToAim = stretch && to - from < 10;
-    const reachesLounge = to > e.routeLength - 1;
+    const endsAtLounge = to > e.routeLength - AT_THE_LOUNGE_METERS;
     return wayView(points, f, {
       card: card ? { right: card.offsetLeft + card.offsetWidth, bottom: card.offsetTop + card.offsetHeight } : { right: 0, bottom: 0 },
       flat: now.flat,
       closest: stretch ? CLOSEST_METERS.step : CLOSEST_METERS.way,
       heading: tooShortToAim ? alongRoute(e.path, from)?.heading : undefined,
-      pin: now.end && reachesLounge ? now.end : undefined,
+      pin: now.end && endsAtLounge ? now.end : undefined,
       pinHeight: ROOM_FOR_SELECTED_PIN,
     });
   }, []);
@@ -556,9 +557,9 @@ export default function AirportMap3D(given: AirportMap3DProps) {
   const tooShortToPlay = selected?.meters != null && selected.meters <= 30 && !steps.some((s) => s.kind === "train" || s.kind === "bus");
   const canPlay = Boolean(selected && geo?.segments.length) && !tooShortToPlay;
   const refitLabel = target ? "Show the whole way" : "Show the whole airport";
-  const control = "grid h-10 w-10 place-items-center bg-white text-navy hover:bg-sky focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-brand";
   const tappedGate = popup?.spots[0].gate?.label;
   const sharedGate = popup && popup.spots.length > 1 && popup.spots.every((s) => s.gate?.label === tappedGate) ? tappedGate : undefined;
+  const control = "grid h-10 w-10 place-items-center bg-white text-navy hover:bg-sky focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-brand";
   const arrow = "grid h-9 w-9 shrink-0 cursor-pointer place-items-center text-navy hover:bg-sky focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-brand disabled:opacity-40";
 
   return (
