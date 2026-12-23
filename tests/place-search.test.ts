@@ -189,7 +189,7 @@ test("not through security yet, in the ways people say it", () => {
 test("a number alone is the terminal, also when the visitor leaves the box; as a gate it's still offered", () => {
   for (const n of ["2", "3", "4", "5", "6", "7", "8"]) check("LAX", { [n]: `@${n}` });
   check("LAX", { "termnal 4": "@4", "united 7": "@7", "delta 3": "@3", "gate 5": "5" });
-  check("HND", { "2": "@2", "3": "@3", "termnal 3": "@3" });
+  check("HND", { "2": ["@2", "@2I"], "terminal 2 international": "@2I", "68": "68", "3": "@3", "termnal 3": "@3" });
   check("SYD", { "1": ["@1B", "@1C"], "2": "@2", "termnal 2": "@2" });
   check("MCO", { "2": "@2", "4": "@4" });
   check("BOM", { "2": ["@2D", "@2I"] });
