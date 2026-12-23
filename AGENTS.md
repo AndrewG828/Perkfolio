@@ -15,5 +15,4 @@ express. Never use a comment to justify or excuse weak work. Fix the code instea
 
 ## Project docs
 
-`CLAUDE.md` is the working guide. `docs/PRODUCT.md` says what Perkfolio does, `docs/DESIGN.md` how it is built. To prove
-a change on the real site, follow `.claude/skills/verify-perkfolio/SKILL.md`.
+`CLAUDE.md` is the working guide. `docs/PRODUCT.md` says what Perkfolio does, `docs/DESIGN.md` how it is built.
