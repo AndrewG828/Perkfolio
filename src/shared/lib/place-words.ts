@@ -76,7 +76,8 @@ const LOUNGE_WORDS = wordSet("lounge lounges club clubs theclub clubhouse suites
 const OFTEN_MISSPELLED = wordSet("terminal concourse satellite security checkpoint arrivals baggage parking outside before through international domestic");
 
 const CLOCK_TIME = /\b(?:before )?\d{1,2}[:.]\d{2}(?:\s*[ap]\.?m)?\b/;
-const HALF_TYPED_TIME = /(?:^|\s)(?:before )?\d{1,2}:\d?(?=\s|$)/;
+const HALF_TYPED_TIME = /(?:^|\s)(?:before )?(?:[01]?\d|2[0-4]):\d?(?=\s|$)/;
+const COLON_AFTER_A_PLACE = /\b((?:gates?|terminal|concourse|pier)\s+[a-z]{0,2}\d{1,3}[a-z]?):(?!\d)/gi;
 const HOUR_OF_DAY = /\b(?:before )?\d{1,2}\s*(?:[ap]\.?m|o\W?clock|ish)\b/;
 const HOURS_AND_MINUTES = /\b(?:before )?\d\d?h\d\d\b/;
 const LENGTH_OF_TIME = /\b\d+(?:\.\d+)?[\s-]*(?:more )?(?:min(?:ute)?s?|h(?:ou)?rs?|days?)\b(?! suites)/;
@@ -108,6 +109,7 @@ const UNLESS_A_GATE = "(?! (?:the )?(?:gate|[a-z]{0,2} ?\\d))";
 const UNLESS_CUSTOMS = "(?!(?: the| with| going| clearing| passing| through| immigration and)* customs\\b)";
 const IN_FRONT_OF_A_TERMINAL = "in front of(?= (?:terminal \\w+|t ?(?:\\d\\w?|[a-g]))$)";
 const STATION = "(?:train|tube|metro|rail|railway) station";
+const PARKED_A_CAR = "parked(?! (?:at|in|by|near) (?:the )?(?:\\w+ )?(?:concourse|pier|satellite|airside|gates)\\b)";
 const ALWAYS_BEFORE_SECURITY = [
   "landside", "public side", "check ?in", "checking in", "(?:check|drop)(?:p?ing)?(?: off)? (?:my |our )?(?:bags?|baggage)", "curb(?:side)?", "kerb(?:side)?", "drop ?off", "pick ?up",
   "ticketing", "ticket counters?", "ticket hall", "front doors?", "bags? (?:claim|drop|check)", "baggage (?:claim|reclaim|drop|hall|area|belt|carousel)",
@@ -116,7 +118,7 @@ const ALWAYS_BEFORE_SECURITY = [
 ];
 const USUALLY_BEFORE_SECURITY = [
   CHECKPOINT, "before", "pre", "outside", "entrance", "lobby", "subway", IN_FRONT_OF_A_TERMINAL,
-  "drop(?:ped|ping)?(?: \\w+)? off", "valet", "cab", "driving", "in (?:a|the|my|our) car", "sidewalk", "(?:get|getting|being) picked up",
+  "drop(?:ped|ping)?(?: \\w+)? off", "valet", "cab", "driving", PARKED_A_CAR, "in (?:a|the|my|our) car", "sidewalk", "(?:get|getting|being) picked up",
   "(?:pick(?:ing|ed)? up|collecting|getting|waiting for) (?:my |our |the )?(?:bags?|baggage|suitcases?)",
 ];
 const anyOf = (parts: readonly string[], flags = "") => new RegExp(`\\b(?:${parts.join("|")})\\b`, flags);
@@ -141,9 +143,8 @@ const SIDE_BY_FIRST_MATCH: readonly [RegExp, "before" | "past"][] = [
   [anyOf(ALWAYS_BEFORE_SECURITY), "before"],
 ];
 const SOUNDS_BEFORE_SECURITY = anyOf(USUALLY_BEFORE_SECURITY);
-const BEFORE_SECURITY_UNLESS_IN_A_CONCOURSE = [STATION, "parked"];
-const SOUNDS_BEFORE_SECURITY_UNLESS_IN_A_CONCOURSE = anyOf(BEFORE_SECURITY_UNLESS_IN_A_CONCOURSE);
-const SIDE_WORDS = anyOf([...ALWAYS_BEFORE_SECURITY, ...USUALLY_BEFORE_SECURITY, ...BEFORE_SECURITY_UNLESS_IN_A_CONCOURSE], "g");
+const SAYS_STATION = anyOf([STATION]);
+const SIDE_WORDS = anyOf([...ALWAYS_BEFORE_SECURITY, ...USUALLY_BEFORE_SECURITY, STATION, "parked"], "g");
 const ARTICLE_BEFORE_CHECKPOINT = new RegExp(`\\b(at|by|near|in|to|through|past|outside) a (?=${CHECKPOINT})`, "g");
 const CHECKPOINT_NUMBER = /\b(security|checkpoint|check point|tsa) (\d{1,2})\b/g;
 const BEFORE_FLYING = /\bbefore (?=(?:(?:my|our|the|a|i|we) )?(?:next )?(?:flight|board|boarding|departure|takeoff|take off|flying|leaving)\b)/g;
@@ -159,6 +160,7 @@ const LEADING_ZEROS = /(^|\D)0+(?=\d)/g;
 
 export const clean = (s: string) =>
   s
+    .replace(COLON_AFTER_A_PLACE, "$1 ")
     .replace(TIMES_AND_COUNTS, " ")
     .replace(FRENCH_AT, "$1at")
     .normalize("NFKD")
@@ -177,7 +179,7 @@ const joinMultiWordNames = (s: string) =>
     .replace(/\bthe club\b/g, "theclub")
     .replace(/\bamerican express\b/g, "amex")
     .replace(/\bamerican eagle\b/g, "eagle")
-    .replace(/\bchina (eastern|southern)\b/g, "china$1")
+    .replace(/\b(?:china (?:eastern|southern)|norse atlantic|virgin australia)\b/g, (airline) => airline.replace(" ", ""))
     .replace(/\bair lines?\b/g, "airlines")
     .replace(/\bmoving (?:side|walk)\w*\b/g, "walkway")
     .replace(/\b(?:pases?|passed) de abordar\b/g, "boarding")
@@ -472,7 +474,7 @@ function sideOfSecurity(sentence: string, things: readonly Thing[], meansLounge:
   const [, side] = SIDE_BY_FIRST_MATCH.find(([words]) => words.test(sentence)) ?? [];
   if (side) return side;
   const isAtGateOrLounge = things.some((t) => t.kind === "gate" || (meansLounge && t.kind === "word" && here.loungeWords.has(t.word)));
-  const soundsBefore = SOUNDS_BEFORE_SECURITY.test(sentence) || (SOUNDS_BEFORE_SECURITY_UNLESS_IN_A_CONCOURSE.test(sentence) && !things.some(isConcourse));
+  const soundsBefore = SOUNDS_BEFORE_SECURITY.test(sentence) || (SAYS_STATION.test(sentence) && !things.some(isConcourse));
   return soundsBefore && !isAtGateOrLounge ? "before" : null;
 }
 

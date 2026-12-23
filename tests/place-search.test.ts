@@ -329,15 +329,22 @@ test("a time next to a place is only a time, also while it's being typed", () =>
   check("AUS", { "boarding at gate 7": "7" });
 });
 
+test("a colon after a gate or a terminal isn't the start of a time", () => {
+  check("LGA", { "gate 45:": "45", "gate 45: closest lounge": "45", "45: closest lounge": "45" });
+  check("LHR", { "terminal 3:": "@3", "terminal 3: gate 12": "@3:12" });
+  check("JFK", { "t8 gate 12: admirals club": "12", "t8 gate 7:": "@8:7" });
+});
+
 test("past security in a hall where people only check in, you're at one of its gates' areas, and the page asks which", () => {
   check("CVG", { "just cleared security in the main terminal": ["@A", "@B"], "main terminal": "landside:M" });
   check("DEN", { "through security main terminal": ["@A", "@B", "@C"] });
+  check("SIN", { "cleared immigration at jewel": "landside:J" });
   check("MCO", { "main terminal past security": ["@1", "@3", "@2", "@4"] });
   assert.ok(findPlaces(airportNav.MCO, "terminal a past security", loungesAt("MCO")).every((p) => p.kind === "zone"));
 });
 
 test("a plane is parked at a concourse, a car at a terminal", () => {
-  check("ATL", { "just parked at concourse b": "@B", "plane parked at pier b": "@B" });
+  check("ATL", { "just parked at concourse b": "@B", "plane parked at pier b": "@B", "parked at the b gates": "@B", "car parked, going to concourse b": "landside" });
   check("SEA", { "parked at north satellite": "@N", "train station north satellite": "@N" });
   check("JFK", { "just parked at t4": "landside:4" });
 });
@@ -557,6 +564,8 @@ test("a lounge that isn't at the airport isn't another one there", () => {
     ["The Club", /the club/i],
     ["China Southern lounge", /china southern/i],
     ["China Eastern lounge", /china eastern/i],
+    ["Norse Atlantic", /norse/i],
+    ["Virgin Australia", /virgin australia/i],
   ];
   for (const [code, nav] of Object.entries(airportNav))
     for (const [text, brand] of brands) {
@@ -570,6 +579,13 @@ test("\"club\" alone is The Club, and words many lounges share go with a brand t
   checkLounge("BWI", /The Club/, /^Concourse D/, ["the club", "club bwi", "club lounge"]);
   checkLounge("CUN", /Mera/, /^Terminal 3/, ["mera business lounge terminal 3"]);
   checkLounge("LGA", /Delta/, /^Terminal C/, ["delta terminal", "skyclub"]);
+});
+
+test("a lounge's name with a terminal is that terminal, unless the lounge fits every word", () => {
+  check("LAX", { "air canada maple leaf terminal 6": "@6" });
+  check("JFK", { "air india maharaja terminal 4": "@4", "virgin atlantic": "@4A:A4" });
+  check("MEL", { "virgin australia": "@3" });
+  check("SYD", { "virgin australia": "@2" });
 });
 
 test("words nobody needs don't sink a place that's clear", () => {
