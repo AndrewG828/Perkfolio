@@ -317,6 +317,31 @@ test("terminals joined by a slash or an \"or\" are two places, and their numbers
   check("JFK", { "terminal 4 or 5": ["@4", "@4A", "@4B", "@5"] });
 });
 
+test("a time next to a place is only a time, also while it's being typed", () => {
+  const times = [
+    "flight at 6.30", "my flight is at 7 pm", "flight leaves at 6:30", "leaves at 6.30 p.m.", "departs at 18.30", "departs 10.45", "my 6.30pm flight", "boarding 6:30", "boarding at 7", "boarding in 20", "gate closes at 6",
+    "doors close at 6.15", "flight at 8 o'clock", "until 10.45", "before 6:30", "before 6pm", "before 9ish", "departs 6:3", "arrived at 6:", "1h 20m layover", "1h20m", "2h layover", "90m connection",
+  ];
+  const places: [string, string, string][] = [["JFK", "t4", "@4"], ["ATL", "concourse b", "@B"], ["ATL", "b18", "B18"], ["LHR", "t5", "@5"], ["DFW", "terminal d", "@D"], ["CDG", "2g", "@2G"]];
+  for (const [code, place, value] of places) for (const time of times) check(code, { [`${place}, ${time}`]: value, [`${time} ${place}`]: value });
+  for (const time of ["6.30", "6:30", "10.45", "6.30pm"]) for (let n = 1; n <= time.length; n++) check("ATL", { [`concourse b flight at ${time.slice(0, n)}`]: "@B" });
+  check("ATL", { "departs b12": "B12", "leaving from b 12": "B12", "gate b12 closes at 6": "B12", "gate b6: united club": "B6" });
+  check("AUS", { "boarding at gate 7": "7" });
+});
+
+test("past security in a hall where people only check in, you're at one of its gates' areas, and the page asks which", () => {
+  check("CVG", { "just cleared security in the main terminal": ["@A", "@B"], "main terminal": "landside:M" });
+  check("DEN", { "through security main terminal": ["@A", "@B", "@C"] });
+  check("MCO", { "main terminal past security": ["@1", "@3", "@2", "@4"] });
+  assert.ok(findPlaces(airportNav.MCO, "terminal a past security", loungesAt("MCO")).every((p) => p.kind === "zone"));
+});
+
+test("a plane is parked at a concourse, a car at a terminal", () => {
+  check("ATL", { "just parked at concourse b": "@B", "plane parked at pier b": "@B" });
+  check("SEA", { "parked at north satellite": "@N", "train station north satellite": "@N" });
+  check("JFK", { "just parked at t4": "landside:4" });
+});
+
 test("the number of a flight, a wait, a checkpoint or the people with them isn't a gate", () => {
   check("JFK", { "DL 456 gate b22": "B22", "delta 456, B22": "B22", "delta 512, B22": "B22", "delta 456 terminal 4": "@4" });
   check("ORD", { "UA 123 B12": "B12", "UA123 b12": "B12" });
@@ -324,10 +349,7 @@ test("the number of a flight, a wait, a checkpoint or the people with them isn't
   check("LHR", { "BA 178 T5": "@5", "speedbird 178 terminal 5": "@5" });
   check("MCO", { "gates 1-59": ["1", "59"], "gate 5 or 100": ["5", "100"] });
   check("JFK", { "2 people at terminal 4": "@4", "me and 2 kids at T4": "@4", "3 bags, T4": "@4", "1h layover at T4": "@4", "T4 in 1.5 hours": "@4", "17.45 T4": "@4", "2h30 at T4": "@4", "3h at T4": "@4", "T4 at 5 pm": "@4", "3 of us at T4": "@4", "T4 with 2 colleagues": "@4" });
-  check("JFK", { "t8 flight at 7": "@8", "t8 flight leaves at 9": "@8", "t8 we take off at 7": "@8", "t4 until 6": "@4", "family of 4 at t8": "@8", "party of 2 t8": "@8", "plus 1 at t4": "@4" });
-  check("JFK", { "t8 flight at 7 pm": "@8", "flight at 6.30 pm, gate b32": "B32" });
-  for (const time of ["6.30", "6:30", "10.45", "6.30pm"])
-    for (let typed = 1; typed <= time.length; typed++) check("JFK", { [`t4 flight at ${time.slice(0, typed)}`]: "@4" });
+  check("JFK", { "t8 flight at 7": "@8", "t8 flight leaves at 9": "@8", "t8 we take off at 7": "@8", "t4 until 6": "@4", "family of 4 at t8": "@8", "party of 2 t8": "@8", "plus 1 at t4": "@4", "t8 1 adult 1 child": "@8", "t8 4 guests": "@8" });
   check("YYZ", { "two of us in terminal 1": ["@1D", "@1E", "@1F"], "find us a lounge in terminal 1": ["@1D", "@1E", "@1F"], "terminal 1 us flights": "@1F", "a couple of us, terminal 1": ["@1D", "@1E", "@1F"], "both of us are at terminal 1": ["@1D", "@1E", "@1F"] });
   check("JFK", { "5 gates from B22": "B22", "door 3, T4": "@4", "T4 row B": "@4" });
   check("LAX", { "international terminal 3h": "@B", "terminal 4 3h": "@4" });
@@ -508,6 +530,7 @@ test("the airport's own name in front of a place says nothing about which place"
 
 test("a lounge's name leads to the one called just that; when two are, the page asks", () => {
   checkLounge("DXB", /^At Ahlan Lounge$/, /^Terminal 1, Concourse D/, ["Ahlan Lounge"]);
+  checkLounge("DXB", /Ahlan Business/, /^Terminal 1, Concourse D/, ["ahlan business", "Ahlan Business Lounge"]);
   checkLounge("ATL", /The Club ATL/, /^Concourse F/, ["the club", "The Club ATL"]);
   checkLounge("DFW", /The Club DFW/, /^Terminal D/, ["the club", "The Club DFW"]);
   check("LHR", { "No1 Lounge": ["@3", "@2:A18"] });
@@ -532,6 +555,8 @@ test("a lounge that isn't at the airport isn't another one there", () => {
     ["American Airlines lounge", /admirals|american/i],
     ["Lufthansa Business Lounge", /lufthansa/i],
     ["The Club", /the club/i],
+    ["China Southern lounge", /china southern/i],
+    ["China Eastern lounge", /china eastern/i],
   ];
   for (const [code, nav] of Object.entries(airportNav))
     for (const [text, brand] of brands) {

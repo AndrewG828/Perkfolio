@@ -20,7 +20,7 @@ export type Thing = Name | Gate | Word;
 
 export interface Query {
   things: Thing[];
-  landside: boolean;
+  side: "before" | "past" | null;
   meansLounge: boolean;
 }
 
@@ -75,19 +75,23 @@ const CONCOURSE_PARTS = wordSet("north south east west northern southern eastern
 const LOUNGE_WORDS = wordSet("lounge lounges club clubs theclub clubhouse suites amex centurion sapphire capital admirals aspire escape plaza");
 const OFTEN_MISSPELLED = wordSet("terminal concourse satellite security checkpoint arrivals baggage parking outside before through international domestic");
 
-const CLOCK_TIME = /\b\d{1,2}[:.]\d{2}(?:\s*[ap]\.?m)?\b/;
-const HOUR_OF_DAY = /\b\d{1,2}\s*(?:[ap]\.?m|o\W?clock)\b/;
-const HOURS_AND_MINUTES = /\b\d\d?h\d\d\b/;
+const CLOCK_TIME = /\b(?:before )?\d{1,2}[:.]\d{2}(?:\s*[ap]\.?m)?\b/;
+const HALF_TYPED_TIME = /(?:^|\s)(?:before )?\d{1,2}:\d?(?=\s|$)/;
+const HOUR_OF_DAY = /\b(?:before )?\d{1,2}\s*(?:[ap]\.?m|o\W?clock|ish)\b/;
+const HOURS_AND_MINUTES = /\b(?:before )?\d\d?h\d\d\b/;
 const LENGTH_OF_TIME = /\b\d+(?:\.\d+)?[\s-]*(?:more )?(?:min(?:ute)?s?|h(?:ou)?rs?|days?)\b(?! suites)/;
+const LAYOVER = /\b\d+ ?h ?\d+ ?m\b|\b\d+ ?[hm](?= (?:layover|connection|stopover|wait|delay)\b)/;
 const COMPANIONS = /\bwith \d+ [a-z]+/;
 const GROUP_SIZE = /\b(?:\d+|two|three|four|five|six|both|all|some|(?:a )?(?:couple|few)|rest) of us\b|\b(?:family|party|group) of \w+|\bplus \d+\b/;
-const HOUR_OF_FLIGHT = /\b(?:(?:flight|departs|departing|departure|leaves|leaving|takes? off|takeoff|boards)(?: is)? at|until|till) (?:1[0-2]|[1-9])\b(?:[:.]\d{0,2})?(?:\s*[ap]\.?m\b)?/;
+const LEAVING = "(?:(?:flight|gates?|doors?) )?(?:departs|departing|departure|leaves|leaving|takes? off|takeoff|boards|boarding|clos(?:es?|ing))";
+const HOUR_OF_FLIGHT = new RegExp(`\\b(?:(?:flight|${LEAVING})(?: is)? at|until|till) (?:1[0-2]|[1-9])\\b(?:[:.]\\d{0,2})?(?:\\s*(?:[ap]\\.?m|o\\W?clock|ish)\\b)?`);
+const MINUTES_TO_FLIGHT = new RegExp(`\\b${LEAVING} in \\d+\\b`);
 const TIMES_AND_COUNTS = new RegExp(
-  [CLOCK_TIME, HOUR_OF_DAY, HOURS_AND_MINUTES, LENGTH_OF_TIME, COMPANIONS, GROUP_SIZE, HOUR_OF_FLIGHT].map((r) => r.source).join("|"),
+  [CLOCK_TIME, HALF_TYPED_TIME, HOUR_OF_DAY, HOURS_AND_MINUTES, LENGTH_OF_TIME, LAYOVER, COMPANIONS, GROUP_SIZE, HOUR_OF_FLIGHT, MINUTES_TO_FLIGHT].map((r) => r.source).join("|"),
   "gi",
 );
-const COUNTED = wordSet("gates people adults kids children passengers bags friends stops");
-const DOOR_ROW_OR_SEAT_NUMBER = /\b(door|exit|desk|counter|belt|carousel|claim|lane|zone|platform|station|seat|row|aisle|group|lot|flight) \d{1,4}[a-z]?\b|\b(row|aisle|group|lot|seat) [a-z]\b/g;
+const COUNTED = wordSet("gates people person adults adult kids kid children child passengers passenger bags bag friends friend guests guest stops stop");
+const DOOR_ROW_OR_SEAT_NUMBER = /\b(door|exit|desk|counter|belt|carousel|claim|lane|zone|platform|station|seat|row|aisle|group|lot|flight(?! \d+[a-z])) \d{1,4}[a-z]?\b|\b(row|aisle|group|lot|seat) [a-z]\b/g;
 const SEAT_NUMBER_THEN_LETTER = /\b(seat|row) \d{1,2} [a-k]\b(?! (?:\d|gates))/g;
 const AIRLINE_CODES = wordSet("aa ac af ai as av ay az ba br ca cm cx cz dl ei ek ey ha ib jl ke kl lh lx mu nh nk nz os oz qf qr sk sn sq sv tk tp ua va vn vs vy wn ws");
 const AIRLINE_CODES_LIKE_GATES = wordSet("b6 f9 g4");
@@ -112,7 +116,7 @@ const ALWAYS_BEFORE_SECURITY = [
 ];
 const USUALLY_BEFORE_SECURITY = [
   CHECKPOINT, "before", "pre", "outside", "entrance", "lobby", "subway", IN_FRONT_OF_A_TERMINAL,
-  "drop(?:ped|ping)?(?: \\w+)? off", "parked", "valet", "cab", "driving", "in (?:a|the|my|our) car", "sidewalk", "(?:get|getting|being) picked up",
+  "drop(?:ped|ping)?(?: \\w+)? off", "valet", "cab", "driving", "in (?:a|the|my|our) car", "sidewalk", "(?:get|getting|being) picked up",
   "(?:pick(?:ing|ed)? up|collecting|getting|waiting for) (?:my |our |the )?(?:bags?|baggage|suitcases?)",
 ];
 const anyOf = (parts: readonly string[], flags = "") => new RegExp(`\\b(?:${parts.join("|")})\\b`, flags);
@@ -137,8 +141,9 @@ const SIDE_BY_FIRST_MATCH: readonly [RegExp, "before" | "past"][] = [
   [anyOf(ALWAYS_BEFORE_SECURITY), "before"],
 ];
 const SOUNDS_BEFORE_SECURITY = anyOf(USUALLY_BEFORE_SECURITY);
-const SAYS_STATION = anyOf([STATION]);
-const SIDE_WORDS = anyOf([...ALWAYS_BEFORE_SECURITY, ...USUALLY_BEFORE_SECURITY, STATION], "g");
+const BEFORE_SECURITY_UNLESS_IN_A_CONCOURSE = [STATION, "parked"];
+const SOUNDS_BEFORE_SECURITY_UNLESS_IN_A_CONCOURSE = anyOf(BEFORE_SECURITY_UNLESS_IN_A_CONCOURSE);
+const SIDE_WORDS = anyOf([...ALWAYS_BEFORE_SECURITY, ...USUALLY_BEFORE_SECURITY, ...BEFORE_SECURITY_UNLESS_IN_A_CONCOURSE], "g");
 const ARTICLE_BEFORE_CHECKPOINT = new RegExp(`\\b(at|by|near|in|to|through|past|outside) a (?=${CHECKPOINT})`, "g");
 const CHECKPOINT_NUMBER = /\b(security|checkpoint|check point|tsa) (\d{1,2})\b/g;
 const BEFORE_FLYING = /\bbefore (?=(?:(?:my|our|the|a|i|we) )?(?:next )?(?:flight|board|boarding|departure|takeoff|take off|flying|leaving)\b)/g;
@@ -172,6 +177,7 @@ const joinMultiWordNames = (s: string) =>
     .replace(/\bthe club\b/g, "theclub")
     .replace(/\bamerican express\b/g, "amex")
     .replace(/\bamerican eagle\b/g, "eagle")
+    .replace(/\bchina (eastern|southern)\b/g, "china$1")
     .replace(/\bair lines?\b/g, "airlines")
     .replace(/\bmoving (?:side|walk)\w*\b/g, "walkway")
     .replace(/\b(?:pases?|passed) de abordar\b/g, "boarding")
@@ -459,12 +465,15 @@ const withDigits = (words: readonly string[]) =>
     return isNumber ? (NUMBER_WORDS.get(word) ?? word) : word;
   });
 
-function isLandside(sentence: string, things: readonly Thing[], meansLounge: boolean, here: AirportVocabulary): boolean {
+const isConcourse = (t: Thing) =>
+  t.kind === "name" ? t.type !== "terminal" && LETTER.test(t.designator) : t.kind === "word" && isTypeWord(t.word) && typeOf(t.word) !== "terminal";
+
+function sideOfSecurity(sentence: string, things: readonly Thing[], meansLounge: boolean, here: AirportVocabulary): Query["side"] {
   const [, side] = SIDE_BY_FIRST_MATCH.find(([words]) => words.test(sentence)) ?? [];
-  if (side) return side === "before";
+  if (side) return side;
   const isAtGateOrLounge = things.some((t) => t.kind === "gate" || (meansLounge && t.kind === "word" && here.loungeWords.has(t.word)));
-  const isInConcourse = things.some((t) => t.kind === "name" && t.type !== "terminal" && LETTER.test(t.designator));
-  return !isAtGateOrLounge && (SOUNDS_BEFORE_SECURITY.test(sentence) || (SAYS_STATION.test(sentence) && !isInConcourse));
+  const soundsBefore = SOUNDS_BEFORE_SECURITY.test(sentence) || (SOUNDS_BEFORE_SECURITY_UNLESS_IN_A_CONCOURSE.test(sentence) && !things.some(isConcourse));
+  return soundsBefore && !isAtGateOrLounge ? "before" : null;
 }
 
 export function readPlace(text: string, here: AirportVocabulary): Query {
@@ -472,7 +481,7 @@ export function readPlace(text: string, here: AirportVocabulary): Query {
   const typed = withDigits(sentence.replace(SIDE_WORDS, " ").split(" ").filter(Boolean));
   const things = readThings(typed, here);
   const meansLounge = typed.some((word) => LOUNGE_WORDS.has(word));
-  return { things, landside: isLandside(sentence, things, meansLounge, here), meansLounge };
+  return { things, side: sideOfSecurity(sentence, things, meansLounge, here), meansLounge };
 }
 
 const GATE_RANGE = /\bgates [A-Z]?\d+\s*[–-]\s*[A-Z]?\d+/i;
