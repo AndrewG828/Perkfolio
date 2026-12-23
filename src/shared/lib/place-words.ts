@@ -1,45 +1,45 @@
-export type TypeWord = "terminal" | "concourse" | "pier" | "satellite" | "airside";
+export type PlaceType = "terminal" | "concourse" | "pier" | "satellite" | "airside";
 
 export interface Name {
   kind: "name";
-  type: TypeWord | null;
-  des: string;
-  gate?: string;
+  type: PlaceType | null;
+  designator: string;
+  orGate?: string;
 }
 export interface Gate {
   kind: "gate";
   label: string;
-  bare?: boolean;
+  isGuess?: boolean;
 }
 export interface Word {
   kind: "word";
   word: string;
-  last?: boolean;
+  mayBeUnfinished?: boolean;
 }
 export type Thing = Name | Gate | Word;
 
 export interface Query {
   things: Thing[];
   landside: boolean;
-  lounge: boolean;
+  meansLounge: boolean;
 }
 
-export interface Here {
-  names: ReadonlySet<string>;
-  halls: ReadonlySet<string>;
-  prefixes: ReadonlySet<string>;
-  hasGate: (number: string) => boolean;
-  words: ReadonlySet<string>;
-  afterA: ReadonlySet<string>;
-  lounges: ReadonlySet<string>;
-  code?: string;
+export interface AirportVocabulary {
+  designators: ReadonlySet<string>;
+  terminalHallPairs: ReadonlySet<string>;
+  gatePrefixes: ReadonlySet<string>;
+  hasGateNumber: (number: string) => boolean;
+  placeWords: ReadonlySet<string>;
+  wordsAfterA: ReadonlySet<string>;
+  loungeWords: ReadonlySet<string>;
+  airportCode?: string;
 }
 
-const table = <T extends string>(groups: Record<T, string>): ReadonlyMap<string, T> =>
-  new Map((Object.entries(groups) as [T, string][]).flatMap(([meaning, words]) => words.split(" ").map((w): [string, T] => [w, meaning])));
-const list = (...lines: string[]) => new Set(lines.join(" ").split(" "));
+const meaningByWord = <T extends string>(wordsFor: Record<T, string>): ReadonlyMap<string, T> =>
+  new Map((Object.entries(wordsFor) as [T, string][]).flatMap(([meaning, words]) => words.split(" ").map((w): [string, T] => [w, meaning])));
+export const wordSet = (...lines: string[]) => new Set(lines.join(" ").split(" "));
 
-const TYPE_WORDS = table({
+const TYPE_WORDS = meaningByWord({
   terminal: "terminal terminals term tml trml terminale aerogare",
   concourse: "concourse concourses conc con",
   pier: "pier piers",
@@ -47,8 +47,8 @@ const TYPE_WORDS = table({
   gate: "gate gates gt puerta puertas porte portes",
   airside: "airside airsides",
 });
-const NUMBER_WORDS = table({ 1: "one uno", 2: "two ii dos deux", 3: "three iii tres trois", 4: "four iv cuatro quatre", 5: "five", 6: "six", 7: "seven", 8: "eight", 9: "nine", 10: "ten", 11: "eleven", 12: "twelve" });
-const SAME_AS = table({
+const NUMBER_WORDS = meaningByWord({ 1: "one uno", 2: "two ii dos deux", 3: "three iii tres trois", 4: "four iv cuatro quatre", 5: "five", 6: "six", 7: "seven", 8: "eight", 9: "nine", 10: "ten", 11: "eleven", 12: "twelve" });
+const SAME_AS = meaningByWord({
   through: "thru",
   international: "intl internacional internacionales internationale internationaux",
   baggage: "luggage",
@@ -59,7 +59,7 @@ const SAME_AS = table({
   before: "antes avant",
   after: "despues apres",
 });
-const SMALL = list(
+const FILLER_WORDS = wordSet(
   "i im ive ill am is are was be been we were our my me you it its this that there here where what which who how so please hi hello",
   "at in on to from of off by for with or and the no not yet still just now currently right already have havent has hasnt had",
   "go going gone got get getting headed heading want need find looking close closest nearest next near nearby beside between",
@@ -67,77 +67,87 @@ const SMALL = list(
   "departing departure departures leaving flying connecting connection transfer transit layover stopover delayed stuck",
   "after past passed through cleared clear beyond post side area wing",
 );
-const PLAIN_THINGS = list("airport flight flights lounge lounges plane");
-const THINGS = list("bar pub restaurant cafe coffee shop store kiosk restroom bathroom toilet seat table bench window desk counter bus shuttle train quiet smoking");
-const PARTS = list("north south east west northern southern eastern western center central main end middle");
-const LOUNGE_WORDS = list("lounge lounges club clubs theclub clubhouse suites amex centurion sapphire capital admirals aspire escape plaza");
-const OFTEN_MISSPELLED = list("terminal concourse satellite security checkpoint arrivals baggage parking outside before through international domestic");
+const FILLER_NOUNS = wordSet("airport flight flights lounge lounges plane");
+const COMMON_THINGS = wordSet("bar pub restaurant cafe coffee shop store kiosk restroom bathroom toilet seat table bench window desk counter bus shuttle train quiet smoking");
+const CONCOURSE_PARTS = wordSet("north south east west northern southern eastern western center central main end middle");
+const LOUNGE_WORDS = wordSet("lounge lounges club clubs theclub clubhouse suites amex centurion sapphire capital admirals aspire escape plaza");
+const OFTEN_MISSPELLED = wordSet("terminal concourse satellite security checkpoint arrivals baggage parking outside before through international domestic");
 
-const COUNTS = new RegExp(
-  [
-    /\b\d{1,2}[:.]\d{2}(?:\s*[ap]\.?m)?\b/,
-    /\b\d{1,2}\s*(?:[ap]\.?m|o\W?clock)\b/,
-    /\b\d\d?h\d\d\b/,
-    /\b\d+(?:\.\d+)?[\s-]*(?:more )?(?:min(?:ute)?s?|h(?:ou)?rs?|days?)\b(?! suites)/,
-    /\bwith \d+ [a-z]+/,
-    /\b\d+ of us\b/,
-  ]
-    .map((r) => r.source)
-    .join("|"),
-  "gi",
-);
-const COUNTED = list("gates people adults kids children passengers bags friends stops");
-const NUMBERED = /\b(door|exit|desk|counter|belt|carousel|claim|lane|zone|platform|station|seat|row|aisle|group|lot|flight) \d{1,4}[a-z]?\b|\b(row|aisle|group|lot|seat) [a-z]\b/g;
-const AIRLINE_CODES = list("aa ac af ai as av ay az ba br ca cm cx cz dl ei ek ey ha ib jl ke kl lh lx mu nh nk nz os oz qf qr sk sn sq sv tk tp ua va vn vs vy wn ws");
-const CODES_LIKE_GATES = list("b6 f9 g4");
-const LINKED = new RegExp(`\\b(gates?|terminal|concourse|pier) (?:(?:is|at|number|no|nr) )+(?=[a-z]{0,2} ?\\d|[b-z]\\b|(?:${[...NUMBER_WORDS.keys()].join("|")})\\b)`, "g");
+const CLOCK_TIME = /\b\d{1,2}[:.]\d{2}(?:\s*[ap]\.?m)?\b/;
+const HOUR_OF_DAY = /\b\d{1,2}\s*(?:[ap]\.?m|o\W?clock)\b/;
+const HOURS_AND_MINUTES = /\b\d\d?h\d\d\b/;
+const LENGTH_OF_TIME = /\b\d+(?:\.\d+)?[\s-]*(?:more )?(?:min(?:ute)?s?|h(?:ou)?rs?|days?)\b(?! suites)/;
+const COMPANIONS = /\bwith \d+ [a-z]+/;
+const GROUP_SIZE = /\b\d+ of us\b/;
+const TIMES_AND_COUNTS = new RegExp([CLOCK_TIME, HOUR_OF_DAY, HOURS_AND_MINUTES, LENGTH_OF_TIME, COMPANIONS, GROUP_SIZE].map((r) => r.source).join("|"), "gi");
+const COUNTED = wordSet("gates people adults kids children passengers bags friends stops");
+const DOOR_ROW_OR_SEAT_NUMBER = /\b(door|exit|desk|counter|belt|carousel|claim|lane|zone|platform|station|seat|row|aisle|group|lot|flight) \d{1,4}[a-z]?\b|\b(row|aisle|group|lot|seat) [a-z]\b/g;
+const AIRLINE_CODES = wordSet("aa ac af ai as av ay az ba br ca cm cx cz dl ei ek ey ha ib jl ke kl lh lx mu nh nk nz os oz qf qr sk sn sq sv tk tp ua va vn vs vy wn ws");
+const AIRLINE_CODES_LIKE_GATES = wordSet("b6 f9 g4");
+const SPELLED_OUT_NUMBER = `(?:${[...NUMBER_WORDS.keys()].join("|")})`;
+const GATE_IS_NUMBER = new RegExp(`\\b(gates?|terminal|concourse|pier) (?:(?:is|at|number|no|nr) )+(?=[a-z]{0,2} ?\\d|[b-z]\\b|${SPELLED_OUT_NUMBER}\\b)`, "g");
 
 const CHECKPOINT = "(?:security|tsa|check ?point|pre ?check|clear lane|screening|passport control|immigration|customs)";
-const BETWEEN = "(?: (?!(?:by|near|at|to|for|from|before|and|or|not|check|in)\\b)\\w+){0,4}";
-const NOT_DONE = "(?:not|never|havent|hasnt|didnt|cant|cannot|couldnt|yet to|about to|before|going to|gonna|need to|needs to|have to|has to|trying to|waiting to|ready to)";
-const GOING = "(?: (?:i|we|yet|been|be|gone|going|go|got|gotten|get|getting|make it|made it|even|quite|fully|to))*";
-const NO_CUSTOMS = "(?!(?: the| going| clearing| passing| through| immigration and)* customs\\b)";
-const ALWAYS_BEFORE = [
-  ...["landside", "public side", "check ?in", "checking in", "(?:check|drop)(?:p?ing)?(?: off)? (?:my |our )?(?:bags?|baggage)", "curb(?:side)?", "kerb(?:side)?", "drop ?off", "pick ?up"],
-  ...["ticketing", "ticket counters?", "ticket hall", "front doors?", "bags? (?:claim|drop|check)", "baggage (?:claim|reclaim|drop|hall|area|belt|carousel)"],
-  ...["arrivals", "arrival (?:hall|level|area)", "parking", "car park", "garage"],
-  ...["rental cars?", "car rental", "taxi", "uber", "lyft", "rideshare", "airtrain", "presecurity", `(?:before|pre|outside)${BETWEEN} ${CHECKPOINT}`],
+const STARTS_SOMETHING_NEW = "(?:by|near|at|to|for|from|before|and|or|not|check|in)";
+const UP_TO_4_WORDS = `(?: (?!${STARTS_SOMETHING_NEW}\\b)\\w+){0,4}`;
+const NOT_YET = "(?:not|never|havent|hasnt|didnt|cant|cannot|couldnt|yet to|about to|before|going to|gonna|need to|needs to|have to|has to|trying to|waiting to|ready to)";
+const LINKING_WORDS = "(?: (?:i|we|yet|been|be|gone|going|go|got|gotten|get|getting|make it|made it|even|quite|fully|to))*";
+const UNLESS_A_GATE = "(?! (?:the )?(?:gate|[a-z]{0,2} ?\\d))";
+const UNLESS_CUSTOMS = "(?!(?: the| going| clearing| passing| through| immigration and)* customs\\b)";
+const IN_FRONT_OF_A_TERMINAL = "in front of(?= (?:terminal \\w+|t ?(?:\\d\\w?|[a-g]))$)";
+const STATION = "(?:train|tube|metro|rail|railway) station";
+const ALWAYS_BEFORE_SECURITY = [
+  "landside", "public side", "check ?in", "checking in", "(?:check|drop)(?:p?ing)?(?: off)? (?:my |our )?(?:bags?|baggage)", "curb(?:side)?", "kerb(?:side)?", "drop ?off", "pick ?up",
+  "ticketing", "ticket counters?", "ticket hall", "front doors?", "bags? (?:claim|drop|check)", "baggage (?:claim|reclaim|drop|hall|area|belt|carousel)",
+  "arrivals", "arrival (?:hall|level|area)", "parking", "car park", "garage", "rental cars?", "car rental", "taxi", "uber", "lyft", "rideshare", "airtrain",
+  "presecurity", `(?:before|pre|outside)${UP_TO_4_WORDS} ${CHECKPOINT}`,
 ];
-const MOSTLY_BEFORE = [CHECKPOINT, "before", "pre", "outside", "entrance", "lobby", "subway", "in front of(?= (?:terminal \\w+|t ?(?:\\d\\w?|[a-g]))$)"];
-const any = (parts: readonly string[], flags = "") => new RegExp(`\\b(?:${parts.join("|")})\\b`, flags);
+const USUALLY_BEFORE_SECURITY = [CHECKPOINT, "before", "pre", "outside", "entrance", "lobby", "subway", IN_FRONT_OF_A_TERMINAL];
+const anyOf = (parts: readonly string[], flags = "") => new RegExp(`\\b(?:${parts.join("|")})\\b`, flags);
 
-const SIDES: readonly [RegExp, "before" | "past"][] = [
-  [new RegExp(`\\bafter (?:i |we )?(?:go|going|went|get|getting|got|clearing|passing)\\b${NO_CUSTOMS}`), "past"],
-  [new RegExp(`\\b${NOT_DONE}${GOING} (?:through|clear|cleared|clearing|airside|checked in)\\b(?! (?:the )?(?:gate|[a-z]{0,2} ?\\d))`), "before"],
-  [new RegExp(`\\b(?:${NOT_DONE}${GOING} (?:past|pass|passed|in|inside)|go(?:ing)? through)${BETWEEN} ${CHECKPOINT}\\b`), "before"],
-  [new RegExp(`\\b(?:after|past|passed|through|cleared|beyond|behind|inside|post|done with|other side of)${NO_CUSTOMS}${BETWEEN} ${CHECKPOINT}\\b`), "past"],
-  [/\bpostsecurity\b|\bairside\b(?! \d)/, "past"],
-  [any(ALWAYS_BEFORE), "before"],
+const AFTER_GOING_THROUGH = new RegExp(`\\bafter (?:i |we )?(?:go|going|went|get|getting|got|clearing|passing)\\b${UNLESS_CUSTOMS}`);
+const NOT_THROUGH_YET = new RegExp(`\\b${NOT_YET}${LINKING_WORDS} (?:through|clear|cleared|clearing|airside|checked in)\\b${UNLESS_A_GATE}`);
+const NOT_PAST_SECURITY = new RegExp(`\\b(?:${NOT_YET}${LINKING_WORDS} (?:past|pass|passed|in|inside)|go(?:ing)? through)${UP_TO_4_WORDS} ${CHECKPOINT}\\b`);
+const PAST_SECURITY = new RegExp(`\\b(?:after|past|passed|through|cleared|beyond|behind|inside|post|done with|other side of)${UNLESS_CUSTOMS}${UP_TO_4_WORDS} ${CHECKPOINT}\\b`);
+const SAYS_AIRSIDE = /\bpostsecurity\b|\bairside\b(?! \d)/;
+const SIDE_BY_FIRST_MATCH: readonly [RegExp, "before" | "past"][] = [
+  [AFTER_GOING_THROUGH, "past"],
+  [NOT_THROUGH_YET, "before"],
+  [NOT_PAST_SECURITY, "before"],
+  [PAST_SECURITY, "past"],
+  [SAYS_AIRSIDE, "past"],
+  [anyOf(ALWAYS_BEFORE_SECURITY), "before"],
 ];
-const MOSTLY = any(MOSTLY_BEFORE);
-const STATIONS = ["(?:train|tube|metro|rail|railway) station"];
-const STATION = any(STATIONS);
-const SIDE_WORDS = any([...ALWAYS_BEFORE, ...MOSTLY_BEFORE, ...STATIONS], "g");
-const A_CHECKPOINT = new RegExp(`\\b(at|by|near|in|to|through|past|outside) a (?=${CHECKPOINT})`, "g");
+const SOUNDS_BEFORE_SECURITY = anyOf(USUALLY_BEFORE_SECURITY);
+const SAYS_STATION = anyOf([STATION]);
+const SIDE_WORDS = anyOf([...ALWAYS_BEFORE_SECURITY, ...USUALLY_BEFORE_SECURITY, STATION], "g");
+const ARTICLE_BEFORE_CHECKPOINT = new RegExp(`\\b(at|by|near|in|to|through|past|outside) a (?=${CHECKPOINT})`, "g");
 const CHECKPOINT_NUMBER = /\b(security|checkpoint|check point|tsa) (\d{1,2})\b/g;
 const BEFORE_FLYING = /\bbefore (?=(?:(?:my|our|the|a|i|we) )?(?:next )?(?:flight|board|boarding|departure|takeoff|take off|flying|leaving)\b)/g;
 
+const FRENCH_AT = /(^|\s)à(?=\s)/gi;
+const ACCENTS = /[\u0300-\u036f]/g;
+const POSSESSIVE_OR_APOSTROPHE = /[’'`´]s\b|[’'`´]/g;
+const DOT_BETWEEN_INITIALS = /\b([a-z])\.(?=[a-z]\b)/g;
+const DECIMAL = /(\d)\.\d\b/g;
+const LEADING_ZEROS = /(^|\D)0+(?=\d)/g;
+
 export const clean = (s: string) =>
   s
-    .replace(COUNTS, " ")
-    .replace(/(^|\s)à(?=\s)/gi, "$1at")
+    .replace(TIMES_AND_COUNTS, " ")
+    .replace(FRENCH_AT, "$1at")
     .normalize("NFKD")
-    .replace(/[\u0300-\u036f]/g, "")
+    .replace(ACCENTS, "")
     .toLowerCase()
-    .replace(/[’'`´]s\b|[’'`´]/g, "")
-    .replace(/\b([a-z])\.(?=[a-z]\b)/g, "$1")
-    .replace(/(\d)\.\d\b/g, "$1")
-    .replace(/(^|\D)0+(?=\d)/g, "$1")
+    .replace(POSSESSIVE_OR_APOSTROPHE, "")
+    .replace(DOT_BETWEEN_INITIALS, "$1")
+    .replace(DECIMAL, "$1")
+    .replace(LEADING_ZEROS, "$1")
     .replace(/&/g, " and ")
     .replace(/[^a-z0-9]+/g, " ")
     .trim();
 
-const joined = (s: string) =>
+const joinMultiWordNames = (s: string) =>
   s
     .replace(/\bthe club\b/g, "theclub")
     .replace(/\bamerican express\b/g, "amex")
@@ -146,265 +156,316 @@ const joined = (s: string) =>
     .replace(/\b(?:level|floor) (\d{1,2})\b|\b(\d{1,2})(?:st|nd|rd|th) (?:level|floor)\b/g, (_, after, before) => `level${after ?? before}`)
     .replace(/\bno (?=\d\b)/g, "no");
 
-export const nameWords = (text: string) => joined(clean(text)).split(" ").filter(Boolean);
-export const isSmall = (word: string) => SMALL.has(word) || PLAIN_THINGS.has(word);
-export const isType = (word: string) => TYPE_WORDS.has(word);
+export const nameWords = (text: string) => joinMultiWordNames(clean(text)).split(" ").filter(Boolean);
+export const isFiller = (word: string) => FILLER_WORDS.has(word) || FILLER_NOUNS.has(word);
+export const isTypeWord = (word: string) => TYPE_WORDS.has(word);
 
 const LETTER = /^[a-z]$/;
-const NUMBER = /^\d{1,3}[a-z]?$/;
-const LETTERED = /^[a-z]{1,2}\d{1,3}[a-z]?$/;
+const GATE_NUMBER = /^\d{1,3}[a-z]?$/;
+const LETTERED_GATE = /^[a-z]{1,2}\d{1,3}[a-z]?$/;
 
-function slips(a: string, b: string): number {
+function editDistance(a: string, b: string): number {
   const d = Array.from({ length: a.length + 1 }, (_, i) => Array.from({ length: b.length + 1 }, (_, j) => i || j));
   for (let i = 1; i <= a.length; i++)
     for (let j = 1; j <= b.length; j++) {
+      const areSwapped = i > 1 && j > 1 && a[i - 1] === b[j - 2] && a[i - 2] === b[j - 1];
       d[i][j] = Math.min(d[i - 1][j] + 1, d[i][j - 1] + 1, d[i - 1][j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
-      if (i > 1 && j > 1 && a[i - 1] === b[j - 2] && a[i - 2] === b[j - 1]) d[i][j] = Math.min(d[i][j], d[i - 2][j - 2] + 1);
+      if (areSwapped) d[i][j] = Math.min(d[i][j], d[i - 2][j - 2] + 1);
     }
   return d[a.length][b.length];
 }
 
-export function respell(typed: string, known: Iterable<string>, shortest = 6): string | null {
-  let [best, least]: [string | null, number] = [null, Infinity];
-  for (const w of known) {
-    const most = w.length < shortest ? 0 : w.length < 8 ? 1 : 2;
-    if (Math.abs(w.length - typed.length) > most) continue;
-    const n = slips(typed, w);
-    if (n <= most && n < least) [best, least] = [w, n];
+export function respell(typed: string, known: Iterable<string>, minLength = 6): string | null {
+  let [best, fewestTypos]: [string | null, number] = [null, Infinity];
+  for (const word of known) {
+    const typosAllowed = word.length < minLength ? 0 : word.length < 8 ? 1 : 2;
+    if (Math.abs(word.length - typed.length) > typosAllowed) continue;
+    const typos = editDistance(typed, word);
+    if (typos <= typosAllowed && typos < fewestTypos) [best, fewestTypos] = [word, typos];
   }
   return best;
 }
 
-function unglued(t: string): string[] {
-  const [, front, back] = /^(t?\d)([a-z]\d{1,3}[a-z]?)$/.exec(t) ?? /^(t[a-g])(\d{1,3}[a-z]?)$/.exec(t) ?? /^([a-z]{3,})(club|lounge|court)$/.exec(t) ?? [];
+const TERMINAL_THEN_GATE = /^(t?\d)([a-z]\d{1,3}[a-z]?)$/;
+const LETTERED_TERMINAL_THEN_GATE = /^(t[a-g])(\d{1,3}[a-z]?)$/;
+const WORD_THEN_CLUB = /^([a-z]{3,})(club|lounge|court)$/;
+const WORD_THEN_NUMBER = /^([a-z]{3,})(\d\w*)$/;
+
+function splitGluedWords(typed: string): string[] {
+  const [, front, back] = TERMINAL_THEN_GATE.exec(typed) ?? LETTERED_TERMINAL_THEN_GATE.exec(typed) ?? WORD_THEN_CLUB.exec(typed) ?? [];
   if (front) return [front, back];
-  const [, word, rest] = /^([a-z]{3,})(\d\w*)$/.exec(t) ?? [];
-  if (!word) return [t];
-  if (TYPE_WORDS.has(word.slice(0, -1)) && !TYPE_WORDS.has(word)) return [word.slice(0, -1), word.slice(-1) + rest];
-  return [word, ...unglued(rest)];
+  const [, word, rest] = WORD_THEN_NUMBER.exec(typed) ?? [];
+  if (!word) return [typed];
+  const endsInGateLetter = isTypeWord(word.slice(0, -1)) && !isTypeWord(word);
+  if (endsInGateLetter) return [word.slice(0, -1), word.slice(-1) + rest];
+  return [word, ...splitGluedWords(rest)];
 }
 
-function meant(t: string, next: string | undefined, here: Here): string {
-  const w = SAME_AS.get(t) ?? t;
-  const [names, lounges] = [here.words, here.lounges].map((words) => [...words].filter((k) => !/\d/.test(k)));
-  const known = [...OFTEN_MISSPELLED, ...names, ...lounges];
-  if (w.length < 3 || /\d/.test(w) || isSmall(w) || TYPE_WORDS.has(w) || known.includes(w)) return w;
+const TYPE_THEN_LETTER = /^(terminal|concourse|pier|gate)([a-h])$/;
+const TYPES_ONE_TYPO_FROM_MANY_WORDS = ["gate", "pier"];
+
+function corrected(typed: string, next: string | undefined, here: AirportVocabulary): string {
+  const word = SAME_AS.get(typed) ?? typed;
+  const [placeWords, loungeWords] = [here.placeWords, here.loungeWords].map((words) => [...words].filter((w) => !/\d/.test(w)));
+  const known = [...OFTEN_MISSPELLED, ...placeWords, ...loungeWords];
+  if (word.length < 3 || /\d/.test(word) || isFiller(word) || isTypeWord(word) || known.includes(word)) return word;
   if (next === undefined) {
-    if (known.some((k) => k.startsWith(w))) return w;
-    const [, type, letter] = /^(terminal|concourse|pier|gate)([a-h])$/.exec(w) ?? [];
+    const isHalfTyped = known.some((w) => w.startsWith(word));
+    if (isHalfTyped) return word;
+    const [, type, letter] = TYPE_THEN_LETTER.exec(word) ?? [];
     if (type) return `${type} ${letter}`;
-  } else if (LETTERED.test(next) || NUMBER.test(next) || /^[b-hj-z]$/.test(next)) {
-    const short = ["gate", "pier"].find((s) => slips(w, s) === 1);
-    if (short) return short;
+  } else {
+    const isBeforeLabel = LETTERED_GATE.test(next) || GATE_NUMBER.test(next) || /^[b-hj-z]$/.test(next);
+    const type = isBeforeLabel ? TYPES_ONE_TYPO_FROM_MANY_WORDS.find((t) => editDistance(word, t) === 1) : undefined;
+    if (type) return type;
   }
-  return respell(w, names, 5) ?? respell(w, known) ?? w;
+  return respell(word, placeWords, 5) ?? respell(word, known) ?? word;
 }
 
-type Rule = (typed: readonly string[], i: number, said: Thing[], here: Here) => number;
+type WordsUsed = number;
+const NO_MATCH: WordsUsed = 0;
+type Rule = (typed: readonly string[], i: number, things: Thing[], here: AirportVocabulary) => WordsUsed;
 
-const name = (type: TypeWord | null, des: string): Name => ({ kind: "name", type, des });
+const name = (type: PlaceType | null, designator: string): Name => ({ kind: "name", type, designator });
 
-function gateNamed(label: string, here: Here): Thing[] {
-  if (/[a-z]/.test(label) && here.names.has(label)) return [name(null, label)];
+function thingsLabeled(label: string, here: AirportVocabulary): Thing[] {
+  if (here.designators.has(label)) return [name(null, label)];
   const [, letter, number] = /^([a-z])(\d{1,3}[a-z]?)$/.exec(label) ?? [];
-  if (letter && !here.prefixes.has(letter)) {
+  if (letter && !here.gatePrefixes.has(letter)) {
     if (letter === "t") return [name("terminal", number)];
-    if (here.names.has(letter)) return [name(null, letter), { kind: "gate", label: number }];
+    if (here.designators.has(letter)) return [name(null, letter), { kind: "gate", label: number }];
   }
   return [{ kind: "gate", label }];
 }
 
-const typeOf = (t: string) => TYPE_WORDS.get(t) ?? (t.length >= 3 ? (["terminal", "concourse", "satellite", "gate"] as const).find((w) => w.startsWith(t)) : undefined);
+const TYPES_OFTEN_CUT_SHORT = ["terminal", "concourse", "satellite", "gate"] as const;
+const typeOf = (word: string) => TYPE_WORDS.get(word) ?? (word.length >= 3 ? TYPES_OFTEN_CUT_SHORT.find((type) => type.startsWith(word)) : undefined);
 
-const isThing = (word: string) => PLAIN_THINGS.has(word) || THINGS.has(word);
+const isCommonThing = (word: string) => FILLER_NOUNS.has(word) || COMMON_THINGS.has(word);
 
-function isArticle(typed: readonly string[], i: number, said: readonly Thing[], here: Here): boolean {
+function isArticle(typed: readonly string[], i: number, things: readonly Thing[], here: AirportVocabulary): boolean {
   const next = typed[i + 1];
-  if (next === undefined || LETTER.test(next) || /^(?:level)?\d/.test(next)) return false;
-  if (here.afterA.has(next) || PARTS.has(next) || SMALL.has(next)) return false;
-  if (/^(?:area|hall|wing|zone|section|building)$/.test(typed[i - 1] ?? "")) return false;
+  if (next === undefined || LETTER.test(next) || /^(?:level)?\d/.test(next) || FILLER_WORDS.has(next)) return false;
+  const isPartOfConcourseA = here.wordsAfterA.has(next) || CONCOURSE_PARTS.has(next);
+  const isNamedArea = /^(?:area|hall|wing|zone|section|building)$/.test(typed[i - 1] ?? "");
   const type = TYPE_WORDS.get(next);
-  if (next.endsWith("s") && (type || isThing(next.slice(0, -1)))) return false;
+  const isPlural = next.endsWith("s") && (type !== undefined || isCommonThing(next.slice(0, -1)));
+  if (isPartOfConcourseA || isNamedArea || isPlural) return false;
+
   const after = typed.slice(i + 2);
-  if (type === "gate") return !NUMBER.test(after[0] ?? "") && (i > 0 || after.length > 0);
-  if (type) return i > 0 && (said.length > 0 || after.some((t) => !isSmall(t)));
-  return i > 0 || isThing(next) || after.some((t) => /\d/.test(t) || LETTER.test(t) || TYPE_WORDS.has(t));
+  const isAllTheySay = i === 0 && after.length === 0;
+  if (type === "gate") return !GATE_NUMBER.test(after[0] ?? "") && !isAllTheySay;
+  if (type) return i > 0 && (things.length > 0 || after.some((word) => !isFiller(word)));
+  const saysWhereLater = after.some((word) => /\d/.test(word) || LETTER.test(word) || isTypeWord(word));
+  return i > 0 || isCommonThing(next) || saysWhereLater;
 }
 
-const isWait = (t: string, here: Here) => /^\d\d?h$/.test(t) && !here.names.has(t) && !here.halls.has(t);
+const isWaitInHours = (word: string, here: AirportVocabulary) => /^\d\d?h$/.test(word) && !here.designators.has(word) && !here.terminalHallPairs.has(word);
 
-function terminalAt(typed: readonly string[], i: number, said: readonly Thing[], here: Here): { names: string[]; used: number; suffix: string } | null {
+interface TerminalNumber {
+  designators: string[];
+  hasUnknownLetter: boolean;
+  used: WordsUsed;
+}
+
+function terminalAt(typed: readonly string[], i: number, things: readonly Thing[], here: AirportVocabulary): TerminalNumber | null {
   const [, digit, letter] = /^(\d)([a-z]?)$/.exec(typed[i] ?? "") ?? [];
-  if (!digit || isWait(typed[i], here)) return null;
+  if (!digit || isWaitInHours(typed[i], here)) return null;
   const next = typed[i + 1] ?? "";
-  const isApart = !letter && LETTER.test(next) && here.names.has(digit + next) && !(next === "a" && isArticle(typed, i + 1, said, here));
-  if (isApart) return { names: [digit + next], used: 2, suffix: "" };
-  if (!letter || here.names.has(digit + letter)) return { names: [digit + letter], used: 1, suffix: "" };
-  if (here.halls.has(digit + letter)) return { names: [digit, letter], used: 1, suffix: "" };
-  return { names: [digit], used: 1, suffix: letter };
+  const isLetterApart = !letter && LETTER.test(next) && here.designators.has(digit + next) && !(next === "a" && isArticle(typed, i + 1, things, here));
+  if (isLetterApart) return { designators: [digit + next], hasUnknownLetter: false, used: 2 };
+  if (!letter || here.designators.has(digit + letter)) return { designators: [digit + letter], hasUnknownLetter: false, used: 1 };
+  if (here.terminalHallPairs.has(digit + letter)) return { designators: [digit, letter], hasUnknownLetter: false, used: 1 };
+  return { designators: [digit], hasUnknownLetter: true, used: 1 };
 }
 
-const isLettered = (t: string, here: Here) => LETTERED.test(t) && (!/^[a-z]{2}/.test(t) || here.prefixes.has(t.slice(0, 2)));
+const isGateLabel = (word: string, here: AirportVocabulary) => LETTERED_GATE.test(word) && (!/^[a-z]{2}/.test(word) || here.gatePrefixes.has(word.slice(0, 2)));
 
-function suffixAt(typed: readonly string[], i: number): number {
+function isLastLetterOfLabel(typed: readonly string[], i: number): boolean {
   const [t = "", next = ""] = typed.slice(i);
-  return LETTER.test(t) && !TYPE_WORDS.has(next) && !NUMBER.test(next) ? 1 : 0;
+  return LETTER.test(t) && !isTypeWord(next) && !GATE_NUMBER.test(next);
 }
 
-const readLettered: Rule = (typed, i, said, here) => {
+const readGateLabel: Rule = (typed, i, things, here) => {
   const [t = "", next = ""] = typed.slice(i);
-  const apart = /^[a-z]{1,2}$/.test(t) && t !== "i" && NUMBER.test(next) && !isWait(next, here);
-  const label = apart ? t + next : t;
-  if (!isLettered(label, here)) return 0;
-  said.push(...gateNamed(label, here));
-  const used = apart ? 2 : 1;
-  return used + suffixAt(typed, i + used);
+  const isApart = /^[a-z]{1,2}$/.test(t) && t !== "i" && GATE_NUMBER.test(next) && !isWaitInHours(next, here);
+  const label = isApart ? t + next : t;
+  if (!isGateLabel(label, here)) return NO_MATCH;
+  things.push(...thingsLabeled(label, here));
+  const used = isApart ? 2 : 1;
+  return isLastLetterOfLabel(typed, i + used) ? used + 1 : used;
 };
 
-const readGate: Rule = (typed, i, said, here) => {
-  if (typeOf(typed[i]) !== "gate") return 0;
+const readGate: Rule = (typed, i, things, here) => {
+  if (typeOf(typed[i]) !== "gate") return NO_MATCH;
   const next = typed[i + 1] ?? "";
-  if (NUMBER.test(next)) {
-    said.push({ kind: "gate", label: next });
+  if (GATE_NUMBER.test(next)) {
+    things.push({ kind: "gate", label: next });
     return 2;
   }
-  const lettered = readLettered(typed, i + 1, said, here);
-  if (lettered) return 1 + lettered;
+  const usedByLabel = readGateLabel(typed, i + 1, things, here);
+  if (usedByLabel) return 1 + usedByLabel;
   if (!LETTER.test(next) || next === "i") return 1;
-  said.push(name(null, next));
+  things.push(name(null, next));
   return 2;
 };
 
-const readType: Rule = (typed, i, said, here) => {
+const readType: Rule = (typed, i, things, here) => {
   const type = typeOf(typed[i]);
-  if (!type || type === "gate") return 0;
+  if (!type || type === "gate") return NO_MATCH;
   const next = typed[i + 1] ?? "";
-  if (LETTER.test(next) && (next !== "i" || here.names.has("i"))) {
-    said.push(name(type, next));
+  if (LETTER.test(next) && (next !== "i" || here.designators.has("i"))) {
+    things.push(name(type, next));
     return 2;
   }
-  const number = terminalAt(typed, i + 1, said, here);
-  const isNamed = here.words.has(type === "satellite" ? type : (typed[i - 1] ?? ""));
-  if (number && (here.names.has(number.names[0]) || !isNamed)) {
-    const [first, ...hall] = number.names;
-    said.push(name(type, first), ...hall.map((h) => name(null, h)));
+  const number = terminalAt(typed, i + 1, things, here);
+  const isNamedAlready = here.placeWords.has(type === "satellite" ? type : (typed[i - 1] ?? ""));
+  if (number && (here.designators.has(number.designators[0]) || !isNamedAlready)) {
+    const [terminal, ...hall] = number.designators;
+    things.push(name(type, terminal), ...hall.map((letter) => name(null, letter)));
     return 1 + number.used;
   }
-  const before = said[said.length - 1];
-  if (before?.kind === "name" && before.type === null && before.des === typed[i - 1]) said[said.length - 1] = name(type, before.des);
-  else said.push({ kind: "word", word: type });
+  const before = things[things.length - 1];
+  const isTypeOfNameBefore = before?.kind === "name" && before.type === null && before.designator === typed[i - 1];
+  if (isTypeOfNameBefore) things[things.length - 1] = name(type, before.designator);
+  else things.push({ kind: "word", word: type });
   return 1;
 };
 
-const readShort: Rule = (typed, i, said, here) => {
+const readShortTerminal: Rule = (typed, i, things, here) => {
   const t = typed[i];
   if (/^t[a-g]$/.test(t)) {
-    said.push(name("terminal", t[1]));
+    things.push(name("terminal", t[1]));
     return 1;
   }
-  if (t[0] !== "t") return 0;
-  const apart = t === "t";
+  if (t[0] !== "t") return NO_MATCH;
+  const isApart = t === "t";
   const after = typed.slice(i + 1);
-  const number = terminalAt(apart ? after : [t.slice(1), ...after], 0, said, here);
-  if (!number) return 0;
-  const [first, ...hall] = number.names;
-  const gate = here.prefixes.has("t") ? `t${first}` : undefined;
-  if (gate && !here.names.has(first)) said.push({ kind: "gate", label: gate });
-  else said.push({ ...name("terminal", first), gate }, ...hall.map((h) => name(null, h)));
-  return number.used + (apart ? 1 : 0);
+  const number = terminalAt(isApart ? after : [t.slice(1), ...after], 0, things, here);
+  if (!number) return NO_MATCH;
+  const [terminal, ...hall] = number.designators;
+  const orGate = here.gatePrefixes.has("t") ? `t${terminal}` : undefined;
+  if (orGate && !here.designators.has(terminal)) things.push({ kind: "gate", label: orGate });
+  else things.push({ ...name("terminal", terminal), orGate }, ...hall.map((letter) => name(null, letter)));
+  return isApart ? 1 + number.used : number.used;
 };
 
 const readFlight: Rule = (typed, i) => {
   const [code, number = ""] = typed.slice(i);
-  if (!/^\d{1,4}$/.test(number)) return 0;
-  return AIRLINE_CODES.has(code) || (CODES_LIKE_GATES.has(code) && number.length > 2) ? 2 : 0;
+  if (!/^\d{1,4}$/.test(number)) return NO_MATCH;
+  const isFlight = AIRLINE_CODES.has(code) || (AIRLINE_CODES_LIKE_GATES.has(code) && number.length > 2);
+  return isFlight ? 2 : NO_MATCH;
 };
 
-const readNumber: Rule = (typed, i, said, here) => {
+const readNumber: Rule = (typed, i, things, here) => {
   const t = typed[i];
   const before = typed[i - 1] ?? "";
-  if (!NUMBER.test(t)) return 0;
+  if (!GATE_NUMBER.test(t)) return NO_MATCH;
   if (COUNTED.has(typed[i + 1] ?? "")) return 2;
-  if (isWait(t, here)) return 1;
-  const number = terminalAt(typed, i, said, here);
-  const isPlace = number !== null && number.names.every((n) => here.names.has(n));
-  const isLounge = here.lounges.has(t) && (LOUNGE_WORDS.has(before) || here.lounges.has(before));
-  if (isLounge || (!isPlace && (before === "lounge" || !here.hasGate(t)))) {
-    said.push({ kind: "word", word: t });
+  if (isWaitInHours(t, here)) return 1;
+
+  const terminal = terminalAt(typed, i, things, here);
+  const isPlace = terminal !== null && terminal.designators.every((d) => here.designators.has(d));
+  const isLoungeNumber = here.loungeWords.has(t) && (LOUNGE_WORDS.has(before) || here.loungeWords.has(before));
+  const isUnknownHere = !isPlace && (before === "lounge" || !here.hasGateNumber(t));
+  if (isLoungeNumber || isUnknownHere) {
+    things.push({ kind: "word", word: t });
     return 1;
   }
-  const last = said.findLast((s) => s.kind !== "word");
-  const another = last?.kind === "name" && /^\d/.test(last.des) && /^(?:and|or|to)$/.test(before);
-  if (!isPlace || (last && !another && number.names.join("").length === 1)) {
-    const isListed = said.at(-1) === last && last?.kind === "gate" && !last.bare && /^(?:and|or|to)$|\d/.test(before);
-    said.push({ kind: "gate", label: t, bare: !isListed });
+
+  const last = things.findLast((thing) => thing.kind !== "word");
+  const isAnotherPlace = last?.kind === "name" && /^\d/.test(last.designator) && /^(?:and|or|to)$/.test(before);
+  const isGateAtLastPlace = isPlace && last && !isAnotherPlace && terminal.designators.join("").length === 1;
+  if (!isPlace || isGateAtLastPlace) {
+    const continuesGates = things.at(-1) === last && last?.kind === "gate" && !last.isGuess && /^(?:and|or|to)$|\d/.test(before);
+    things.push({ kind: "gate", label: t, isGuess: !continuesGates });
     return 1;
   }
-  const gate = !last && (/^\d$/.test(t) || number.suffix) ? t : undefined;
-  said.push(...number.names.map((n) => ({ ...name(null, n), gate })));
-  return number.used;
+  const orGate = !last && (/^\d$/.test(t) || terminal.hasUnknownLetter) ? t : undefined;
+  things.push(...terminal.designators.map((d) => ({ ...name(null, d), orGate })));
+  return terminal.used;
 };
 
-const readLetter: Rule = (typed, i, said, here) => {
+const readLetter: Rule = (typed, i, things, here) => {
   const t = typed[i];
-  if (!LETTER.test(t)) return 0;
-  const isWord = t === "i" ? typed.length > 1 && !TYPE_WORDS.has(typed[i + 1] ?? "") : t === "a" && isArticle(typed, i, said, here);
-  if (!isWord && (here.names.has(t) || here.prefixes.has(t))) said.push(name(null, t));
+  if (!LETTER.test(t)) return NO_MATCH;
+  const isPronoun = t === "i" && typed.length > 1 && !isTypeWord(typed[i + 1] ?? "");
+  const isWord = isPronoun || (t === "a" && isArticle(typed, i, things, here));
+  if (!isWord && (here.designators.has(t) || here.gatePrefixes.has(t))) things.push(name(null, t));
   return 1;
 };
 
-const readWord: Rule = (typed, i, said, here) => {
-  if (!isSmall(typed[i]) && typed[i] !== here.code) said.push({ kind: "word", word: typed[i], last: i === typed.length - 1 });
+const readAnyWord: Rule = (typed, i, things, here) => {
+  if (!isFiller(typed[i]) && typed[i] !== here.airportCode) things.push({ kind: "word", word: typed[i], mayBeUnfinished: i === typed.length - 1 });
   return 1;
 };
 
-const RULES: readonly Rule[] = [readGate, readType, readShort, readFlight, readLettered, readNumber, readLetter, readWord];
+const RULES: readonly Rule[] = [readGate, readType, readShortTerminal, readFlight, readGateLabel, readNumber, readLetter, readAnyWord];
 
-export function readPlace(text: string, here: Here): Query {
-  const raw = clean(text).replace(/\bi m\b/g, "im").split(" ").filter(Boolean).flatMap(unglued);
-  const said = raw.map((t, i) => meant(t, raw[i + 1], here)).join(" ");
-  const s = joined(said.replace(LINKED, "$1 "))
-    .replace(NUMBERED, "$1$2")
-    .replace(CHECKPOINT_NUMBER, (all, checkpoint, number) => (here.names.has(number) ? all : checkpoint))
-    .replace(A_CHECKPOINT, "$1 ")
-    .replace(BEFORE_FLYING, "");
-
-  const typed = s
-    .replace(SIDE_WORDS, " ")
-    .split(" ")
-    .filter(Boolean)
-    .map((t, i, all) => (all.length === 1 || typeOf(all[i - 1] ?? "") ? (NUMBER_WORDS.get(t) ?? t) : t));
-  let things: Thing[] = [];
+function readThings(typed: readonly string[], here: AirportVocabulary): Thing[] {
+  const things: Thing[] = [];
   for (let i = 0; i < typed.length; ) {
-    let used = 0;
-    for (const rule of RULES) if ((used = rule(typed, i, things, here))) break;
+    let used = NO_MATCH;
+    for (const rule of RULES) {
+      used = rule(typed, i, things, here);
+      if (used !== NO_MATCH) break;
+    }
     i += used;
   }
-  if (things.some((t) => t.kind === "gate" && !t.bare)) things = things.filter((t) => t.kind !== "gate" || !t.bare);
-
-  const lounge = typed.some((t) => LOUNGE_WORDS.has(t));
-  const pastSecurity = things.some((t) => t.kind === "gate" || (lounge && t.kind === "word" && here.lounges.has(t.word)));
-  const inConcourse = things.some((t) => t.kind === "name" && t.type !== "terminal" && LETTER.test(t.des));
-  const mostly = !pastSecurity && (MOSTLY.test(s) || (STATION.test(s) && !inConcourse));
-  const side = SIDES.find(([words]) => words.test(s))?.[1] ?? (mostly ? "before" : "past");
-  return { things, landside: side === "before", lounge };
+  const hasSureGate = things.some((t) => t.kind === "gate" && !t.isGuess);
+  return hasSureGate ? things.filter((t) => t.kind !== "gate" || !t.isGuess) : things;
 }
 
-export const withoutGates = (text: string) => text.replace(/\bgates [A-Z]?\d+\s*[–-]\s*[A-Z]?\d+/i, " ");
+function normalized(text: string, here: AirportVocabulary): string {
+  const typed = clean(text).replace(/\bi m\b/g, "im").split(" ").filter(Boolean).flatMap(splitGluedWords);
+  const respelled = typed.map((word, i) => corrected(word, typed[i + 1], here)).join(" ");
+  return joinMultiWordNames(respelled.replace(GATE_IS_NUMBER, "$1 "))
+    .replace(DOOR_ROW_OR_SEAT_NUMBER, (_, numbered, lettered) => numbered ?? lettered)
+    .replace(CHECKPOINT_NUMBER, (all, checkpoint, number) => (here.designators.has(number) ? all : checkpoint))
+    .replace(ARTICLE_BEFORE_CHECKPOINT, "$1 ")
+    .replace(BEFORE_FLYING, "");
+}
+
+const withDigits = (words: readonly string[]) =>
+  words.map((word, i) => {
+    const isNumber = words.length === 1 || typeOf(words[i - 1] ?? "") !== undefined;
+    return isNumber ? (NUMBER_WORDS.get(word) ?? word) : word;
+  });
+
+function isLandside(sentence: string, things: readonly Thing[], meansLounge: boolean, here: AirportVocabulary): boolean {
+  const [, side] = SIDE_BY_FIRST_MATCH.find(([words]) => words.test(sentence)) ?? [];
+  if (side) return side === "before";
+  const isAtGateOrLounge = things.some((t) => t.kind === "gate" || (meansLounge && t.kind === "word" && here.loungeWords.has(t.word)));
+  const isInConcourse = things.some((t) => t.kind === "name" && t.type !== "terminal" && LETTER.test(t.designator));
+  return !isAtGateOrLounge && (SOUNDS_BEFORE_SECURITY.test(sentence) || (SAYS_STATION.test(sentence) && !isInConcourse));
+}
+
+export function readPlace(text: string, here: AirportVocabulary): Query {
+  const sentence = normalized(text, here);
+  const typed = withDigits(sentence.replace(SIDE_WORDS, " ").split(" ").filter(Boolean));
+  const things = readThings(typed, here);
+  const meansLounge = typed.some((word) => LOUNGE_WORDS.has(word));
+  return { things, landside: isLandside(sentence, things, meansLounge, here), meansLounge };
+}
+
+const GATE_RANGE = /\bgates [A-Z]?\d+\s*[–-]\s*[A-Z]?\d+/i;
+export const withoutGateRange = (text: string) => text.replace(GATE_RANGE, " ");
+
+const MIDDLE_INITIAL = / [A-Z]\. /g;
+const DESIGNATOR = /^(?:[a-z]|\d[a-z]?|[a-z]\d)$/;
 
 export function readName(text: string): { names: Name[]; words: string[] } {
-  const typed = nameWords(withoutGates(text).replace(/ [A-Z]\. /g, " "));
-  const isDes = (t: string | undefined) => t !== undefined && /^(?:[a-z]|\d[a-z]?|[a-z]\d)$/.test(t);
+  const all = nameWords(withoutGateRange(text).replace(MIDDLE_INITIAL, " "));
   const names: Name[] = [];
   const words: string[] = [];
-  for (let i = 0; i < typed.length; i++) {
-    const t = typed[i];
-    const type = TYPE_WORDS.get(t);
-    const short = /^t(\d[a-z]?)$/.exec(t);
-    if (short) names.push(name("terminal", short[1]));
-    else if (type && type !== "gate" && isDes(typed[i + 1])) names.push(name(type, typed[++i]));
-    else if (isDes(t)) names.push(name(null, t));
-    else if (type !== "gate" && !isSmall(t)) words.push(type ?? t);
+  for (let i = 0; i < all.length; i++) {
+    const word = all[i];
+    const type = TYPE_WORDS.get(word);
+    const [, shortTerminal] = /^t(\d[a-z]?)$/.exec(word) ?? [];
+    if (shortTerminal) names.push(name("terminal", shortTerminal));
+    else if (type && type !== "gate" && DESIGNATOR.test(all[i + 1] ?? "")) names.push(name(type, all[++i]));
+    else if (DESIGNATOR.test(word)) names.push(name(null, word));
+    else if (type !== "gate" && !isFiller(word)) words.push(type ?? word);
   }
   return { names, words };
 }
