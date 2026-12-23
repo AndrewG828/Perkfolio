@@ -5,22 +5,22 @@ import { ChevronLeft, ChevronRight, Compass, LocateFixed, Maximize2, Minimize2, 
 import type { Lounge } from "@/shared/data/types";
 import type { AirportNav } from "@/shared/data/airport-nav";
 import { loungeNetworks } from "@/shared/data/networks";
-import { gateNodes, loungePoint, originGeometry, placeAt, terminalGates, zoneMarkers, type AirportMapData, type Pt, type RouteGeometry } from "@/shared/lib/airport-map";
+import { gateNodes, loungePoint, originGeometry, placeAt, terminalGates, zoneMarkers, type AirportMapData, type Pt, type RouteGeometry, type SegmentMode } from "@/shared/lib/airport-map";
 import type { AirportScene } from "@/shared/lib/airport-scene";
 import { cn } from "@/shared/lib/format";
 import { gateText } from "@/shared/lib/gate-refs";
 import { gateOf } from "@/shared/lib/lounge-directory";
-import { pausesOf, stretchOf } from "@/shared/lib/measured-route";
+import { pausesOf, stretchOf, type MapStep } from "@/shared/lib/measured-route";
 import { isZoneBeforeSecurity, zoneForLounge, type Origin } from "@/shared/lib/wayfinding";
 import type { LoungeWay } from "../lounge-ways";
 import { MapCredit } from "../map-credit";
 import { shortLoungeName, zoneLabels } from "../map-labels";
 import type { Spot } from "../use-location";
-import { clampView, fitView, groundAt, metersPerPixel, project, wayView, type Frame, type View } from "./camera";
+import { clampView, fitView, freeCenter, groundAt, metersPerPixel, project, rad, wayView, type Frame, type View } from "./camera";
 import { MapEngine, type FrameInfo } from "./engine";
-import { alongRoute, inRing } from "./geometry";
+import { alongRoute, inRing, type RouteMesh } from "./geometry";
 import { attachGestures, turnAt, zoomAt } from "./gestures";
-import { PIN_R, PIN_R_SELECTED, Space, TAKEN, drawLabels, placeMarks, placePopup, youSize, type LabelScene, type PlacedPin } from "./overlay";
+import { PIN_R, PIN_R_SELECTED, ROOM_FOR_SELECTED_PIN, Space, TAKEN, drawLabels, placeMarks, placePopup, yourTagSize, type LabelScene, type PlacedPin } from "./overlay";
 import { useFullScreen } from "./use-full-screen";
 import { WayCard } from "./way-card";
 
@@ -33,8 +33,8 @@ export interface AirportMap3DProps {
   geo: RouteGeometry | null;
   pending: boolean;
   origin: Origin | null;
-  here: boolean;
-  zones: readonly string[];
+  locatedByPhone: boolean;
+  zonesOnWay: readonly string[];
   miles: boolean;
   step: number | null;
   onStep: (i: number | null) => void;
@@ -43,265 +43,329 @@ export interface AirportMap3DProps {
   onUnsupported: () => void;
 }
 
-const reducedMotion = () => typeof window !== "undefined" && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+type Stretch = readonly [from: number, to: number];
+type Shown = "nothing" | "airport" | `way ${string}`;
 
-const PAD = { top: 92, right: 58, bottom: 58, left: 22 };
-const PIN_HEIGHT = 2 * PIN_R_SELECTED + 48;
+interface PinName {
+  el: HTMLElement;
+  w: number;
+  h: number;
+}
+
+const ROOM_FOR_CONTROLS = { top: 92, right: 58, bottom: 58, left: 22 };
+const ROOM_FOR_CONTROLS_NARROW = { ...ROOM_FOR_CONTROLS, right: 50, left: 12 };
+const CLOSEST_METERS = { airport: 500, way: 330, step: 240 };
+const SHORTEST_FOCUS_METERS = 8;
+const TAP_REACH_METERS = 14;
+const ASSUMED_HEIGHT_SCALE = 1.6;
+const UNMEASURED_NAME = { w: 120, h: 22 };
+const FLIGHT_MS = 950;
+const HINT_MS = 1600;
+
+const prefersReducedMotion = () => window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+const isMuted = (way: LoungeWay) => way.state === "no" || way.state === "closed";
 
 const zoneName = (nav: AirportNav, id: string) => zoneLabels(nav.zones).get(id) ?? id;
 
-function youLabel(nav: AirportNav, origin: Origin | null, geo: RouteGeometry | null, here: boolean, clears: LoungeWay["clears"]): string {
-  if (here) return "You are here";
-  if (!origin?.zone || (origin.kind === "landside" && !isZoneBeforeSecurity(nav, origin.zone))) return clears ? `After ${clears}` : "Before security";
+function startLabel(nav: AirportNav, origin: Origin | null, geo: RouteGeometry | null, locatedByPhone: boolean, clears: LoungeWay["clears"]): string {
+  if (locatedByPhone) return "You are here";
+  const wayStarts = clears ? `After ${clears}` : "Before security";
+  if (!origin?.zone || (origin.kind === "landside" && !isZoneBeforeSecurity(nav, origin.zone))) return wayStarts;
   const gate = origin.kind === "gate" && geo?.startAt !== "zone" ? origin.gate : undefined;
   if (gate) return `You · Gate ${gate.label}`;
   return geo?.startAt === "spot" ? "You are here" : `You · ${zoneName(nav, origin.zone)}`;
 }
 
+const wayKey = (geo: RouteGeometry | null, end: Pt | null): Shown =>
+  `way ${JSON.stringify({ start: geo?.start, legs: geo?.segments.map((s) => [s.mode, s.pts.map((p) => p.map(Math.round))]), end })}`;
+
+const stretchOfStep = (steps: readonly MapStep[], step: number | null): Stretch | null => (step === null ? null : stretchOf(steps, step));
+
+function focusRange([from, to]: Stretch, routeLength: number): [number, number] {
+  const [a, b] = [from * routeLength, to * routeLength];
+  const widen = Math.max(0, (SHORTEST_FOCUS_METERS - (b - a)) / 2);
+  return [a - widen, b + widen];
+}
+
+const pathBetween = (path: RouteMesh["path"], from: number, to: number) =>
+  [alongRoute(path, from), ...path.filter((p) => p.meters > from && p.meters < to), alongRoute(path, to)].filter((p) => p !== null);
+
+function airportView(data: AirportMapData, nav: AirportNav, lounges: readonly Pt[], f: Frame, flat: boolean): View {
+  const inUse: Pt[] = [...terminalGates(data, nav).map((g): Pt => [g.x, g.y]), ...lounges];
+  const outlines = data.terminals.flatMap((t) => t.rings).filter((ring) => inUse.some((p) => inRing(p, ring)));
+  const roomForPins = { ...f.pad, top: 44 };
+  return fitView([...inUse, ...outlines.flat()], 0, flat ? 0 : 50, f, 20, CLOSEST_METERS.airport, roomForPins);
+}
+
+const exposeToConsole = (canvas: HTMLCanvasElement, map: MapEngine) => Object.assign(canvas, { map });
+
+function keepClearOf(panels: readonly (HTMLElement | null)[], stage: HTMLElement, space: Space) {
+  const edge = stage.getBoundingClientRect();
+  for (const el of panels) {
+    const r = el?.getBoundingClientRect();
+    if (r?.width) space.take(r.left - edge.left - 5, r.top - edge.top - 5, r.width + 10, r.height + 10, TAKEN.panel);
+  }
+}
+
+function moveTo(el: HTMLElement, x: number, y: number) {
+  el.style.transform = `translate3d(${x.toFixed(1)}px, ${y.toFixed(1)}px, 0)`;
+}
+
+function movePins(pins: ReadonlyMap<string, HTMLElement>, names: ReadonlyMap<string, PinName>, placed: readonly PlacedPin[], selectedId: string | null, width: number) {
+  const placedById = new Map(placed.map((p) => [p.id, p]));
+  for (const [id, el] of pins) {
+    const p = placedById.get(id);
+    if (!p) {
+      // Hiding the pin that has the focus would send the focus to the top of the page.
+      const hasFocus = el === document.activeElement;
+      el.style.visibility = hasFocus ? "visible" : "hidden";
+      if (hasFocus) moveTo(el, -300, -300);
+      el.dataset.named = "no";
+      continue;
+    }
+    el.style.visibility = "visible";
+    moveTo(el, p.x - p.r, p.y - p.r);
+    el.style.zIndex = id === selectedId ? "900" : String(Math.round(Math.min(800, Math.max(1, p.footY))));
+    const name = names.get(id);
+    if (!name) continue;
+    const besideBadge = { x: p.x + p.r + name.w > width ? -name.w - 4 : 2 * p.r + 4, y: p.r - name.h / 2 };
+    const at = p.nameAt ? { x: p.nameAt.x - p.x + p.r, y: p.nameAt.y - p.y + p.r } : besideBadge;
+    name.el.style.transform = `translate(${at.x.toFixed(1)}px, ${at.y.toFixed(1)}px)`;
+    el.dataset.named = p.nameAt ? "yes" : "no";
+  }
+}
+
+const RIDE_NAMES: Partial<Record<SegmentMode, string>> = { train: "Train", bus: "Bus", landside: "Outside security" };
+
+function rideLabels({ path, routeParts }: MapEngine, steps: readonly MapStep[]): LabelScene["rides"] {
+  return routeParts.flatMap((part, i) => {
+    const name = RIDE_NAMES[part.mode];
+    const middle = alongRoute(path, (part.from + part.to) / 2);
+    if (!name || !middle) return [];
+    const earlier = routeParts.slice(0, i).filter((p) => p.mode === part.mode).length;
+    const itsStep = steps.filter((s) => s.kind === part.mode)[earlier];
+    return [{ x: middle.x, y: middle.z, up: middle.y, text: itsStep ? `${name} · ${itsStep.minutes} min` : name, warn: part.mode === "landside" }];
+  });
+}
+
+function stepReached(steps: readonly MapStep[], { walkAt, pauseIndex }: FrameInfo, routeLength: number): number | null {
+  if (walkAt === null) return null;
+  if (pauseIndex !== null) return pausesOf(steps).at(pauseIndex)?.step ?? null;
+  const share = walkAt / Math.max(1, routeLength);
+  const i = steps.findIndex((s) => s.span && share <= s.span[1] + 1e-4 && share >= s.span[0] - 1e-4);
+  return i < 0 ? null : i;
+}
+
 export default function AirportMap3D(given: AirportMap3DProps) {
   const { data, scene, nav, ways, selected, origin, pending, miles, step, onStep, onPick, onStart } = given;
   const target = selected?.lounge ?? null;
-  const alone = useMemo(() => (target || !origin ? null : originGeometry(data, nav, origin)), [target, origin, data, nav]);
-  const geo = target ? given.geo : alone;
-  const props = { ...given, geo };
-  const steps = useMemo(() => selected?.steps ?? [], [selected]);
+  const startOnly = useMemo(() => (target || !origin ? null : originGeometry(data, nav, origin)), [target, origin, data, nav]);
+  const geo = target ? given.geo : startOnly;
+  const steps = selected?.steps ?? [];
   const box = useRef<HTMLDivElement>(null);
   const stage = useRef<HTMLDivElement>(null);
   const glCanvas = useRef<HTMLCanvasElement>(null);
   const textCanvas = useRef<HTMLCanvasElement>(null);
   const compass = useRef<HTMLSpanElement>(null);
-  const menuEl = useRef<HTMLButtonElement>(null);
-  const menuDot = useRef<HTMLSpanElement>(null);
+  const popupEl = useRef<HTMLButtonElement>(null);
+  const popupDot = useRef<HTMLSpanElement>(null);
   const cardEl = useRef<HTMLDivElement>(null);
   const sideEl = useRef<HTMLDivElement>(null);
   const barEl = useRef<HTMLDivElement>(null);
   const creditEl = useRef<HTMLDivElement>(null);
   const fullButton = useRef<HTMLButtonElement>(null);
   const pinEls = useRef(new Map<string, HTMLButtonElement>());
-  const pinLabels = useRef(new Map<string, { el: HTMLElement; w: number; h: number }>());
-  const pinSpots = useRef(new Map<string, number>());
+  const pinNames = useRef(new Map<string, PinName>());
+  const lastPinSpots = useRef(new Map<string, number>());
   const engine = useRef<MapEngine | null>(null);
-  const frame = useRef<Frame>({ width: 1, height: 1, pad: PAD });
-  const moved = useRef(false);
-  const shown = useRef<string | null>(null);
-  const hadStep = useRef(false);
-  const walkStep = useRef<number | null>(null);
-  const [ready, setReady] = useState(0);
+  const [enginesMade, setEnginesMade] = useState(0);
+  const frame = useRef<Frame>({ width: 1, height: 1, pad: ROOM_FOR_CONTROLS });
+  const shown = useRef<Shown>("nothing");
+  const stepInFocus = useRef(false);
+  const previewStep = useRef<number | null>(null);
+  const movedByHand = useRef(false);
+  const [offerRefit, setOfferRefit] = useState(false);
   const [flat, setFlat] = useState(false);
   const [full, setFull] = useState(false);
   const [playing, setPlaying] = useState(false);
   const [hint, setHint] = useState<string | null>(null);
-  const [menu, setMenu] = useState<{ spot: Spot; title: string } | null>(null);
-  const [away, setAway] = useState(false);
+  const [popup, setPopup] = useState<{ spot: Spot; title: string } | null>(null);
 
-  const spots = useMemo(() => {
-    const m = new Map<string, Pt>();
-    for (const { lounge } of ways) {
-      const p = loungePoint(data, nav, lounge);
-      if (p) m.set(lounge.id, p);
-    }
-    return m;
-  }, [data, nav, ways]);
+  const pins = useMemo(
+    () =>
+      ways.flatMap((way) => {
+        const at = loungePoint(data, nav, way.lounge);
+        return at ? [{ way, at }] : [];
+      }),
+    [data, nav, ways],
+  );
   const markers = useMemo(() => {
     const names = zoneLabels(nav.zones);
     return zoneMarkers(data, nav).map((m) => ({ id: m.zone.id, text: names.get(m.zone.id)!, spots: [m.p, ...m.alt] }));
   }, [data, nav]);
-  const end = target ? (spots.get(target.id) ?? geo?.end ?? null) : null;
-  const pinList = useMemo(() => ways.filter((w) => spots.has(w.lounge.id)), [ways, spots]);
-  const marked = useMemo(() => {
+  const end = target ? (pins.find((p) => p.way.lounge.id === target.id)?.at ?? geo?.end ?? null) : null;
+  const gatesAtEnds = useMemo(() => {
     const yours = origin?.kind === "gate" && origin.gate ? gateNodes(data, nav, origin.zone, origin.gate.label) : [];
-    const by = target && gateOf(target);
-    const its = by ? gateNodes(data, nav, zoneForLounge(nav, target)?.id ?? "", by) : [];
-    const near = (p: Pt | null | undefined) => (g: { x: number; y: number }) => Boolean(p && Math.hypot(g.x - p[0], g.y - p[1]) < 60);
-    return new Set([...yours.filter(near(geo?.start)), ...its.filter(near(end))]);
+    const label = target && gateOf(target);
+    const its = label ? gateNodes(data, nav, zoneForLounge(nav, target)?.id ?? "", label) : [];
+    const isBy = (p: Pt | null | undefined) => (g: { x: number; y: number }) => Boolean(p && Math.hypot(g.x - p[0], g.y - p[1]) < 60);
+    return new Set([...yours.filter(isBy(geo?.start)), ...its.filter(isBy(end))]);
   }, [data, nav, origin, target, geo, end]);
 
-  const live = useRef({ props, steps, flat, full, playing, menu, spots, markers, pinList, marked, end });
+  const state = { ...given, geo, steps, end, pins, markers, gatesAtEnds, flat, full, popup };
+  const latest = useRef(state);
   useLayoutEffect(() => {
-    live.current = { props, steps, flat, full, playing, menu, spots, markers, pinList, marked, end };
+    latest.current = state;
   });
 
-  const layout = useCallback((info: FrameInfo) => {
-    const { props: q, steps: qSteps, menu: m, spots: at, markers: zonesHere, pinList: list, marked: ends } = live.current;
+  const drawOverlay = useCallback(({ view, frame: f, heightScale, walkAt }: FrameInfo) => {
+    const now = latest.current;
     const e = engine.current;
     const canvas = textCanvas.current;
     const ctx = canvas?.getContext("2d");
     if (!e || !canvas || !ctx || !stage.current) return;
-    const { view, heightScale: lift } = info;
-    const f = info.frame;
     const space = new Space(f.width, f.height);
-    const edge = stage.current.getBoundingClientRect();
-    for (const el of [cardEl.current, sideEl.current, barEl.current, creditEl.current]) {
-      const r = el?.getBoundingClientRect();
-      if (r?.width) space.take(r.left - edge.left - 5, r.top - edge.top - 5, r.width + 10, r.height + 10, TAKEN.cover);
-    }
-    const you = q.geo?.start && info.walkAt === null ? q.geo.start : null;
-    const walker = info.walkAt !== null ? alongRoute(e.path, info.walkAt) : null;
-    const label = youLabel(q.nav, q.origin, q.geo, q.here, q.selected?.clears ?? null);
-    const mpp = metersPerPixel(view, f);
-    const chosen = q.selected?.lounge.id ?? null;
-    const order = [...list].sort((a, b) => Number(b.lounge.id === chosen) - Number(a.lounge.id === chosen) || Number(a.state === "no" || a.state === "closed") - Number(b.state === "no" || b.state === "closed"));
+    keepClearOf([cardEl.current, sideEl.current, barEl.current, creditEl.current], stage.current, space);
+
+    const selectedId = now.selected?.lounge.id ?? null;
+    const label = startLabel(now.nav, now.origin, now.geo, now.locatedByPhone, now.selected?.clears ?? null);
+    const walker = walkAt === null ? null : alongRoute(e.path, walkAt);
+    const start = walkAt === null ? now.geo?.start : null;
+    const mutedLast = [...now.pins].sort((a, b) => Number(isMuted(a.way)) - Number(isMuted(b.way)));
+    const closeUp = metersPerPixel(view, f) < 1.7;
     const placed = placeMarks(
       {
-        pins: order.map((p) => ({ id: p.lounge.id, x: at.get(p.lounge.id)![0], y: at.get(p.lounge.id)![1], selected: p.lounge.id === chosen, label: pinLabels.current.get(p.lounge.id) ?? { w: 120, h: 22 } })),
-        you: you ? { x: you[0], y: you[1], tag: youSize(ctx, label) } : walker ? { x: walker.x, y: walker.z, tag: null } : null,
-        line: e.path.map((p) => project(view, f, p.x, p.z, p.y * lift)).filter((p) => p.depth > 0),
-        names: mpp < 1.7 || !chosen,
-        last: pinSpots.current,
+        pins: mutedLast.map(({ way: { lounge }, at: [x, y] }) => ({
+          id: lounge.id,
+          x,
+          y,
+          selected: lounge.id === selectedId,
+          nameSize: pinNames.current.get(lounge.id) ?? UNMEASURED_NAME,
+        })),
+        you: walker ? { x: walker.x, y: walker.z, tagSize: null } : start ? { x: start[0], y: start[1], tagSize: yourTagSize(ctx, label) } : null,
+        way: e.path.map((p) => project(view, f, p.x, p.z, p.y * heightScale)).filter((p) => p.depth > 0),
+        nameAll: closeUp || !selectedId,
+        lastSpots: lastPinSpots.current,
       },
       view,
       f,
       space,
     );
-    const where = new Map<string, PlacedPin>(placed.pins.map((p) => [p.id, p]));
-    for (const [id, el] of pinEls.current) {
-      const p = where.get(id);
-      if (!p) {
-        // Hiding the pin that has the focus would send the focus to the top of the page.
-        const hasFocus = el === document.activeElement;
-        el.style.visibility = hasFocus ? "visible" : "hidden";
-        if (hasFocus) el.style.transform = "translate3d(-300px, -300px, 0)";
-        el.dataset.named = "no";
-        continue;
-      }
-      el.style.visibility = "visible";
-      el.style.transform = `translate3d(${(p.x - p.r).toFixed(1)}px, ${(p.y - p.r).toFixed(1)}px, 0)`;
-      el.style.zIndex = id === chosen ? "900" : String(Math.round(Math.min(800, Math.max(1, p.gy))));
-      const name = pinLabels.current.get(id);
-      if (!name) continue;
-      const [nx, ny] = p.name ? [p.name.x - p.x + p.r, p.name.y - p.y + p.r] : [p.x + p.r + name.w > f.width ? -name.w - 4 : 2 * p.r + 4, p.r - name.h / 2];
-      name.el.style.transform = `translate(${nx.toFixed(1)}px, ${ny.toFixed(1)}px)`;
-      el.dataset.named = p.name ? "yes" : "no";
-    }
+    movePins(pinEls.current, pinNames.current, placed.pins, selectedId, f.width);
 
-    const onWay = new Set(q.zones);
-    const rides: LabelScene["rides"] = [];
-    const used = new Map<string, number>();
-    for (const part of e.routeParts) {
-      if (part.mode !== "train" && part.mode !== "bus" && part.mode !== "landside") continue;
-      const n = used.get(part.mode) ?? 0;
-      used.set(part.mode, n + 1);
-      const s = qSteps.filter((x) => x.kind === part.mode)[n];
-      const p = alongRoute(e.path, (part.from + part.to) / 2);
-      if (p) rides.push({ x: p.x, y: p.z, up: p.y, text: `${part.mode === "train" ? "Train" : part.mode === "bus" ? "Bus" : "Outside security"}${s ? ` · ${s.minutes} min` : ""}`, warn: part.mode === "landside" });
-    }
-    const ratio = canvas.width / Math.max(1, f.width);
-    ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
+    const pixelRatio = canvas.width / Math.max(1, f.width);
+    ctx.setTransform(pixelRatio, 0, 0, pixelRatio, 0, 0);
     ctx.clearRect(0, 0, f.width, f.height);
     drawLabels(
       ctx,
       {
-        you: placed.you ? { ...placed.you, text: label } : null,
-        rides,
-        zones: zonesHere.map((z) => ({ text: z.text, main: onWay.has(z.id), spots: z.spots })),
-        gates: q.data.gates.map((g) => ({ ref: gateText(g.ref), x: g.x, y: g.y, main: ends.has(g) })),
+        yourTag: placed.yourTag ? { ...placed.yourTag, text: label } : null,
+        rides: rideLabels(e, now.steps),
+        zones: now.markers.map((z) => ({ text: z.text, onWay: now.zonesOnWay.includes(z.id), spots: z.spots })),
+        gates: now.data.gates.map((g) => ({ ref: gateText(g.ref), x: g.x, y: g.y, atEnd: now.gatesAtEnds.has(g) })),
         pins: placed.pins,
-        selected: chosen,
+        selectedId,
       },
       view,
       f,
-      lift,
+      heightScale,
       space,
     );
     if (compass.current) compass.current.style.transform = `rotate(${(-view.heading).toFixed(1)}deg)`;
-    if (m && menuEl.current && menuDot.current) {
-      const p = project(view, f, m.spot.at[0], m.spot.at[1]);
-      const to = placePopup(p, { w: menuEl.current.offsetWidth, h: menuEl.current.offsetHeight }, f, space);
-      for (const el of [menuEl.current, menuDot.current]) el.style.visibility = to ? "visible" : "hidden";
-      menuDot.current.style.transform = `translate3d(${p.x.toFixed(1)}px, ${p.y.toFixed(1)}px, 0)`;
-      if (to) menuEl.current.style.transform = `translate3d(${to.x.toFixed(1)}px, ${to.y.toFixed(1)}px, 0)`;
-    }
-    if (info.walkAt !== null && qSteps.length && q.step === walkStep.current) {
-      const share = info.walkAt / Math.max(1, e.routeLength);
-      const i = info.pauseIndex !== null ? pausesOf(qSteps)[info.pauseIndex].step : qSteps.findIndex((s) => s.span && share <= s.span[1] + 1e-4 && share >= s.span[0] - 1e-4);
-      if (i >= 0 && i !== q.step) {
-        walkStep.current = i;
-        q.onStep(i);
-      }
+    if (now.popup && popupEl.current && popupDot.current) {
+      const tapped = project(view, f, ...now.popup.spot.at);
+      const at = placePopup(tapped, { w: popupEl.current.offsetWidth, h: popupEl.current.offsetHeight }, f, space);
+      for (const el of [popupEl.current, popupDot.current]) el.style.visibility = at ? "visible" : "hidden";
+      moveTo(popupDot.current, tapped.x, tapped.y);
+      if (at) moveTo(popupEl.current, at.x, at.y);
     }
   }, []);
 
-  const frameRoute = useCallback((span?: readonly [number, number] | null): View => {
+  const tellPreviewStep = useCallback((info: FrameInfo) => {
+    const now = latest.current;
+    const reached = engine.current && stepReached(now.steps, info, engine.current.routeLength);
+    const pickedAnother = now.step !== previewStep.current;
+    if (reached === null || reached === now.step || pickedAnother) return;
+    previewStep.current = reached;
+    now.onStep(reached);
+  }, []);
+
+  const frameRoute = useCallback((stretch?: Stretch | null): View => {
     const e = engine.current!;
-    const { props: q, flat: isFlat, end: to, pinList: list, spots: at } = live.current;
-    const c = cardEl.current;
-    const card = c ? { right: c.offsetLeft + c.offsetWidth, bottom: c.offsetTop + c.offsetHeight } : { right: 0, bottom: 0 };
+    const now = latest.current;
     const f = frame.current;
-    const none = shown.current === "";
-    const [from, till] = span ? [span[0] * e.routeLength, span[1] * e.routeLength] : [0, 0];
-    const ends = span ? [alongRoute(e.path, from), alongRoute(e.path, till)] : [];
-    const path = !span ? e.path : [ends[0], ...e.path.filter((p) => p.at > from && p.at < till), ends[1]].filter((p) => p !== null);
-    const pts: [number, number, number][] = path.map((p) => [p.x, p.z, p.y * 1.6]);
-    if (!none && to && !path.length) for (const p of [q.geo?.start, to]) if (p) pts.push([p[0], p[1], 0]);
-    if (!pts.length) {
-      const all: Pt[] = [...terminalGates(q.data, q.nav).map((g): Pt => [g.x, g.y]), ...list.map((p) => at.get(p.lounge.id)!)];
-      const inUse = (ring: readonly Pt[]) => all.some((p) => inRing(p, ring));
-      all.push(...q.data.terminals.flatMap((t) => t.rings).filter(inUse).flat());
-      return fitView(all, 0, isFlat ? 0 : 50, f, 20, 500, { ...f.pad, top: 44 });
-    }
-    return wayView(pts, f, {
-      card,
-      flat: isFlat,
-      closest: span ? 240 : 330,
-      heading: span && till - from < 10 ? ends[0]?.heading : undefined,
-      pin: to && (!span || till > e.routeLength - 1) ? to : undefined,
-      pinHeight: PIN_HEIGHT,
+    const card = cardEl.current;
+    const [from, to] = (stretch ?? [0, 1]).map((share) => share * e.routeLength);
+    const path = stretch ? pathBetween(e.path, from, to) : e.path;
+    const points: [number, number, number][] = path.map((p) => [p.x, p.z, p.y * ASSUMED_HEIGHT_SCALE]);
+    const noWayToIt = !path.length && now.end && shown.current !== "airport";
+    if (noWayToIt) for (const p of [now.geo?.start, now.end]) if (p) points.push([...p, 0]);
+    if (!points.length) return airportView(now.data, now.nav, now.pins.map((p) => p.at), f, now.flat);
+    const tooShortToAim = stretch && to - from < 10;
+    const reachesLounge = to > e.routeLength - 1;
+    return wayView(points, f, {
+      card: card ? { right: card.offsetLeft + card.offsetWidth, bottom: card.offsetTop + card.offsetHeight } : { right: 0, bottom: 0 },
+      flat: now.flat,
+      closest: stretch ? CLOSEST_METERS.step : CLOSEST_METERS.way,
+      heading: tooShortToAim ? alongRoute(e.path, from)?.heading : undefined,
+      pin: now.end && reachesLounge ? now.end : undefined,
+      pinHeight: ROOM_FOR_SELECTED_PIN,
     });
   }, []);
 
-  const frameNow = useCallback((): View => {
-    const { steps: all, props: q } = live.current;
-    return frameRoute(q.step === null ? null : stretchOf(all, q.step));
-  }, [frameRoute]);
+  const frameNow = useCallback((): View => frameRoute(stretchOfStep(latest.current.steps, latest.current.step)), [frameRoute]);
 
-  const fly = useCallback((v: View, ms = 950) => {
-    moved.current = false;
-    setAway(false);
+  const fly = useCallback((v: View, ms = FLIGHT_MS) => {
+    movedByHand.current = false;
+    setOfferRefit(false);
     engine.current?.flyTo(v, ms);
   }, []);
-  const wander = useCallback(() => {
-    if (!moved.current) setAway(true);
-    moved.current = true;
+  const markMoved = useCallback(() => {
+    if (!movedByHand.current) setOfferRefit(true);
+    movedByHand.current = true;
   }, []);
 
   useEffect(() => {
     const canvas = glCanvas.current!;
-    const e = MapEngine.create(canvas, { onFrame: layout, onLost: () => {}, still: reducedMotion() });
+    const onFrame = (info: FrameInfo) => {
+      drawOverlay(info);
+      tellPreviewStep(info);
+    };
+    const e = MapEngine.create(canvas, { onFrame, onLost: () => {}, still: prefersReducedMotion() });
     if (!e) {
-      live.current.props.onUnsupported();
+      latest.current.onUnsupported();
       return;
     }
     engine.current = e;
-    (canvas as HTMLCanvasElement & { map?: MapEngine }).map = e;
-    // This runs again, with the same canvas and refs, when someone comes back to the page.
-    shown.current = null;
-    moved.current = false;
-    hadStep.current = false;
-    setReady((n) => n + 1);
+    exposeToConsole(canvas, e);
+    setEnginesMade((n) => n + 1);
     return () => {
       e.stopWalk("cameraTaken");
-      setMenu(null);
+      setPopup(null);
       setFull(false);
+      shown.current = "nothing";
+      stepInFocus.current = false;
+      movedByHand.current = false;
       engine.current = null;
       e.destroy();
     };
-  }, [layout]);
+  }, [drawOverlay, tellPreviewStep]);
 
   useLayoutEffect(() => {
     const el = stage.current;
     const e = engine.current;
-    if (!el || !e || !ready) return;
+    if (!el || !e || !enginesMade) return;
     const measure = () => {
       const [width, height] = [el.clientWidth, el.clientHeight];
       if (width < 2 || height < 2) return;
-      const small = width < 480;
-      frame.current = { width, height, pad: small ? { ...PAD, left: 12, right: 50 } : PAD };
-      const ratio = Math.min(2, window.devicePixelRatio || 1);
+      frame.current = { width, height, pad: width < 480 ? ROOM_FOR_CONTROLS_NARROW : ROOM_FOR_CONTROLS };
+      const pixelRatio = Math.min(2, window.devicePixelRatio || 1);
       const text = textCanvas.current!;
-      text.width = Math.round(width * ratio);
-      text.height = Math.round(height * ratio);
-      e.resize(frame.current, ratio);
-      if (!moved.current && shown.current !== null && !e.walking) e.flyTo(frameNow(), 0);
+      text.width = Math.round(width * pixelRatio);
+      text.height = Math.round(height * pixelRatio);
+      e.resize(frame.current, pixelRatio);
+      if (!movedByHand.current && shown.current !== "nothing" && !e.walking) e.flyTo(frameNow(), 0);
     };
     measure();
     const ro = new ResizeObserver(measure);
@@ -312,124 +376,111 @@ export default function AirportMap3D(given: AirportMap3DProps) {
       ro.disconnect();
       io.disconnect();
     };
-  }, [ready, frameNow, full]);
+  }, [enginesMade, frameNow, full]);
 
+  // These three effects stay in this order: setRoute() needs the airport's data, and undoes setFocus().
   useEffect(() => {
     engine.current?.setAirport(data, scene ?? null);
-  }, [data, scene, ready]);
+  }, [data, scene, enginesMade]);
 
-  const key = useMemo(
-    () => (geo ? `${geo.segments.map((s) => `${s.mode}${s.pts.map((p) => p.map(Math.round).join(",")).join(" ")}`).join("|")}>${end}<${geo.start}` : `none>${end}`),
-    [geo, end],
-  );
+  const key = useMemo(() => wayKey(geo, end), [geo, end]);
   useEffect(() => {
     const e = engine.current;
-    if (!e || !ready) return;
-    const q = live.current;
-    if (shown.current === null) {
-      shown.current = "";
+    if (!e || !enginesMade) return;
+    if (shown.current === "nothing") {
+      shown.current = "airport";
       e.setRoute(null, null);
       e.setView(frameRoute());
-      moved.current = false;
-      if (pending) return;
+      movedByHand.current = false;
     }
     if (pending || shown.current === key) return;
-    const first = shown.current === "";
+    const now = latest.current;
+    const first = shown.current === "airport";
+    const alreadyInView = first && !now.geo && !now.end;
     shown.current = key;
-    e.setRoute(q.props.geo, q.end, { roughly: Boolean(q.props.selected?.approx) });
-    setMenu(null);
-    if (q.props.geo || q.end || !first) fly(frameRoute(), first ? 1500 : 950);
-  }, [key, pending, ready, frameRoute, fly]);
+    e.setRoute(now.geo, now.end, { roughly: Boolean(now.selected?.approx) });
+    setPopup(null);
+    if (!alreadyInView) fly(frameRoute(), first ? 1500 : FLIGHT_MS);
+  }, [key, pending, enginesMade, frameRoute, fly]);
 
-  const stretch = step === null ? null : stretchOf(steps, step);
-  const stepKey = step === null ? "" : `${step}:${stretch?.join("-")}`;
+  const stepKey = step === null ? "" : `${step}:${stretchOfStep(steps, step)?.join("-")}`;
   useEffect(() => {
     const e = engine.current;
-    if (!e || !ready) return;
-    const { props: q, steps: all } = live.current;
-    let was = hadStep.current;
-    if (e.walking) {
-      if (q.step === walkStep.current) return;
-      e.stopWalk("cameraTaken");
-      was = true;
-    }
-    const span = q.step === null ? null : stretchOf(all, q.step);
-    if (!span && !was) return;
-    hadStep.current = span !== null;
-    const [a, b] = span ? span.map((t) => t * e.routeLength) : [0, 0];
-    const short = Math.max(0, (8 - (b - a)) / 2);
-    e.setFocus(span ? [a - short, b + short] : null);
-    fly(frameRoute(span), 800);
-  }, [stepKey, ready, frameRoute, fly]);
+    if (!e || !enginesMade) return;
+    const now = latest.current;
+    const wasPlaying = e.walking;
+    if (wasPlaying && now.step === previewStep.current) return;
+    if (wasPlaying) e.stopWalk("cameraTaken");
+    const stretch = stretchOfStep(now.steps, now.step);
+    if (!stretch && !stepInFocus.current && !wasPlaying) return;
+    stepInFocus.current = stretch !== null;
+    e.setFocus(stretch && focusRange(stretch, e.routeLength));
+    fly(frameRoute(stretch), 800);
+  }, [stepKey, enginesMade, frameRoute, fly]);
 
-  const pinKey = pinList.map((p) => `${p.lounge.id}:${p.n}:${p.minutes}:${p.state}`).join() + (target?.id ?? "");
+  const pinKey = pins.map(({ way }) => `${way.lounge.id}:${way.n}:${way.minutes}:${way.state}`).join() + (target?.id ?? "");
   useLayoutEffect(() => {
-    pinLabels.current.clear();
+    pinNames.current.clear();
     for (const [id, pin] of pinEls.current) {
       const el = pin.querySelector<HTMLElement>("[data-name]");
-      if (el) pinLabels.current.set(id, { el, w: el.offsetWidth, h: el.offsetHeight });
+      if (el) pinNames.current.set(id, { el, w: el.offsetWidth, h: el.offsetHeight });
     }
     engine.current?.invalidate();
-  }, [pinKey, ready, menu]);
+  }, [pinKey, enginesMade, popup]);
 
   const hintTimer = useRef(0);
-  const say = useCallback((text: string) => {
+  const showHint = useCallback((text: string) => {
     setHint(text);
     window.clearTimeout(hintTimer.current);
-    hintTimer.current = window.setTimeout(() => setHint(null), 1600);
+    hintTimer.current = window.setTimeout(() => setHint(null), HINT_MS);
   }, []);
   useEffect(() => () => window.clearTimeout(hintTimer.current), []);
 
   useEffect(() => {
     const el = stage.current;
-    if (!el || !ready) return;
+    if (!el || !enginesMade) return;
     return attachGestures(el, {
       view: () => engine.current!.view,
       frame: () => frame.current,
       onView: (v) => {
-        wander();
-        engine.current?.setView(live.current.flat ? { ...v, tilt: 0 } : v);
+        markMoved();
+        engine.current?.setView(latest.current.flat ? { ...v, tilt: 0 } : v);
       },
       onTap: ([x, y]) => {
         const e = engine.current;
         if (!e) return;
-        const v = e.view;
-        const p = groundAt(v, frame.current, x, y);
-        const { props: q } = live.current;
-        const place = p && placeAt(q.data, q.nav, p, 14);
-        if (!place) return setMenu(null);
-        setMenu({ spot: { ...place, source: "map" }, title: place.gate ? `Gate ${place.gate.label}` : zoneName(q.nav, place.zone) });
+        const tapped = groundAt(e.view, frame.current, x, y);
+        const now = latest.current;
+        const place = tapped && placeAt(now.data, now.nav, tapped, TAP_REACH_METERS);
+        if (!place) return setPopup(null);
+        setPopup({ spot: { ...place, source: "map" }, title: place.gate ? `Gate ${place.gate.label}` : zoneName(now.nav, place.zone) });
       },
-      onHint: (kind) => say(kind === "touch" ? "Use two fingers to move the map" : `Click the map, or hold ${/Mac|iPhone|iPad/.test(navigator.userAgent) ? "⌘" : "Ctrl"}, to zoom by scrolling`),
-      fullScreen: () => live.current.full,
-      flat: () => live.current.flat,
+      onHint: (kind) => showHint(kind === "touch" ? "Use two fingers to move the map" : `Click the map, or hold ${/Mac|iPhone|iPad/.test(navigator.userAgent) ? "⌘" : "Ctrl"}, to zoom by scrolling`),
+      fullScreen: () => latest.current.full,
+      flat: () => latest.current.flat,
     });
-  }, [ready, say, wander]);
+  }, [enginesMade, showHint, markMoved]);
 
-  const nudge = (fn: (v: View, f: Frame) => View, ms = 260) => {
+  const nudge = (change: (v: View, f: Frame) => View, ms = 260) => {
     const e = engine.current;
     if (!e) return;
-    wander();
-    e.flyTo(fn(e.aim, frame.current), ms);
+    markMoved();
+    e.flyTo(change(e.aim, frame.current), ms);
   };
-  const middle = (): Pt => {
-    const f = frame.current;
-    return [(f.pad.left + f.width - f.pad.right) / 2, (f.pad.top + f.height - f.pad.bottom) / 2];
-  };
-  const zoom = (factor: number) => nudge((v, f) => zoomAt(v, f, factor, ...middle()));
+  const zoom = (factor: number) => nudge((v, f) => zoomAt(v, f, factor, ...freeCenter(f)));
+  const northUp = () => nudge((v) => ({ ...v, heading: 0 }), 600);
   const refit = () => {
     onStep(null);
     fly(frameRoute());
   };
-  const northUp = () => {
-    engine.current?.flyTo({ ...engine.current.aim, heading: 0 }, 600);
-    wander();
+  const switchFlat = (on: boolean) => {
+    setFlat(on);
+    latest.current.flat = on;
   };
   const toggleFlat = () => {
     const next = !flat;
-    setFlat(next);
-    live.current.flat = next;
-    if (moved.current) nudge((v) => ({ ...v, tilt: next ? 0 : 52, heading: next ? 0 : v.heading }), 700);
+    switchFlat(next);
+    if (movedByHand.current) nudge((v) => ({ ...v, tilt: next ? 0 : 52, heading: next ? 0 : v.heading }), 700);
     else fly(playing ? frameRoute() : frameNow(), 700);
   };
   const play = () => {
@@ -437,44 +488,44 @@ export default function AirportMap3D(given: AirportMap3DProps) {
     if (!e?.path.length) return;
     if (playing) return e.stopWalk();
     onStep(null);
-    setMenu(null);
-    if (flat) {
-      setFlat(false);
-      live.current.flat = false;
-    }
+    setPopup(null);
+    switchFlat(false);
     setPlaying(true);
-    setAway(false);
-    moved.current = false;
-    hadStep.current = false;
-    walkStep.current = null;
+    setOfferRefit(false);
+    movedByHand.current = false;
+    stepInFocus.current = false;
+    previewStep.current = null;
     e.playWalk(pausesOf(steps).map((p) => p.at), (how) => {
       setPlaying(false);
-      if (live.current.props.step === walkStep.current) live.current.props.onStep(null);
-      walkStep.current = null;
+      const pickedAnother = latest.current.step !== previewStep.current;
+      if (!pickedAnother) latest.current.onStep(null);
+      previewStep.current = null;
       if (how === "over") fly(frameRoute(), 1200);
     });
   };
 
   const onKeyDown = (e: React.KeyboardEvent) => {
-    if (e.ctrlKey || e.metaKey || e.altKey) return;
-    if (e.key === "Escape" && menu) {
+    const forTheBrowser = e.ctrlKey || e.metaKey || e.altKey;
+    if (forTheBrowser) return;
+    if (e.key === "Escape" && popup) {
       e.stopPropagation();
-      return setMenu(null);
+      return setPopup(null);
     }
     if (e.target !== e.currentTarget) return;
-    const f = frame.current;
-    const step = f.height * 0.16;
-    const by = (dx: number, dy: number) =>
-      nudge((v) => {
-        const k = metersPerPixel(v, f);
-        const h = (v.heading * Math.PI) / 180;
-        return clampView({ ...v, x: v.x + (dx * Math.cos(h) + dy * Math.sin(h)) * step * k, y: v.y + (dx * Math.sin(h) - dy * Math.cos(h)) * step * k });
+    const pan = (right: number, up: number) =>
+      nudge((v, f) => {
+        const px = f.height * 0.16;
+        const mpp = metersPerPixel(v, f);
+        const h = rad(v.heading);
+        return clampView({ ...v, x: v.x + (right * Math.cos(h) + up * Math.sin(h)) * px * mpp, y: v.y + (right * Math.sin(h) - up * Math.cos(h)) * px * mpp });
       });
+    const tilt = (deg: number) => nudge((v) => ({ ...v, tilt: v.tilt + deg }));
+    const turn = (deg: number) => nudge((v, f) => turnAt(v, f, deg, ...freeCenter(f)));
     const keys: Record<string, () => void> = {
-      ArrowUp: () => (e.shiftKey && !flat ? nudge((v) => ({ ...v, tilt: v.tilt - 8 })) : by(0, 1)),
-      ArrowDown: () => (e.shiftKey && !flat ? nudge((v) => ({ ...v, tilt: v.tilt + 8 })) : by(0, -1)),
-      ArrowLeft: () => (e.shiftKey ? nudge((v, fr) => turnAt(v, fr, -15, ...middle())) : by(-1, 0)),
-      ArrowRight: () => (e.shiftKey ? nudge((v, fr) => turnAt(v, fr, 15, ...middle())) : by(1, 0)),
+      ArrowUp: () => (e.shiftKey && !flat ? tilt(-8) : pan(0, 1)),
+      ArrowDown: () => (e.shiftKey && !flat ? tilt(8) : pan(0, -1)),
+      ArrowLeft: () => (e.shiftKey ? turn(-15) : pan(-1, 0)),
+      ArrowRight: () => (e.shiftKey ? turn(15) : pan(1, 0)),
       "+": () => zoom(1 / 1.4),
       "=": () => zoom(1 / 1.4),
       "-": () => zoom(1.4),
@@ -488,9 +539,10 @@ export default function AirportMap3D(given: AirportMap3DProps) {
 
   useFullScreen(full, box, fullButton, () => setFull(false));
 
-  const at = target ? ways.findIndex((w) => w.lounge.id === target.id) : -1;
-  const canPlay = Boolean(geo?.segments.length) && (selected?.meters === null || (selected?.meters ?? 0) > 30 || steps.some((s) => s.kind === "train" || s.kind === "bus"));
-  const fitLabel = target ? "Show the whole way" : "Show the whole airport";
+  const indexInList = target ? ways.findIndex((w) => w.lounge.id === target.id) : -1;
+  const tooShortToPlay = selected?.meters != null && selected.meters <= 30 && !steps.some((s) => s.kind === "train" || s.kind === "bus");
+  const canPlay = Boolean(selected && geo?.segments.length) && !tooShortToPlay;
+  const refitLabel = target ? "Show the whole way" : "Show the whole airport";
   const control = "grid h-10 w-10 place-items-center bg-white text-navy hover:bg-sky focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-brand";
   const arrow = "grid h-9 w-9 shrink-0 cursor-pointer place-items-center text-navy hover:bg-sky focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-brand disabled:opacity-40";
 
@@ -511,22 +563,22 @@ export default function AirportMap3D(given: AirportMap3DProps) {
       >
         <canvas ref={glCanvas} className="absolute inset-0 h-full w-full" aria-hidden />
         <canvas ref={textCanvas} className="pointer-events-none absolute inset-0 h-full w-full" aria-hidden />
-        {pinList.map((p) => {
-          const chosen = target?.id === p.lounge.id;
-          const muted = p.state === "no" || p.state === "closed";
+        {pins.map(({ way }) => {
+          const chosen = target?.id === way.lounge.id;
+          const muted = isMuted(way);
           const r = chosen ? PIN_R_SELECTED : PIN_R;
           return (
             <button
-              key={p.lounge.id}
+              key={way.lounge.id}
               ref={(el) => {
-                if (el) pinEls.current.set(p.lounge.id, el);
-                else pinEls.current.delete(p.lounge.id);
+                if (el) pinEls.current.set(way.lounge.id, el);
+                else pinEls.current.delete(way.lounge.id);
               }}
               type="button"
               data-map-pin
-              onClick={() => onPick(p.lounge)}
+              onClick={() => onPick(way.lounge)}
               aria-pressed={chosen}
-              aria-label={`${p.n ? `${p.n}. ` : ""}${p.lounge.name}${p.minutes !== null ? `, about ${p.minutes} minute${p.minutes === 1 ? "" : "s"} away` : ""}${p.state === "no" ? ", not with your cards" : p.state === "closed" ? ", closed for now" : ""}`}
+              aria-label={`${way.n ? `${way.n}. ` : ""}${way.lounge.name}${way.minutes !== null ? `, about ${way.minutes} minute${way.minutes === 1 ? "" : "s"} away` : ""}${way.state === "no" ? ", not with your cards" : way.state === "closed" ? ", closed for now" : ""}`}
               className="group invisible absolute top-0 left-0 cursor-pointer rounded-full outline-none hover:z-[940]! focus-visible:z-[940]!"
               style={{ width: 2 * r, height: 2 * r }}
             >
@@ -534,11 +586,11 @@ export default function AirportMap3D(given: AirportMap3DProps) {
                 className={cn(
                   "grid h-full w-full place-items-center rounded-full border-2 text-xs font-bold tabular-nums shadow-[0_2px_6px_rgba(0,23,90,0.35)] transition-transform group-hover:scale-110 group-focus-visible:outline-2 group-focus-visible:outline-offset-2 group-focus-visible:outline-brand",
                   chosen ? "border-white bg-brand text-sm text-white" : muted ? "border-[#8a97a8] bg-white text-[#5f6d7f]" : "border-white text-white",
-                  p.state === "closed" && !chosen && "border-dashed border-warn text-warn",
+                  way.state === "closed" && !chosen && "border-dashed border-warn text-warn",
                 )}
-                style={!chosen && !muted ? { background: loungeNetworks[p.lounge.network].color } : undefined}
+                style={!chosen && !muted ? { background: loungeNetworks[way.lounge.network].color } : undefined}
               >
-                {p.n ?? <span className={cn("h-2 w-2 rounded-full", muted && !chosen ? "bg-[#8a97a8]" : "bg-white")} />}
+                {way.n ?? <span className={cn("h-2 w-2 rounded-full", muted && !chosen ? "bg-[#8a97a8]" : "bg-white")} />}
               </span>
               <span
                 data-name
@@ -548,25 +600,25 @@ export default function AirportMap3D(given: AirportMap3DProps) {
                   chosen ? "bg-brand px-2 py-1.5 text-[13px] text-white" : muted ? "bg-white/90 text-ink-2" : "bg-white text-navy",
                 )}
               >
-                {shortLoungeName(p.lounge.name, chosen ? 30 : 24)}
-                {p.minutes !== null && !pending && <span className={cn("ml-1.5 font-bold", chosen ? "text-white/85" : "text-brand")}>{p.minutes} min</span>}
+                {shortLoungeName(way.lounge.name, chosen ? 30 : 24)}
+                {way.minutes !== null && !pending && <span className={cn("ml-1.5 font-bold", chosen ? "text-white/85" : "text-brand")}>{way.minutes} min</span>}
               </span>
             </button>
           );
         })}
-        {menu && (
+        {popup && (
           <>
-            <span ref={menuDot} className="pointer-events-none invisible absolute -top-1.5 -left-1.5 z-[945] h-3 w-3 rounded-full border-2 border-white bg-navy shadow" aria-hidden />
+            <span ref={popupDot} className="pointer-events-none invisible absolute -top-1.5 -left-1.5 z-[945] h-3 w-3 rounded-full border-2 border-white bg-navy shadow" aria-hidden />
             <button
-              ref={menuEl}
+              ref={popupEl}
               type="button"
               className="invisible absolute top-0 left-0 z-[950] flex max-w-[min(300px,80%)] cursor-pointer items-center gap-2 rounded-lg border-4 border-white bg-white px-2.5 py-1.5 text-sm font-semibold text-brand shadow-[var(--shadow-lift)] hover:bg-sky focus-visible:outline-2 focus-visible:outline-brand"
               onClick={() => {
-                onStart(menu.spot);
-                setMenu(null);
+                onStart(popup.spot);
+                setPopup(null);
               }}
             >
-              <Navigation className="h-4 w-4 shrink-0" aria-hidden /> <span className="truncate">I&apos;m here: {menu.title}</span>
+              <Navigation className="h-4 w-4 shrink-0" aria-hidden /> <span className="truncate">I&apos;m here: {popup.title}</span>
             </button>
           </>
         )}
@@ -594,12 +646,12 @@ export default function AirportMap3D(given: AirportMap3DProps) {
           <button
             type="button"
             className={control}
-            onClick={away ? refit : northUp}
-            aria-label={away ? fitLabel : "Turn north up"}
-            title={away ? fitLabel : "Turn north up"}
+            onClick={offerRefit ? refit : northUp}
+            aria-label={offerRefit ? refitLabel : "Turn north up"}
+            title={offerRefit ? refitLabel : "Turn north up"}
           >
-            <LocateFixed className={cn("h-5 w-5", !away && "hidden")} />
-            <span ref={compass} className={cn("block", away && "hidden")}>
+            <LocateFixed className={cn("h-5 w-5", !offerRefit && "hidden")} />
+            <span ref={compass} className={cn("block", offerRefit && "hidden")}>
               <Compass className="h-5 w-5 -rotate-45" />
             </span>
           </button>
@@ -618,15 +670,15 @@ export default function AirportMap3D(given: AirportMap3DProps) {
               {!playing && <span className="-ml-1 max-sm:sr-only">the walk</span>}
             </button>
           )}
-          {full && at >= 0 && ways.length > 1 && !playing && (
+          {full && indexInList >= 0 && ways.length > 1 && !playing && (
             <span className="flex shrink-0 items-center overflow-hidden rounded-full bg-white shadow-[var(--shadow-lift)]">
-              <button type="button" className={cn(arrow, "rounded-l-full")} disabled={at === 0} onClick={() => onPick(ways[at - 1].lounge)} aria-label="Previous lounge">
+              <button type="button" className={cn(arrow, "rounded-l-full")} disabled={indexInList === 0} onClick={() => onPick(ways[indexInList - 1].lounge)} aria-label="Previous lounge">
                 <ChevronLeft className="h-5 w-5" />
               </button>
               <span className="px-0.5 text-xs font-semibold whitespace-nowrap text-ink-2 tabular-nums">
-                {at + 1} of {ways.length}
+                {indexInList + 1} of {ways.length}
               </span>
-              <button type="button" className={cn(arrow, "rounded-r-full")} disabled={at === ways.length - 1} onClick={() => onPick(ways[at + 1].lounge)} aria-label="Next lounge">
+              <button type="button" className={cn(arrow, "rounded-r-full")} disabled={indexInList === ways.length - 1} onClick={() => onPick(ways[indexInList + 1].lounge)} aria-label="Next lounge">
                 <ChevronRight className="h-5 w-5" />
               </button>
             </span>

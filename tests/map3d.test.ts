@@ -4,7 +4,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { clampView, fitView, freeCenter, groundAt, metersPerPixel, mixView, project, raised, routeHeading, shortestTurn, viewProjection, wayView, type Frame, type View } from "../src/frontend/features/lounges/map3d/camera";
 import { MapEngine, type FrameInfo } from "../src/frontend/features/lounges/map3d/engine";
-import { airfieldMesh, alongRoute, inRing, lengthOf, LINE_FLOATS, routeMesh, shapesOf, terminalMesh, terminalShapes, unflat, VERTEX_BYTES, type MeshData } from "../src/frontend/features/lounges/map3d/geometry";
+import { airfieldMesh, alongRoute, beaconMesh, inRing, lengthOf, LINE_FLOATS, PALETTE, personMesh, planeMesh, routeMesh, shapesOf, terminalMesh, terminalShapes, trainMesh, unflat, VERTEX_BYTES, type MeshData } from "../src/frontend/features/lounges/map3d/geometry";
 import { attachGestures, dragTo, turnAt, zoomAt, type GestureHost } from "../src/frontend/features/lounges/map3d/gestures";
 import { placeMarks, placePopup, Space, TAKEN, type Marks, type PinSpec } from "../src/frontend/features/lounges/map3d/overlay";
 import { DISC_FS, DISC_VS, LINE_FS, LINE_VS, SHADOW_FS, SOLID_FS, SOLID_VS, UNIFORMS } from "../src/frontend/features/lounges/map3d/shaders";
@@ -198,7 +198,7 @@ test("every airport's terminals make a sound mesh", () => {
     assert.ok(Math.abs(got.area - want) < 0.02 * want, `${code}: floors cover ${Math.round(got.area)} m², not ${Math.round(want)}`);
     assert.ok(got.facingUp, `${code}: a floor faces down`);
     assert.equal(m.floorRanges.length, data.terminals.length, code);
-    for (const part of [m.floors, m.walls, m.skirt, m.shade]) {
+    for (const part of [m.floors, m.walls, m.shadeOutside, m.shadeInside]) {
       const n = part.vertices.byteLength / VERTEX_BYTES;
       assert.ok(part.indices.every((i) => i < n), `${code}: an index past the end`);
       const f = new Float32Array(part.vertices);
@@ -208,8 +208,9 @@ test("every airport's terminals make a sound mesh", () => {
 });
 const ringArea = (r: readonly [number, number][]) => Math.abs(r.reduce((s, p, i) => s + p[0] * r[(i + 1) % r.length][1] - r[(i + 1) % r.length][0] * p[1], 0)) / 2;
 
+const bare: AirportScene = { code: "TST", aprons: [], taxiways: [], roads: [], rail: [], water: [], bridges: [], blocks: [], planes: [], attribution: "test" };
+
 test("every parked plane stands on paved ground", () => {
-  const bare = { code: "TST", aprons: [], taxiways: [], roads: [], rail: [], water: [], bridges: [], blocks: [], attribution: "test" };
   for (const heading of [0, 73, 251]) {
     const m = airfieldMesh(airport([]), { ...bare, planes: [[100, -50, heading, 40]] });
     const { area, facingUp } = flatArea(m);
@@ -226,8 +227,7 @@ test("every parked plane stands on paved ground", () => {
   }
 });
 
-const waterMesh = (water: AirportScene["water"]) =>
-  airfieldMesh(airport([]), { code: "TST", aprons: [], taxiways: [], roads: [], rail: [], water, bridges: [], blocks: [], planes: [], attribution: "test" });
+const waterMesh = (water: AirportScene["water"]) => airfieldMesh(airport([]), { ...bare, water });
 const openWaterArea = (water: AirportScene["water"]) =>
   water.reduce((sum, rings) => {
     const [outline, ...islands] = rings.map((r) => ringArea(unflat(r)));
@@ -258,6 +258,48 @@ test("each stretch of water at every airport covers its outline and none of its 
   }
 });
 
+test("the ground is painted in order: a taxiway's line goes on across the runway, and roads join where they cross", () => {
+  const scene: AirportScene = {
+    ...bare,
+    aprons: [box(-500, -500, 500, 500).flat()],
+    taxiways: [[-400, 0, 400, 0]],
+    roads: [[10, -400, 200, 400, 200], [10, 200, -400, 200, 400]],
+  };
+  const m = airfieldMesh({ ...airport([]), runways: [[[0, -150], [0, 150]]] }, scene);
+  const [f, bytes] = [new Float32Array(m.vertices), new Uint8Array(m.vertices)];
+  const corner = (i: number): [number, number] => [f[i * (VERTEX_BYTES / 4)], f[i * (VERTEX_BYTES / 4) + 2]];
+  const triangles = Array.from({ length: m.indices.length / 3 }, (_, t) => [0, 1, 2].map((k) => m.indices[t * 3 + k]));
+  const paintAt = (...p: [number, number]) => {
+    const onTop = triangles.findLast((t) => inRing(p, t.map(corner)))!;
+    const color = (onTop[0] + 1) * VERTEX_BYTES - 4;
+    return Object.entries(PALETTE).find(([, c]) => c.every((v, k) => v === bytes[color + k]))?.[0];
+  };
+  assert.deepEqual([paintAt(300, 30), paintAt(300, 8), paintAt(300, 0.2)], ["apron", "taxiway", "taxiLine"]);
+  assert.deepEqual([paintAt(10, 8), paintAt(10, 0.2)], ["runway", "taxiLine"]);
+  assert.deepEqual([paintAt(300, 200.3), paintAt(300, 205.6)], ["road", "roadEdge"]);
+  assert.deepEqual([paintAt(200.3, 205.6), paintAt(205.6, 200.3)], ["road", "road"]);
+});
+
+test("models are one unit big, stand on the ground, and their faces look the way their normals do", () => {
+  for (const [name, m] of Object.entries({ plane: planeMesh(), person: personMesh(PALETTE.runway), train: trainMesh(), beacon: beaconMesh(PALETTE.runway) })) {
+    const [f, bytes] = [new Float32Array(m.vertices), new Int8Array(m.vertices)];
+    const corners = Array.from({ length: m.vertices.byteLength / VERTEX_BYTES }, (_, i) => ({
+      at: [0, 1, 2].map((k) => f[i * (VERTEX_BYTES / 4) + k]),
+      normal: [0, 1, 2].map((k) => bytes[i * VERTEX_BYTES + 12 + k]),
+    }));
+    const [low, high] = [Math.min, Math.max].map((pick) => [0, 1, 2].map((k) => pick(...corners.map((c) => c.at[k]))));
+    near(Math.max(...high.map((h, k) => h - low[k])), 1, 0.01, `the ${name}'s size`);
+    near(low[1], 0, 0.021, `the ${name}'s foot`);
+    for (let i = 0; i < m.indices.length; i += 3) {
+      const [a, b, c] = [0, 1, 2].map((k) => corners[m.indices[i + k]]);
+      const [u, v] = [b, c].map((q) => q.at.map((x, k) => x - a.at[k]));
+      const facing = [u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]];
+      const agree = facing.reduce((s, x, k) => s + x * (a.normal[k] + b.normal[k] + c.normal[k]), 0);
+      assert.ok(agree > 0, `a face of the ${name} looks inward, at ${a.at}`);
+    }
+  }
+});
+
 test("the line runs from you to the lounge: walks on the floor, rides over it", () => {
   const mesh = routeMesh([
     { mode: "walk", pts: [[0, 0], [100, 0], [100, 60]] },
@@ -266,16 +308,16 @@ test("the line runs from you to the lounge: walks on the floor, rides over it", 
   ]);
   assert.deepEqual(mesh.parts.map((p) => p.mode), ["walk", "train", "walk"]);
   const [first, last] = [mesh.path[0], mesh.path[mesh.path.length - 1]];
-  assert.deepEqual([first.x, first.z, first.at], [0, 0, 0]);
+  assert.deepEqual([first.x, first.z, first.meters], [0, 0, 0]);
   assert.deepEqual([last.x, last.z], [900, 160]);
-  near(last.at, mesh.length, 0.01, "length");
+  near(last.meters, mesh.length, 0.01, "length");
   near(mesh.length, 1060, 15, "rounded corners cut a little off");
   assert.ok(mesh.path.filter((p) => p.mode === "walk").every((p) => p.y === 0), "walks stay on the floor");
   assert.ok(alongRoute(mesh.path, 300)!.y > 10, "the train is up in the air between stations");
   near(alongRoute(mesh.path, mesh.parts[1].from + 400)!.y, 0, 1, "and down at the stop between");
   near(alongRoute(mesh.path, 40)!.heading, 90, 1, "heading east");
   near(alongRoute(mesh.path, mesh.length - 20)!.heading, 180, 1, "heading south");
-  for (let i = 1; i < mesh.path.length; i++) assert.ok(mesh.path[i].at >= mesh.path[i - 1].at, "meters only go up");
+  for (let i = 1; i < mesh.path.length; i++) assert.ok(mesh.path[i].meters >= mesh.path[i - 1].meters, "meters only go up");
   near(lengthOf([[0, 0], [3, 4], [3, 10]]), 11, 1e-9, "lengthOf");
   assert.equal(alongRoute([], 5), null);
 });
@@ -289,7 +331,7 @@ test("the line is as wide in a bend as anywhere, also where one bend starts righ
   }
 });
 
-const pin = (id: string, x: number, y: number, selected = false): PinSpec => ({ id, x, y, selected, label: { w: 130, h: 24 } });
+const pin = (id: string, x: number, y: number, selected = false): PinSpec => ({ id, x, y, selected, nameSize: { w: 130, h: 24 } });
 type Rect = { x: number; y: number; w: number; h: number };
 const badge = (p: { x: number; y: number; r: number }): Rect => ({ x: p.x - p.r, y: p.y - p.r, w: 2 * p.r, h: 2 * p.r });
 const GRID_ROUNDING_PX = 6;
@@ -298,8 +340,8 @@ const overlap = (a: Rect, b: Rect) =>
 const above: View = { x: 0, y: 0, dist: 800, heading: 0, tilt: 50 };
 const place = (f: Frame, marks: Partial<Marks>, cards: Rect[] = []) => {
   const space = new Space(f.width, f.height);
-  for (const c of cards) space.take(c.x, c.y, c.w, c.h, TAKEN.cover);
-  return { ...placeMarks({ pins: [], you: null, line: [], names: true, ...marks }, above, f, space), space };
+  for (const c of cards) space.take(c.x, c.y, c.w, c.h, TAKEN.panel);
+  return { ...placeMarks({ pins: [], you: null, way: [], nameAll: true, ...marks }, above, f, space), space };
 };
 const card: Rect = { x: 0, y: 0, w: 300, h: 90 };
 
@@ -312,7 +354,7 @@ test("every lounge in view has a pin, clear of the cards and, where there's room
       assert.ok(!overlap(badge(p), card), `${p.id} is under the card`);
       for (const q of pins) {
         if (q !== p && pins.indexOf(q) > i) assert.ok(!overlap(badge(p), badge(q)), `${p.id} covers ${q.id}`);
-        if (q !== p && p.name) assert.ok(!overlap({ ...p.name, w: 130, h: 24 }, badge(q)), `${p.id}'s name covers ${q.id}`);
+        if (q !== p && p.nameAt) assert.ok(!overlap({ ...p.nameAt, w: 130, h: 24 }, badge(q)), `${p.id}'s name covers ${q.id}`);
       }
     });
     const crowd = [pin("chosen", 10, 0, true), ...Array.from({ length: 24 }, (_, i) => pin(`p${i}`, (i % 5) * 6, Math.floor(i / 5) * 6))];
@@ -328,14 +370,14 @@ test("the chosen lounge, you and the way come first, and the other pins make roo
   for (const f of [wide, phone]) {
     const at = (x: number, y: number) => project(above, f, x, y);
     const line = [at(0, 90), at(0, 30), at(60, 30), at(60, -40)];
-    const { pins, you } = place(f, {
+    const { pins, yourTag: you } = place(f, {
       pins: [pin("chosen", 60, -40, true), pin("a", 0, 80), pin("b", 4, 60), pin("c", 20, 30), pin("d", 58, 0), pin("e", 62, -36)],
-      you: { x: 0, y: 90, tag: { w: 110, h: 22 } },
-      line,
+      you: { x: 0, y: 90, tagSize: { w: 110, h: 22 } },
+      way: line,
     });
     assert.equal(pins.length, 6);
     const chosen = pins.find((p) => p.id === "chosen")!;
-    assert.ok(chosen.name, "the chosen lounge has its name");
+    assert.ok(chosen.nameAt, "the chosen lounge has its name");
     assert.ok(you, "you have your tag");
     const figure = { x: line[0].x - 10, y: line[0].y - 38, w: 20, h: 44 };
     const others = pins.filter((p) => p !== chosen);
@@ -343,7 +385,7 @@ test("the chosen lounge, you and the way come first, and the other pins make roo
       assert.ok(!overlap(badge(p), you!), `${p.id} covers your tag`);
       assert.ok(!overlap(badge(p), figure), `${p.id} covers you`);
       assert.ok(!overlap(badge(p), badge(chosen)), `${p.id} covers the chosen lounge`);
-      assert.ok(!overlap(badge(p), { ...chosen.name!, w: 130, h: 24 }), `${p.id} covers its name`);
+      assert.ok(!overlap(badge(p), { ...chosen.nameAt!, w: 130, h: 24 }), `${p.id} covers its name`);
     }
     for (const p of others)
       for (let i = 1; i < line.length; i++)
@@ -359,18 +401,18 @@ test("names give way: the chosen one moves to where there's room, the others are
   const g = project(above, f, 0, 0);
   const one = (cards: Rect[]) => place(f, { pins: [pin("chosen", 0, 0, true)] }, cards).pins[0];
   const free = one([]);
-  assert.ok(free.name && free.name.x > free.x, "beside the badge when it can");
+  assert.ok(free.nameAt && free.nameAt.x > free.x, "beside the badge when it can");
   const boxed = one([
     { x: 0, y: 0, w: f.width / 2 - 24, h: g.y },
     { x: f.width / 2 + 4, y: 0, w: f.width / 2, h: g.y },
   ]);
-  if (boxed.name) assert.ok(boxed.name.y > g.y - 1 || boxed.name.y + 24 <= boxed.y - boxed.r, "clear of what's there");
+  if (boxed.nameAt) assert.ok(boxed.nameAt.y > g.y - 1 || boxed.nameAt.y + 24 <= boxed.y - boxed.r, "clear of what's there");
   const nowhere = one([{ x: 0, y: 0, w: f.width, h: f.height }]);
-  assert.equal(nowhere.name, null);
+  assert.equal(nowhere.nameAt, null);
   assert.equal(nowhere.id, "chosen", "its pin still shows");
   const two = [pin("chosen", 0, 0, true), pin("other", 60, 30)];
-  assert.ok(place(wide, { pins: two }).pins.every((p) => p.name));
-  assert.deepEqual(place(wide, { pins: two, names: false }).pins.map((p) => Boolean(p.name)), [true, false], "only the chosen one while the others are left off");
+  assert.ok(place(wide, { pins: two }).pins.every((p) => p.nameAt));
+  assert.deepEqual(place(wide, { pins: two, nameAll: false }).pins.map((p) => Boolean(p.nameAt)), [true, false]);
 });
 
 test("a pin keeps its side while the map moves a little", () => {
@@ -378,7 +420,7 @@ test("a pin keeps its side while the map moves a little", () => {
   const pins = [pin("chosen", 0, 0, true), pin("a", 3, 2), pin("b", -3, 2)];
   const sides = [0, 1, 2, 3, 4, 5].map((k) => {
     const v = { ...above, x: k * 1.5, heading: k * 1.2 };
-    return placeMarks({ pins, you: null, line: [], names: false, last }, v, wide, new Space(wide.width, wide.height)).pins.map((p) => `${p.id}:${Math.round((p.x - p.gx) / 32)}`).join();
+    return placeMarks({ pins, you: null, way: [], nameAll: false, lastSpots: last }, v, wide, new Space(wide.width, wide.height)).pins.map((p) => `${p.id}:${Math.round((p.x - p.footX) / 32)}`).join();
   });
   assert.equal(new Set(sides).size, 1, sides.join(" | "));
 });
@@ -395,8 +437,8 @@ test("pins don't jump from side to side while the map turns", () => {
     let before = new Map<string, number>();
     let n = 0;
     for (let heading = 0; heading <= 60; heading++) {
-      const placed = placeMarks({ pins, you: null, line: [], names: false, last }, { x: 0, y: 0, dist: 5000, heading, tilt: 50 }, wide, new Space(wide.width, wide.height)).pins;
-      const sides = new Map(placed.map((p) => [p.id, Math.round((p.x - p.gx) / 32)]));
+      const placed = placeMarks({ pins, you: null, way: [], nameAll: false, lastSpots: last }, { x: 0, y: 0, dist: 5000, heading, tilt: 50 }, wide, new Space(wide.width, wide.height)).pins;
+      const sides = new Map(placed.map((p) => [p.id, Math.round((p.x - p.footX) / 32)]));
       for (const [id, side] of sides) if (before.has(id) && before.get(id) !== side) n++;
       before = sides;
     }
@@ -412,7 +454,7 @@ test("a button about a spot stays on the map, clear of the cards and other butto
   const buttons: Rect = { x: f.width - 54, y: 0, w: 54, h: 236 };
   const put = (x: number, y: number) => {
     const space = new Space(f.width, f.height);
-    for (const c of [card, buttons]) space.take(c.x, c.y, c.w, c.h, TAKEN.cover);
+    for (const c of [card, buttons]) space.take(c.x, c.y, c.w, c.h, TAKEN.panel);
     return placePopup({ x, y, depth: 100 }, size, f, space);
   };
   for (let x = 4; x < f.width - 54; x += 7)
