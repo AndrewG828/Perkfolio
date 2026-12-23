@@ -1,9 +1,11 @@
 ---
-name: verify
-description: Prove a Perkfolio change works by running tests, types, lint and build, then driving the built site in a real browser. Use after changing pages, lounge search or directions, maps, the wallet, cards or points.
+name: verify-perkfolio
+description: "Prove a Perkfolio change works by running tests, types, lint and build, then driving the built site in a real browser. Use after changing pages, lounge search or directions, maps, the wallet, cards or points."
 ---
 
 # Verify Perkfolio
+
+Run every command from the root of a checkout of `AndrewG828/Perkfolio` unless a step says otherwise.
 
 ## 1. Check
 
@@ -69,3 +71,10 @@ Google sign-in and cloud sync need real credentials and a non-production databas
 ## Report
 
 Say what ran and what it showed, and what was not run.
+
+## Keep both copies the same
+
+This skill has two identical copies. When you change one, make the same change in the other:
+
+- Claude Code: `.claude/skills/verify-perkfolio/SKILL.md` in `AndrewG828/Perkfolio`
+- Perplexity: `verify-perkfolio` at https://www.perplexity.ai/computer/skills
