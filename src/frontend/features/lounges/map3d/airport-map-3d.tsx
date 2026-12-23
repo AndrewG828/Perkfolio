@@ -63,7 +63,7 @@ const AT_THE_LOUNGE_METERS = 60;
 const ASSUMED_HEIGHT_SCALE = 1.6;
 const UNMEASURED_NAME = { w: 120, h: 22 };
 const FLIGHT_MS = 950;
-const HINT_MS = 1600;
+const PAGE_SCROLL_MS = 200;
 
 const prefersReducedMotion = () => window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 
@@ -188,11 +188,11 @@ export default function AirportMap3D(given: AirportMap3DProps) {
   const stepInFocus = useRef(false);
   const previewStep = useRef<number | null>(null);
   const movedByHand = useRef(false);
+  const pageScrolledAt = useRef(-Infinity);
   const [offerRefit, setOfferRefit] = useState(false);
   const [flat, setFlat] = useState(false);
   const [full, setFull] = useState(false);
   const [playing, setPlaying] = useState(false);
-  const [hint, setHint] = useState<string | null>(null);
   const [popup, setPopup] = useState<{ at: Pt; spots: Spot[] } | null>(null);
 
   const pins = useMemo(
@@ -378,7 +378,10 @@ export default function AirportMap3D(given: AirportMap3DProps) {
     ro.observe(el);
     const io = new IntersectionObserver(([entry]) => e.setVisible(entry.isIntersecting));
     io.observe(el);
-    const letThePageScroll = () => e.yieldToScrolling();
+    const letThePageScroll = () => {
+      pageScrolledAt.current = performance.now();
+      e.yieldToScrolling();
+    };
     window.addEventListener("scroll", letThePageScroll, { passive: true });
     return () => {
       window.removeEventListener("scroll", letThePageScroll);
@@ -437,20 +440,6 @@ export default function AirportMap3D(given: AirportMap3DProps) {
     engine.current?.invalidate();
   }, [pinKey, enginesMade, popup]);
 
-  const hintTimer = useRef(0);
-  const showHint = useCallback((text: string) => {
-    setHint(text);
-    window.clearTimeout(hintTimer.current);
-    hintTimer.current = window.setTimeout(() => setHint(null), HINT_MS);
-  }, []);
-  useEffect(
-    () => () => {
-      window.clearTimeout(hintTimer.current);
-      setHint(null);
-    },
-    [],
-  );
-
   useEffect(() => {
     const el = stage.current;
     if (!el || !enginesMade) return;
@@ -479,11 +468,11 @@ export default function AirportMap3D(given: AirportMap3DProps) {
         const atGates = spots.filter((s) => s.gate);
         setPopup({ at: place.at, spots: atGates.length ? atGates : spots });
       },
-      onHint: (kind) => showHint(kind === "touch" ? "Use two fingers to move the map" : `Click the map, or hold ${/Mac|iPhone|iPad/.test(navigator.userAgent) ? "⌘" : "Ctrl"}, to zoom by scrolling`),
+      pageIsScrolling: () => performance.now() - pageScrolledAt.current < PAGE_SCROLL_MS,
       fullScreen: () => latest.current.full,
       flat: () => latest.current.flat,
     });
-  }, [enginesMade, showHint, markMoved]);
+  }, [enginesMade, markMoved]);
 
   const nudge = (change: (v: View, f: Frame) => View, ms?: number) => {
     const e = engine.current;
@@ -590,7 +579,7 @@ export default function AirportMap3D(given: AirportMap3DProps) {
         aria-label={`${data.code} terminals in 3D${target ? `, with the way to ${target.name}` : ""}. Arrow keys move it, plus and minus zoom, Shift with the arrows turns and tilts it.`}
         tabIndex={0}
         onKeyDown={onKeyDown}
-        className={cn("group/stage absolute inset-0 isolate cursor-grab outline-none", full ? "touch-none" : "touch-pan-y")}
+        className="group/stage absolute inset-0 isolate cursor-grab touch-none outline-none"
       >
         <canvas ref={glCanvas} className="absolute inset-0 h-full w-full" aria-hidden />
         <canvas ref={textCanvas} className="pointer-events-none absolute inset-0 h-full w-full" aria-hidden />
@@ -728,12 +717,6 @@ export default function AirportMap3D(given: AirportMap3DProps) {
           <MapCredit className="text-right text-[10px] leading-tight" />
         </div>
       </div>
-
-      {hint && (
-        <div className="pointer-events-none absolute inset-0 z-20 grid place-items-center" role="status">
-          <span className="rounded-full bg-navy/85 px-4 py-2 text-center text-sm font-semibold text-white shadow-lg">{hint}</span>
-        </div>
-      )}
     </div>
   );
 }

@@ -226,7 +226,7 @@ export default function AirportMap({ data, nav, lounges, grants, closed = () => 
   const onPointerDown = (e: React.PointerEvent) => {
     if ((e.target as Element).closest("[data-pin]")) return;
     (e.currentTarget as Element).setPointerCapture(e.pointerId);
-    drag.current ??= { pointers: new Map() };
+    if (e.isPrimary || !drag.current) drag.current = { pointers: new Map() };
     drag.current.pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
     drag.current.start = view;
     const ps = [...drag.current.pointers.values()];
@@ -240,7 +240,6 @@ export default function AirportMap({ data, nav, lounges, grants, closed = () => 
     d.pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
     const ps = [...d.pointers.values()];
     if (ps.length === 2 && d.dist) {
-      // Two fingers: pinch to zoom and move together to pan (one finger scrolls the page on a phone).
       const dist = Math.hypot(ps[0].x - ps[1].x, ps[0].y - ps[1].y);
       const r = svg.current!.getBoundingClientRect();
       const dx = (ps[0].x + ps[1].x - before[0].x - before[1].x) / 2;
@@ -478,7 +477,7 @@ export default function AirportMap({ data, nav, lounges, grants, closed = () => 
         <svg
           ref={svg}
           viewBox={`${view.x} ${view.y} ${view.w} ${view.h}`}
-          className="h-full w-full touch-pan-y select-none"
+          className="h-full w-full touch-none select-none"
           role="img"
           aria-label={`Map of ${data.code} terminals${target ? ` with the way to ${target.name}` : ""}`}
           onPointerDown={onPointerDown}
@@ -597,7 +596,7 @@ export default function AirportMap({ data, nav, lounges, grants, closed = () => 
         </span>
         <span className="ml-auto">
           <span className="hidden pointer-fine:inline">Drag to move · scroll to zoom</span>
-          <span className="pointer-fine:hidden">Two fingers to move or zoom</span>
+          <span className="pointer-fine:hidden">Drag to move · pinch to zoom</span>
         </span>
         <MapCredit />
       </div>
