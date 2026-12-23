@@ -221,13 +221,13 @@ interface ZoneFit {
   isOther?: boolean;
 }
 
-function zonesFittingAll(nav: AirportNav, labels: readonly string[], rest: readonly Thing[], isLetterLeftOut: boolean): ZoneFit[] {
+function zonesFittingAll(nav: AirportNav, labels: readonly string[], rest: readonly Thing[], isLetterLeftOut: boolean, gateScore: number): ZoneFit[] {
   const letteredLabel = labels.findIndex((label) => /^[a-z]/.test(label));
   return nav.zones.flatMap((zone): ZoneFit[] => {
     const score = rest.length ? zoneScore(zone, rest) : 0;
     const gates = labels.map((label) => gatesIn(nav, zone, label, isLetterLeftOut, rest));
     if (score === null || gates.some((g) => !g.length)) return [];
-    return [{ zone, score: score + (labels.length ? GATE : 0), gates: gates[letteredLabel] ?? gates[0] ?? [] }];
+    return [{ zone, score: score + (labels.length ? gateScore : 0), gates: gates[letteredLabel] ?? gates[0] ?? [] }];
   });
 }
 
@@ -235,8 +235,10 @@ function zonesFor(nav: AirportNav, typed: readonly Thing[]): ZoneFit[] {
   if (!typed.length) return [];
   const labels = typed.flatMap((t) => (t.kind === "gate" ? [t.label] : []));
   const rest = typed.filter((t) => t.kind !== "gate");
-  const asTyped = zonesFittingAll(nav, labels, rest, false);
-  const found = asTyped.length || !labels.length ? asTyped : zonesFittingAll(nav, labels, rest, true);
+  const isNumberAlone = typed.every((t) => t.kind === "word" || (t.kind === "gate" && t.isGuess));
+  const gateScore = isNumberAlone ? GATE_BY_NUMBER_ALONE : GATE;
+  const asTyped = zonesFittingAll(nav, labels, rest, false, gateScore);
+  const found = asTyped.length || !labels.length ? asTyped : zonesFittingAll(nav, labels, rest, true, gateScore);
   const isAnotherNamedInFull = typed.every((t) => t.kind === "word") && nav.zones.some((zone) => isNamedInFull(zone, typed) && !found.some((f) => f.zone === zone));
   if (!found.length || isAnotherNamedInFull) return zonesForEachPart(nav, typed);
   const isSure = found.length > 1 || isNamedInFull(found[0].zone, typed) || !typed.every(isTooVagueAlone);

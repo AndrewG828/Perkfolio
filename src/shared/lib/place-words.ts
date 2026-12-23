@@ -82,6 +82,7 @@ const GROUP_SIZE = /\b\d+ of us\b/;
 const TIMES_AND_COUNTS = new RegExp([CLOCK_TIME, HOUR_OF_DAY, HOURS_AND_MINUTES, LENGTH_OF_TIME, COMPANIONS, GROUP_SIZE].map((r) => r.source).join("|"), "gi");
 const COUNTED = wordSet("gates people adults kids children passengers bags friends stops");
 const DOOR_ROW_OR_SEAT_NUMBER = /\b(door|exit|desk|counter|belt|carousel|claim|lane|zone|platform|station|seat|row|aisle|group|lot|flight) \d{1,4}[a-z]?\b|\b(row|aisle|group|lot|seat) [a-z]\b/g;
+const SEAT_NUMBER_THEN_LETTER = /\b(seat|row) \d{1,2} [a-k]\b(?! (?:\d|gates))/g;
 const AIRLINE_CODES = wordSet("aa ac af ai as av ay az ba br ca cm cx cz dl ei ek ey ha ib jl ke kl lh lx mu nh nk nz os oz qf qr sk sn sq sv tk tp ua va vn vs vy wn ws");
 const AIRLINE_CODES_LIKE_GATES = wordSet("b6 f9 g4");
 const SPELLED_OUT_NUMBER = `(?:${[...NUMBER_WORDS.keys()].join("|")})`;
@@ -420,6 +421,7 @@ function normalized(text: string, here: AirportVocabulary): string {
   const typed = clean(text).replace(/\bi m\b/g, "im").split(" ").filter(Boolean).flatMap(splitGluedWords);
   const respelled = typed.map((word, i) => corrected(word, typed[i + 1], here)).join(" ");
   return joinMultiWordNames(respelled.replace(GATE_IS_NUMBER, "$1 "))
+    .replace(SEAT_NUMBER_THEN_LETTER, "$1")
     .replace(DOOR_ROW_OR_SEAT_NUMBER, (_, numbered, lettered) => numbered ?? lettered)
     .replace(CHECKPOINT_NUMBER, (all, checkpoint, number) => (here.designators.has(number) ? all : checkpoint))
     .replace(ARTICLE_BEFORE_CHECKPOINT, "$1 ")

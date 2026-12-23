@@ -10,7 +10,7 @@ import { measureRoute, type MeasuredRoute } from "@/shared/lib/measured-route";
 import { build, overpassQuery } from "@/shared/lib/osm-airport";
 import type { Origin } from "@/shared/lib/wayfinding";
 
-const cache = new Map<string, Promise<AirportMapData | null>>();
+const maps = new Map<string, Promise<AirportMapData | null>>();
 const scenes = new Map<string, Promise<AirportScene | null>>();
 const localKey = (code: string) => `perkfolio:airport-map:v1:${code}`;
 
@@ -33,18 +33,30 @@ async function buildFromOsm(code: string): Promise<AirportMapData | null> {
   return data;
 }
 
-function loadMap(code: string) {
-  if (!cache.has(code)) {
-    cache.set(
-      code,
-      (PREBUILT_AIRPORT_MAPS.includes(code)
-        ? fetch(`/airport-maps/${code}.json`).then((r) => (r.ok ? (r.json() as Promise<AirportMapData>) : buildFromOsm(code)))
-        : buildFromOsm(code)
-      ).catch(() => null),
-    );
-  }
-  return cache.get(code)!;
+function loadOnce<T>(loaded: Map<string, Promise<T | null>>, code: string, load: () => Promise<T | null>): Promise<T | null> {
+  const before = loaded.get(code);
+  if (before) return before;
+  const loading = load().catch(() => null);
+  loaded.set(code, loading);
+  loading.then((result) => {
+    if (!result) loaded.delete(code);
+  });
+  return loading;
 }
+
+const fetchJson = async <T,>(url: string): Promise<T | null> => {
+  const res = await fetch(url);
+  return res.ok ? ((await res.json()) as T) : null;
+};
+
+const loadMap = (code: string) =>
+  loadOnce(maps, code, async () => {
+    const prebuilt = PREBUILT_AIRPORT_MAPS.includes(code) ? await fetchJson<AirportMapData>(`/airport-maps/${code}.json`) : null;
+    return prebuilt ?? buildFromOsm(code);
+  });
+
+const loadScene = (code: string) =>
+  loadOnce(scenes, code, async () => (PREBUILT_AIRPORT_MAPS.includes(code) ? fetchJson<AirportScene>(`/airport-scenes/${code}.json`) : null));
 
 const SLICE_MS = 12;
 const LONGEST_WAIT_MS = 60;
@@ -73,31 +85,24 @@ function whenIdle(work: (msLeft: () => number) => void): () => void {
   return () => window.clearTimeout(id);
 }
 
-function loadScene(code: string) {
-  if (!scenes.has(code))
-    scenes.set(
-      code,
-      PREBUILT_AIRPORT_MAPS.includes(code)
-        ? fetch(`/airport-scenes/${code}.json`)
-            .then((r) => (r.ok ? (r.json() as Promise<AirportScene>) : null))
-            .catch(() => null)
-        : Promise.resolve(null),
-    );
-  return scenes.get(code)!;
-}
-
 type StillLoading = undefined;
 type Unavailable = null;
 
 export interface AirportMapState {
   data: AirportMapData | Unavailable | StillLoading;
   scene: AirportScene | Unavailable | StillLoading;
+  tryAgain: () => void;
 }
 
 export function useAirportMap(code: string, nav: AirportNav | null): AirportMapState {
   const [data, setData] = useState<AirportMapState["data"]>(undefined);
   const [scene, setScene] = useState<AirportMapState["scene"]>(undefined);
   const [prepared, setPrepared] = useState<AirportMapData | null>(null);
+  const [attempt, setAttempt] = useState(1);
+  const tryAgain = () => {
+    setData(undefined);
+    setAttempt((n) => n + 1);
+  };
 
   useEffect(() => {
     if (!nav) return;
@@ -107,7 +112,14 @@ export function useAirportMap(code: string, nav: AirportNav | null): AirportMapS
     return () => {
       alive = false;
     };
-  }, [code, nav]);
+  }, [code, nav, attempt]);
+
+  const isUnavailable = data === null;
+  useEffect(() => {
+    if (!isUnavailable) return;
+    window.addEventListener("online", tryAgain);
+    return () => window.removeEventListener("online", tryAgain);
+  }, [isUnavailable]);
 
   const ready = Boolean(data && nav && (prepared === data || isMapPrepared(data, nav)));
   useEffect(() => {
@@ -123,7 +135,7 @@ export function useAirportMap(code: string, nav: AirportNav | null): AirportMapS
     return () => cancel();
   }, [data, nav]);
 
-  return { data: data === null ? null : ready ? data : undefined, scene };
+  return { data: data === null ? null : ready ? data : undefined, scene, tryAgain };
 }
 
 const routesByMap = new WeakMap<AirportMapData, Map<string, MeasuredRoute | null>>();
