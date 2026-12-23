@@ -49,7 +49,9 @@ import { placeToShare, useLocation, type Spot } from "./use-location";
 
 const LEAST_MAP_IN_SIGHT_PX = 200;
 
-const fromAndTo = (sp: URLSearchParams) => JSON.stringify([sp.get("from") ?? "", sp.get("to") ?? ""]);
+const LONGEST_PLACE = 80;
+const placeIn = (sp: URLSearchParams) => (sp.get("from") ?? "").slice(0, LONGEST_PLACE);
+const fromAndTo = (sp: URLSearchParams) => JSON.stringify([placeIn(sp), sp.get("to") ?? ""]);
 const priorityPassLast = (a: Lounge, b: Lounge) => Number(a.network === "priority-pass") - Number(b.network === "priority-pass");
 
 interface AirportViewProps {
@@ -104,7 +106,7 @@ function Visit({ code, nav, photo }: AirportViewProps) {
   const others = bigAirports.filter((a) => a.code !== code).slice(0, 12);
 
   const params = useSearchParams();
-  const [from, setFrom] = useState(() => params.get("from") ?? "");
+  const [from, setFrom] = useState(() => placeIn(params));
   const [toId, setToId] = useState(() => params.get("to") ?? "");
   const [spot, setSpot] = useState<Spot | null>(null);
   const [step, setStep] = useState<number | null>(null);
@@ -118,7 +120,7 @@ function Visit({ code, nav, photo }: AirportViewProps) {
       const hasChanged = lastAddress.current !== null && lastAddress.current !== fromAndTo(sp);
       if (!isThisPage || !hasChanged) return false;
       lastAddress.current = fromAndTo(sp);
-      setFrom(sp.get("from") ?? "");
+      setFrom(placeIn(sp));
       setToId(sp.get("to") ?? "");
       setSpot(null);
       setStep(null);

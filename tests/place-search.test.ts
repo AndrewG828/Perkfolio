@@ -629,6 +629,16 @@ test("a common word one letter from \"gate\" or a lounge's name isn't taken for 
   check("IAH", { "big crowd at the lounge": [] });
 });
 
+test("a long, repetitive text is read as fast as any other", () => {
+  for (const [start, again] of [["flight ", "to "], ["leaving ", "to "], ["flight ", "to a at "], ["parked ", "at the "], ["gate ", "1: "], ["", "before 1"]]) {
+    const text = start + again.repeat(60);
+    const startedAt = performance.now();
+    findPlaces(airportNav.JFK, text, []);
+    const ms = performance.now() - startedAt;
+    assert.ok(ms < 500, `${text.slice(0, 30)}…: ${Math.round(ms)} ms`);
+  }
+});
+
 test("a word that's only begun doesn't lead anywhere it wouldn't when finished", () => {
   for (const [code, nav] of Object.entries(airportNav)) {
     const placeOf = (text: string) => clearWinner(findPlaces(nav, text, loungesAt(code)))?.value;

@@ -87,7 +87,7 @@ const COMPANIONS = /\bwith \d+ [a-z]+/;
 const GROUP_SIZE = /\b(?:\d+|two|three|four|five|six|both|all|some|(?:a )?(?:couple|few)|rest) of us\b|\b(?:family|party|group) of \w+|\bplus \d+\b/;
 const LEAVING = "(?:(?:flight|gates?|doors?) )?(?:departs?|departing|departure|leaves?|leaving|fly|flies|flying|takes? off|takeoff|boards?|boarding|clos(?:es?|ing))";
 const HOUR_OF_FLIGHT = new RegExp(`\\b(?:(?:flight|${LEAVING})(?: is)?(?: to [a-z]+(?: [a-z]+){0,2})? at|until|till) (?:1[0-2]|[1-9])\\b(?:[:.]\\d{0,2})?(?:\\s*(?:[ap]\\.?m|o\\W?clock|ish)\\b)?`);
-const PLACE_THEN_HOUR_OF_FLIGHT = new RegExp(`(\\b(?:flight|${LEAVING})(?: (?:is|from|in|at|out of|to \\w+(?: \\w+)?))*(?: the)?(?: (?:gate|terminal|concourse|pier|satellite))? \\w{1,3}),? at (?:1[0-2]|[1-9])(?=\\W|$)`, "gi");
+const PLACE_THEN_HOUR_OF_FLIGHT = new RegExp(`(\\b(?:flight|${LEAVING})(?: (?:is|from|in|at|out of|to \\w+(?: \\w+)?)){0,4}(?: the)?(?: (?:gate|terminal|concourse|pier|satellite))? \\w{1,3}),? at (?:1[0-2]|[1-9])(?=\\W|$)`, "gi");
 const MINUTES_TO_FLIGHT = new RegExp(`\\b${LEAVING} in \\d+\\b`);
 const TIMES_AND_COUNTS = new RegExp(
   [CLOCK_TIME, HALF_TYPED_TIME, HOUR_OF_DAY, HOURS_AND_MINUTES, LENGTH_OF_TIME, LAYOVER, COMPANIONS, GROUP_SIZE, HOUR_OF_FLIGHT, MINUTES_TO_FLIGHT].map((r) => r.source).join("|"),
