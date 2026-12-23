@@ -7,7 +7,7 @@ import type { Airport, Card, Lounge } from "@/shared/data/types";
 import { loungeNetworks } from "@/shared/data/networks";
 import { loungeGuestRules } from "@/shared/data/travel/lounge-guest-rules";
 import { closedLabel, networksFor, type LoungeAccessGrant } from "@/shared/lib/lounge-access";
-import { cardsWithRules, copayText, costLabel, guestCosts, locationRuleFor } from "@/shared/lib/guest-cost";
+import { cardsWithRules, copayText, costLabel, guestCosts, locationRuleFor, noGuests } from "@/shared/lib/guest-cost";
 import { shortCardName } from "@/shared/lib/card-name";
 import { checkTerms } from "@/shared/lib/card-terms";
 import { getCard } from "@/shared/data/cards";
@@ -83,7 +83,7 @@ export function LoungeRow({
     const ownPricing = covered && (local!.fee !== undefined || local!.guestFeeUsd !== undefined || local!.freeGuests !== undefined);
     return {
       grant: a,
-      text: ownPricing ? `At U.S. lounges: ${checked.text}` : checked.text,
+      text: ownPricing ? `${local!.loungeName ? `At other ${loungeNetworks[a.via].label}s` : "At U.S. lounges"}: ${checked.text}` : checked.text,
       here: covered ? local!.notes : null,
       notes: checked.notes,
     };
@@ -240,7 +240,7 @@ export function LoungeRow({
                 ) : why === "unpublished" ? (
                   "the fee for extra guests isn't published"
                 ) : why === "over-limit" ? (
-                  "more guests than the card's terms allow"
+                  noGuests(first!) ? "this lounge doesn't take guests" : "more guests than the card's terms allow"
                 ) : why === "locked" ? (
                   "this lounge opens after a spend unlock"
                 ) : (

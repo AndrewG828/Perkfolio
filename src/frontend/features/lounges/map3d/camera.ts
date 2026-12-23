@@ -163,6 +163,25 @@ export function routeHeading(points: readonly Pt[], f: Frame): number {
   return ((best % 360) + 360) % 360;
 }
 
+/** The view of a way, or a stretch of it: under the card at the top left, or beside it when that's closer. */
+export function wayView(way: readonly (readonly [number, number, number])[], f: Frame, o: { card: { right: number; bottom: number }; flat: boolean; closest: number; heading?: number; pin?: Pt; pinHeight: number }): View {
+  const MARGIN = 34;
+  const below = (gap: number) => ({ ...f.pad, top: Math.max(f.pad.top, o.card.bottom + gap) });
+  const headingIn = (pad: Frame["pad"]) => (o.flat ? 0 : (o.heading ?? routeHeading(way.map(([x, y]): Pt => [x, y]), { ...f, pad })));
+  const fit = (pad: Frame["pad"], heading: number) => {
+    const v = fitView(way, heading, o.flat ? 0 : 54, f, MARGIN, o.closest, pad);
+    return v.dist > 1500 && !o.flat ? fitView(way, heading, 47, f, MARGIN, o.closest, pad) : v;
+  };
+  const heading = headingIn(below(32));
+  let under = fit(below(32), heading);
+  const foot = o.pin && project(under, f, ...o.pin);
+  if (foot && foot.x > 0 && foot.x < f.width && foot.y > 0 && foot.y < o.card.bottom + o.pinHeight) under = fit(below(o.pinHeight), heading);
+  const right = { ...f.pad, left: o.card.right + 12 };
+  if (f.width - right.left - right.right - 2 * MARGIN < 200) return under;
+  const beside = fit(right, headingIn(right));
+  return beside.dist < under.dist ? beside : under;
+}
+
 /** The view a share `t` (0–1) of the way from one to another, turning the short way round and zooming evenly. */
 export function mixView(a: View, b: View, t: number): View {
   return {

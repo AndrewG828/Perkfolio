@@ -46,7 +46,7 @@ interface ListProps {
   selected: LoungeWay | null;
   onPick: (l: Lounge) => void;
   step: number | null;
-  onStep: (i: number | null) => void;
+  onStep?: (i: number | null) => void;
   /** Distances and times are being worked out. */
   pending: boolean;
   /** So is which lounges are the closest: keep their places, rather than name one that may turn out not to be. */
@@ -162,8 +162,8 @@ export function WayList(props: ListProps) {
 }
 
 function Group({ group, holds, ...props }: ListProps & { group: WayGroup; /** Open unless closed by hand. */ holds: boolean }) {
-  /** Opened or closed by hand, or null to go by `holds`. */
-  const [byHand, setByHand] = useState<boolean | null>(null);
+  const chosen = props.selected?.lounge.id;
+  const [byHand, setByHand] = useState<{ open: boolean; chosen?: string } | null>(null);
   if (!group.ways.length) return null;
   const rows = (
     <ol className="divide-y divide-line">
@@ -173,14 +173,14 @@ function Group({ group, holds, ...props }: ListProps & { group: WayGroup; /** Op
     </ol>
   );
   if (!group.title) return rows;
-  const shown = byHand ?? holds;
+  const shown = byHand && (byHand.open || byHand.chosen === chosen) ? byHand.open : holds;
   return (
     <div className="border-t border-line">
       <button
         type="button"
         className="flex w-full items-center gap-2 px-4 py-3 text-left text-sm font-semibold text-ink-2 hover:text-brand"
         aria-expanded={shown}
-        onClick={() => setByHand(!shown)}
+        onClick={() => setByHand({ open: !shown, chosen })}
       >
         {group.title} <span className="font-normal text-ink-3">{group.ways.length}</span>
         <ChevronDown className={cn("ml-auto h-4 w-4 transition-transform", shown && "rotate-180")} aria-hidden />
@@ -279,7 +279,7 @@ export function WayDetails({
             );
             return (
               <li key={i} className="relative">
-                {stretchOf(steps, i) ? (
+                {onStep && stretchOf(steps, i) ? (
                   <button type="button" onClick={() => onStep(on ? null : i)} aria-pressed={on} title="Show this part on the map" className="group relative flex w-full cursor-pointer gap-3 rounded-md pt-1 pb-2 text-left">
                     {line}
                   </button>

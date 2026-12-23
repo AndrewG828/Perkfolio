@@ -37,6 +37,7 @@ export function PlacePicker({
   label,
   note,
   result,
+  notYet,
   onPick,
   locating,
 }: {
@@ -50,6 +51,7 @@ export function PlacePicker({
   /** Something to know about it: a gate that isn't on the map. */
   note: string | null;
   result: OriginResult;
+  notYet: { past: string; value: string } | null;
   onPick: (value: string) => void;
   locating: Locating;
 }) {
@@ -115,9 +117,14 @@ export function PlacePicker({
   // What it could be, one tap each: gates by their terminals when it's one gate in several.
   const could = !asking ? [] : whichSecurity ? findPlaces(nav, "before security", lounges).filter((p) => p.zone) : findPlaces(nav, value, lounges).slice(0, MOST_PLACES);
   const oneGate = could.length > 1 && could.every((p) => p.kind === "gate" && p.title === could[0].title);
-  const chips = could.length
-    ? could.map((p) => ({ value: p.value, text: oneGate || whichSecurity ? p.detail : p.kind === "gate" ? `${p.title} · ${p.detail}` : p.title }))
-    : allPlaces(nav).map((p) => ({ value: p.value, text: p.title }));
+  const chipText = (p: PlaceMatch) => {
+    if (oneGate || whichSecurity) return p.detail;
+    if (p.kind === "gate") return `${p.title} · ${p.detail}`;
+    if (p.kind !== "lounge") return p.title;
+    const gate = p.value.split(":")[1];
+    return [p.title, nav.zones.find((z) => z.id === p.zone)?.name, p.value.startsWith("@") && gate && `gate ${gate}`].filter(Boolean).join(" · ");
+  };
+  const chips = could.length ? could.map((p) => ({ ...p, text: chipText(p) })) : allPlaces(nav).map((p) => ({ ...p, text: p.title }));
   const listId = `${id}-places`;
 
   // The arrow keys can go past the end of what shows. (Not for the first one while typing: the page would jump on a phone.)
@@ -261,6 +268,14 @@ export function PlacePicker({
       <div id={`${id}-hint`} aria-live="polite">
         {locating.problem && <p className="mt-2 text-sm text-warn">{locating.problem}</p>}
         {note && text === null && <p className="mt-2 text-[13px] leading-snug text-ink-2">{note}</p>}
+        {notYet && text === null && (
+          <p className="mt-2 text-[13px] leading-snug text-ink-2">
+            Times start past {notYet.past}.{" "}
+            <button type="button" className="link cursor-pointer font-semibold" onClick={() => onPick(notYet.value)}>
+              Not through yet?
+            </button>
+          </p>
+        )}
         {asking && (
           <p className="mt-2 text-sm text-warn">
             {whichSecurity
@@ -283,10 +298,10 @@ export function PlacePicker({
         >
           {chips.map((c) => (
             <button
-              key={c.value}
+              key={`${c.kind}${c.value}${c.title}`}
               type="button"
               onClick={() => onPick(c.value)}
-              className="shrink-0 cursor-pointer rounded-full border border-line bg-white px-3 py-1.5 text-[13px] font-medium whitespace-nowrap text-ink-2 hover:border-brand hover:text-brand"
+              className="max-w-[18rem] shrink-0 cursor-pointer truncate rounded-full border border-line bg-white px-3 py-1.5 text-[13px] font-medium whitespace-nowrap text-ink-2 hover:border-brand hover:text-brand"
             >
               {c.text.replace("International", "Intl")}
             </button>

@@ -343,9 +343,8 @@ function locationHint(network: LoungeNetwork): string | null {
   const rules = loungeGuestRules.locationRules?.filter((l) => l.network === network) ?? [];
   if (rules.length === 0) return null;
   const named = rules.find((l) => l.loungeName)?.loungeName;
-  return named
-    ? `${networkLabel(network)} ${named}s have their own guest rules.`
-    : `Some ${networkLabel(network)} lounges abroad have their own guest rules or prices.`;
+  if (!named) return `Some ${networkLabel(network)} lounges abroad have their own guest rules or prices.`;
+  return `${named.startsWith(networkLabel(network)) ? `${named} locations` : `${networkLabel(network)} ${named}s`} have their own guest rules.`;
 }
 
 function OptionRow({

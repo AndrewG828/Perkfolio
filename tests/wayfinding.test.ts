@@ -170,6 +170,37 @@ test("Hong Kong: from Terminal 2, through its own security and over by train, or
   ]);
 });
 
+test("a hall where people only check in is before security: Denver's Jeppesen Terminal, Hong Kong's Terminal 2", () => {
+  for (const [code, zone, id, train] of [["DEN", "J", "centurion-den-c", /^Take the .*Concourse C/], ["HKG", "T2", "plaza-premium-hkg-gate1", /^Take the Automated People Mover/]] as const) {
+    const nav = airportNav[code];
+    const typed = resolveOrigin(nav, `@${zone}`);
+    assert.ok(typed.ok && typed.origin.kind === "landside" && typed.origin.zone === zone, code);
+    assert.deepEqual(originAt(nav, { zone, gate: null, at: [1, 2] }), { kind: "landside", zone, at: [1, 2] });
+    const steps = routeTo(nav, typed.origin, lounge(code, id))!.steps;
+    assert.equal(steps[0].kind, "security", code);
+    assert.ok(steps.some((s) => train.test(s.text)), steps.map((s) => s.text).join(" | "));
+  }
+  for (const [code, { zones }] of Object.entries(airportNav)) for (const z of zones.filter((z) => z.checkIn)) assert.ok(z.checkpoint && !z.gates?.length && !z.outside, `${code} ${z.name}`);
+});
+
+test("Frankfurt's Concourse B and Stockholm's Pier F are split at passport control, and Frankfurt's Z gates are past it", () => {
+  const side = (code: string, from: string, id: string) => {
+    const at = resolveOrigin(airportNav[code], from);
+    assert.ok(at.ok, `${code} ${from}`);
+    const r = routeTo(airportNav[code], at.origin, lounge(code, id))!;
+    return [r.otherSide?.flights ?? null, r.steps.some((s) => /passport control/i.test(s.caution ?? ""))];
+  };
+  const [past, yours] = [["non-schengen", true], [null, false]];
+  assert.deepEqual(["B5", "A13"].map((g) => side("FRA", g, "maple-leaf-fra-b")), [past, past]);
+  assert.deepEqual(side("FRA", "B43", "maple-leaf-fra-b"), yours);
+  assert.equal(side("FRA", "Z20", "maple-leaf-fra-b")[0], null, "both for flights that leave the Schengen area");
+  assert.deepEqual(["F30", "E5"].map((g) => side("ARN", g, "pp-arn-aspire-t5-f")), [past, past]);
+  assert.deepEqual(side("ARN", "F60", "pp-arn-aspire-t5-f"), yours);
+  assert.deepEqual(side("ARN", "F60", "pp-arn-aspire-t5-e"), ["schengen", true]);
+  assert.deepEqual(side("ARN", "F30", "amex-arn-t5"), yours);
+  assert.equal(side("FRA", "J5", "pp-fra-luxxlounge-t1")[0], null, "a lounge before security is on nobody's side");
+});
+
 test("Amsterdam: a lounge past passport control from you says whose flights it's for, and comes after the others", () => {
   const nav = airportNav.AMS;
   const from = (text: string) => {

@@ -389,3 +389,11 @@ export function stretchOf(steps: readonly Pick<MapStep, "span">[], i: number): [
   const [a, b] = [before ?? after, after ?? before];
   return a === undefined || b === undefined ? null : [Math.min(a, b), Math.max(a, b)];
 }
+
+/** The steps that are only a spot on the way (a security line), and where that is. */
+export function pausesOf(steps: readonly Pick<MapStep, "span">[]): { step: number; at: number }[] {
+  return steps.flatMap((s, step) => {
+    const spot = s.span ? null : stretchOf(steps, step);
+    return spot ? [{ step, at: spot[0] }] : [];
+  });
+}

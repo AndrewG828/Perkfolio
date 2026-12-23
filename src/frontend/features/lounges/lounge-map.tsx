@@ -1,7 +1,7 @@
 "use client";
 
 import dynamic from "next/dynamic";
-import { useEffect, useState } from "react";
+import { useEffect } from "react";
 import { LoaderCircle, MapPinOff } from "lucide-react";
 import type { LoungeAccessGrant } from "@/shared/lib/lounge-access";
 import type { Route } from "@/shared/lib/wayfinding";
@@ -49,6 +49,8 @@ export function LoungeMap({
   route,
   grants,
   checking,
+  flat,
+  onFlat,
   ...props
 }: Omit<AirportMap3DProps, "data" | "scene" | "onUnsupported"> & {
   map: AirportMapState;
@@ -56,8 +58,9 @@ export function LoungeMap({
   route: Route | null;
   grants: Map<string, LoungeAccessGrant[]>;
   checking: boolean;
+  flat: boolean;
+  onFlat: () => void;
 }) {
-  const [flat, setFlat] = useState(false);
   // Fetch the 3D code while the airport's map loads, not after it.
   useEffect(() => {
     load3D().catch(() => {});
@@ -82,5 +85,5 @@ export function LoungeMap({
       />
     );
   }
-  return <AirportMap3D data={map.data} scene={map.scene} onUnsupported={() => setFlat(true)} {...props} />;
+  return <AirportMap3D data={map.data} scene={map.scene} onUnsupported={onFlat} {...props} />;
 }

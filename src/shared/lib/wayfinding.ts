@@ -69,12 +69,15 @@ export type Origin =
   | { kind: "zone"; zone: string }
   | { kind: "landside"; zone?: string; at?: [number, number] };
 
-/** Whether a zone is a public building (Singapore's Jewel): you're before security in it, and start from right there. */
-export const isOutside = (nav: AirportNav, zone: string | undefined): boolean => nav.zones.some((z) => z.id === zone && z.outside);
+/** Whether being in a zone is being before security: a public building (Singapore's Jewel), or a hall where people only check in (Denver's). */
+export const isBeforeSecurity = (z: NavZone): boolean => Boolean(z.outside || z.checkIn);
 
-/** Starting from an exact spot in a zone: before security in a public building, past it elsewhere. */
+/** The same for a zone by its id. The way then sets off from in there, not from the checkpoint. */
+export const startsOutside = (nav: AirportNav, zone: string | undefined): boolean => nav.zones.some((z) => z.id === zone && isBeforeSecurity(z));
+
+/** Starting from an exact spot in a zone: before security in a public building or a check-in hall, past it elsewhere. */
 export const originAt = (nav: AirportNav, { zone, gate, at }: { zone: string; gate: ParsedGate | null; at: [number, number] }): Origin =>
-  isOutside(nav, zone) ? { kind: "landside", zone, at } : { kind: "gate", zone, gate: gate ?? undefined, at };
+  startsOutside(nav, zone) ? { kind: "landside", zone, at } : { kind: "gate", zone, gate: gate ?? undefined, at };
 
 export type StepKind = LinkMode | "security" | "exit" | "landside" | "arrive";
 
@@ -243,7 +246,7 @@ function finalWalk(l: Lounge, zone: NavZone, minutes = ZONE_WALK): RouteStep {
 }
 
 /** What you wait in line for at a checkpoint, by its name ("Terminal 3 immigration" has no security). */
-const clearedAt = (checkpoint: string): Route["clears"] => (/security/i.test(checkpoint) ? "security" : "immigration");
+export const clearedAt = (checkpoint: string): Route["clears"] => (/security/i.test(checkpoint) ? "security" : "immigration");
 
 /** What a lounge before security is before: its location says ("before security and passport control"), else its checkpoint. */
 function beforeWhat(l: Lounge, zone: NavZone): string {
@@ -257,6 +260,7 @@ export const checkpointWord = (nav: AirportNav): string =>
 
 /** Whether a lounge in zone `dest` is for flights on the other side of passport control from the origin (Route.otherSide). */
 function otherSideOf(nav: AirportNav, origin: Origin, dest: NavZone, lounge: Lounge): Route["otherSide"] {
+  if (lounge.beforeSecurity) return null;
   const yours = nav.zones.find((z) => z.id === origin.zone)?.flights;
   const flights = lounge.flights ?? dest.flights;
   return yours && flights && flights !== yours ? { flights, only: lounge.flights !== undefined } : null;
@@ -323,7 +327,7 @@ export function routeTo(nav: AirportNav, origin: Origin, lounge: Lounge): Route 
         ? `walk through the public part of ${hallOf(nav, to.id)}`
         : nav.landside.how.replace(/^(Walk|Free|Shuttle|Covered|Ride)\b/, (w) => w.toLowerCase());
     const minutes = isInHall && !nav.landside.indoors ? HALL_WALK : nav.landside.minutes;
-    const text = isInHall && isOutside(nav, from) ? `Walk over to ${to.checkpoint ?? to.name}` : `Go to ${to.name}: ${how}`;
+    const text = isInHall && nav.zones.some((z) => z.id === from && z.outside) ? `Walk over to ${to.checkpoint ?? to.name}` : `Go to ${to.name}: ${how}`;
     steps.push({ kind: "landside", text, minutes, by: landsideMode(how), indoors: isInHall || undefined });
   };
   /** The zone to go through security in for the lounge. */
@@ -492,7 +496,7 @@ export function resolveOrigin(nav: AirportNav, from: string): OriginResult {
     const [zoneId, gateText] = from.slice(1).split(":");
     const zone = nav.zones.find((z) => z.id === zoneId);
     if (!zone) return { ok: false, reason: "unknown", options: nav.zones };
-    if (zone.outside) return resolveOrigin(nav, `landside:${zone.id}`);
+    if (isBeforeSecurity(zone)) return resolveOrigin(nav, `landside:${zone.id}`);
     const gate = gateText ? (parseGate(gateText) ?? undefined) : undefined;
     return { ok: true, origin: { kind: "gate", zone: zone.id, gate }, label: gate ? `Gate ${gate.label} · ${zone.name}` : zone.name };
   }

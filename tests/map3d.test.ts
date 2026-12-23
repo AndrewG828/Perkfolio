@@ -2,13 +2,14 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { clampView, fitView, freeCenter, groundAt, metersPerPixel, mixView, project, routeHeading, turn, viewProjection, type Frame, type View } from "../src/frontend/features/lounges/map3d/camera";
+import { clampView, fitView, freeCenter, groundAt, metersPerPixel, mixView, project, routeHeading, turn, viewProjection, wayView, type Frame, type View } from "../src/frontend/features/lounges/map3d/camera";
 import { alongRoute, inRing, lengthOf, LINE_FLOATS, routeMesh, shapesOf, terminalMesh, terminalShapes, VERTEX_BYTES, type MeshData } from "../src/frontend/features/lounges/map3d/geometry";
 import { attachGestures, dragTo, turnAt, zoomAt, type GestureHost } from "../src/frontend/features/lounges/map3d/gestures";
 import { placeMarks, placePopup, Space, TAKEN, type Marks, type PinSpec } from "../src/frontend/features/lounges/map3d/overlay";
 import { shortZoneName, zoneLabels } from "../src/frontend/features/lounges/map-labels";
 import { airportNav } from "../src/shared/data/airport-nav";
-import type { AirportMapData } from "../src/shared/lib/airport-map";
+import { lounges } from "../src/shared/data/lounges";
+import { loungePoint, type AirportMapData } from "../src/shared/lib/airport-map";
 import { airfieldMesh, unflat } from "../src/frontend/features/lounges/map3d/geometry";
 import type { AirportScene } from "../src/shared/lib/airport-scene";
 
@@ -64,6 +65,30 @@ test("fitting shows every point, clear of the cards and buttons, and no further 
         assert.ok(share > 0.9, `the route fills only ${Math.round(share * 100)}% of the space`);
       }
     }
+});
+
+test("a step's stretch shows whole and close, also next to a card with a long warning", () => {
+  const desk: Frame = { ...wide, width: 984, height: 666 };
+  const stretches: [number, number, number][][] = [
+    [[0, 0, 0], [40, -210, 0], [300, -230, 0]],
+    [[0, 0, 0], [0, 520, 0]],
+    [[0, 0, 0], [-700, 60, 10], [-900, 300, 0]],
+  ];
+  for (const flat of [false, true])
+    for (const way of stretches) {
+      const small = wayView(way, desk, { card: { right: 300, bottom: 69 }, flat, closest: 240, pinHeight: 82 });
+      for (const card of [{ right: 372, bottom: 120 }, { right: 372, bottom: 186 }, { right: 372, bottom: 235 }]) {
+        const v = wayView(way, desk, { card, flat, closest: 240, pinHeight: 82 });
+        for (const p of way.map((q) => project(v, desk, ...q))) {
+          assert.ok(p.x > 0 && p.x < desk.width - desk.pad.right && p.y > 0 && p.y < desk.height - desk.pad.bottom, "on the map");
+          assert.ok(p.x > card.right || p.y > card.bottom, "clear of the card");
+        }
+        assert.ok(v.dist < small.dist * 1.3, `${Math.round(v.dist)} m away with a card ${card.bottom} px high, ${Math.round(small.dist)} m with a small one`);
+      }
+    }
+  const pin: [number, number] = [0, -300];
+  const up = wayView([[0, 0, 0], [...pin, 0]], phone, { card: { right: 304, bottom: 80 }, flat: false, closest: 240, pin, pinHeight: 82 });
+  assert.ok(project(up, phone, ...pin).y > 80 + 82, "with room for the lounge's pin under the card");
 });
 
 test("a route is turned so you're at the bottom and the lounge is above you", () => {
@@ -160,6 +185,24 @@ test("every airport's terminals make a sound mesh", () => {
   }
 });
 const ringArea = (r: readonly [number, number][]) => Math.abs(r.reduce((s, p, i) => s + p[0] * r[(i + 1) % r.length][1] - r[(i + 1) % r.length][0] * p[1], 0)) / 2;
+
+test("every parked plane stands on paved ground", () => {
+  const bare = { code: "TST", aprons: [], taxiways: [], roads: [], rail: [], water: [], bridges: [], blocks: [], attribution: "test" };
+  for (const heading of [0, 73, 251]) {
+    const m = airfieldMesh(airport([]), { ...bare, planes: [[100, -50, heading, 40]] });
+    const { area, facingUp } = flatArea(m);
+    near(area, (28 + 40 + 10) * 60, 1, "as big as the plane and room around it");
+    assert.ok(facingUp, "it faces up");
+    const h = (heading * Math.PI) / 180;
+    const f = new Float32Array(m.vertices);
+    const corner = (i: number): [number, number] => [f[i * (VERTEX_BYTES / 4)], f[i * (VERTEX_BYTES / 4) + 2]];
+    const triangles = Array.from({ length: m.indices.length / 3 }, (_, t) => [0, 1, 2].map((k) => corner(m.indices[t * 3 + k])));
+    for (const [ahead, side] of [[-1, 0], [-39, 1], [-20, 19], [-20, -19]]) {
+      const p: [number, number] = [100 + Math.sin(h) * ahead + Math.cos(h) * side, -50 - Math.cos(h) * ahead + Math.sin(h) * side];
+      assert.ok(triangles.some((t) => inRing(p, t)), `${ahead} m along and ${side} m to the side, heading ${heading}`);
+    }
+  }
+});
 
 // --- The water ----------------------------------------------------------------------------------------------------
 
@@ -333,6 +376,29 @@ test("a pin keeps its side while the map moves a little", () => {
   assert.equal(new Set(sides).size, 1, sides.join(" | "));
 });
 
+test("pins don't jump from side to side while the map turns", () => {
+  const nav = airportNav.ATL;
+  const data: AirportMapData = JSON.parse(readFileSync(join(__dirname, "..", "public", "airport-maps", "ATL.json"), "utf8"));
+  const pins = lounges.filter((l) => l.airportCode === "ATL").flatMap((l) => {
+    const at = loungePoint(data, nav, l);
+    return at ? [pin(l.id, ...at)] : [];
+  });
+  assert.ok(pins.length > 8);
+  const jumps = (last?: Map<string, number>) => {
+    let before = new Map<string, number>();
+    let n = 0;
+    for (let heading = 0; heading <= 60; heading++) {
+      const placed = placeMarks({ pins, you: null, line: [], names: false, last }, { x: 0, y: 0, dist: 5000, heading, tilt: 50 }, wide, new Space(wide.width, wide.height)).pins;
+      const sides = new Map(placed.map((p) => [p.id, Math.round((p.x - p.gx) / 32)]));
+      for (const [id, side] of sides) if (before.has(id) && before.get(id) !== side) n++;
+      before = sides;
+    }
+    return n;
+  };
+  const [free, kept] = [jumps(), jumps(new Map())];
+  assert.ok(kept < free / 2, `${kept} jumps where there'd be ${free}`);
+});
+
 test("a button about a spot stays on the map, clear of the cards and other buttons", () => {
   const f = phone;
   const size = { w: 190, h: 44 };
@@ -411,8 +477,13 @@ test("two fingers move the map even when one is on a pin", () => {
   }
   assert.ok(calls.includes("view") && !calls.some((c) => c.startsWith("hint")), calls.join());
   send("pointerup", 264, 300, { ...touch, target: p, pointerId: 1 });
-  send("pointerup", 456, 300, { ...touch, pointerId: 2 });
-  assert.ok(!calls.includes("tap"));
+  send("pointermove", 457, 301, { ...touch, pointerId: 2 });
+  send("pointermove", 470, 330, { ...touch, pointerId: 2 });
+  send("pointerup", 470, 330, { ...touch, pointerId: 2 });
+  assert.ok(!calls.includes("tap") && !calls.some((c) => c.startsWith("hint")), "lifting one finger before the other isn't moving it with one");
+  send("pointerdown", 300, 300, { ...touch, pointerId: 3 });
+  send("pointermove", 300, 340, { ...touch, pointerId: 3 });
+  assert.equal(calls.at(-1), "hint:touch", "one finger on its own still gets the hint");
 });
 
 test("a mouse button let go of outside the map ends the drag", () => {

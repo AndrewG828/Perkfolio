@@ -93,8 +93,6 @@ export interface AirportMapState {
   /** The map, once it's loaded and its zones and pins are worked out; null when it couldn't load. */
   data: AirportMapData | null | undefined;
   scene: AirportScene | null | undefined;
-  /** Loaded, but still being worked out. */
-  preparing: boolean;
 }
 
 /** Loads an airport's map and works out its walkable grid, zones and pins in idle time (once per airport). */
@@ -130,7 +128,7 @@ export function useAirportMap(code: string, nav: AirportNav | null): AirportMapS
     return () => cancel();
   }, [data, nav]);
 
-  return { data: data === null ? null : ready ? data : undefined, scene, preparing: Boolean(data && !ready) };
+  return { data: data === null ? null : ready ? data : undefined, scene };
 }
 
 const measured = new WeakMap<AirportMapData, Map<string, MeasuredRoute | null>>();
