@@ -6,7 +6,7 @@ import type { Lounge } from "@/shared/data/types";
 import type { AirportNav } from "@/shared/data/airport-nav";
 import { loungeNetworks } from "@/shared/data/networks";
 import type { LoungeAccessGrant } from "@/shared/lib/lounge-access";
-import { zoneForLounge, type Origin, type Route } from "@/shared/lib/wayfinding";
+import { isOutside, zoneForLounge, type Origin, type Route } from "@/shared/lib/wayfinding";
 import {
   bounds,
   loungePoint,
@@ -264,7 +264,7 @@ export default function AirportMap({ data, nav, lounges, grants, closed = () => 
   const gateMissing = Boolean(startGate && geo?.startAt === "zone");
   // "Gate 3" rather than a bare number; from security, where you come out (the zone's middle), not the checkpoint.
   const youLabel =
-    origin?.kind === "gate"
+    origin?.zone && (origin.kind !== "landside" || isOutside(nav, origin.zone))
       ? startGate && !gateMissing
         ? `${startGate.prefix ? "" : "Gate "}${startGate.label}`
         : zoneName(origin.zone)

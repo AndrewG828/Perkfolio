@@ -226,8 +226,8 @@ function timeSteps(data: AirportMapData, nav: AirportNav, route: Route, geo: Rou
   const ride = (s: RouteStep, lead = 0) => {
     let drawn = 0;
     const { from, length } = take((mode) => mode === s.kind && drawn++ === 0);
-    // Through the terminal's public halls (Miami), it's a walk like any other.
-    const onFoot = s.kind === "landside" && nav.landside.indoors && length > 0;
+    // Through the terminal's public halls, it's a walk like any other.
+    const onFoot = s.indoors && length > 0;
     const time = onFoot ? (lead + length) / WALK_PACE : lead / WALK_PACE + s.minutes;
     steps.push({ kind: s.kind, text: s.text, caution: s.caution, by: s.by, meters: onFoot ? lead + length : undefined, time, span: length > 0 ? spanOf(from - lead, from + length) : undefined });
   };

@@ -89,7 +89,7 @@ test("\"international\" before a terminal is the terminal's, and otherwise the a
     "Los Angeles international terminal": "LAX @B",
     "Boston international terminal": "BOS @E",
     "boston international departures": "BOS @E",
-    "Delhi international terminal": "DEL @3",
+    "Delhi international terminal": "DEL @3I",
     "Mexico City international terminal": "MEX @1N",
     "Mumbai international terminal": "BOM @2I",
     "Tokyo international terminal": "HND @3",

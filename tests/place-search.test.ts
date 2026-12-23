@@ -335,6 +335,21 @@ test("a building several places are in asks which, unless one is its main hall",
   }
 });
 
+test("a public building is before security: Singapore's Jewel, the Haneda Airport Garden", () => {
+  check("SIN", { jewel: "landside:J", "at Jewel Changi Airport": "landside:J", "Terminal 1": ["@1C", "@1D"], "Terminal 2": ["@2E", "@2F"] });
+  check("HND", { "Haneda Airport Garden": "landside:3G", "airport garden": "landside:3G", "Terminal 3": "@3" });
+  // So is being at a lounge that is.
+  check("SIN", { "changi lounge": "landside:J" });
+  check("HND", { nodoka: "landside:3G" });
+  check("JFK", { "vip one lounge": "landside:1" });
+  const jewel = allPlaces(airportNav.SIN).find((p) => p.title === "Jewel");
+  assert.deepEqual([jewel?.value, jewel?.detail], ["landside:J", "Before security"]);
+});
+
+test("a terminal with a domestic and an international side asks which, and so do gates that changed sides", () => {
+  check("DEL", { "Terminal 3": ["@3D", "@3I"], "terminal 3 domestic": "@3D", "T3 international departures": "@3I", "gate 45": "45", 20: ["@1:20", "@3I:20"], 30: ["@1:30", "@3D:30", "@3I:30"] });
+});
+
 test("a word that only describes says too little alone, unless it's a place's whole name", () => {
   check("JFK", { "main terminal": ["@4"], "great hall": [], "T4 main hall": "@4" });
   check("PDX", { "main hall": ["@C", "@B", "@D", "@E"], "south hall": "@C", "north hall": [] });
@@ -374,7 +389,10 @@ test("a lounge's name isn't a number or a gate, and a number's name is a number 
   checkLounge("DCA", /Capital One/, /^National Hall/, ["Capital One"]);
   checkLounge("DEN", /Capital One/, /^Concourse A/, ["capital one lounge concourse a", "capital one"]);
   checkLounge("DFW", /Capital One/, /^Terminal D/, ["Capital One lounge terminal D"]);
-  checkLounge("LHR", /No1/, /^Terminal 3/, ["No1 Lounge", "No. 1 lounge"]);
+  // There are two of these.
+  checkLounge("LHR", /No1/, /^Terminal 3/, ["No1 Lounge terminal 3", "T3 No. 1 lounge"]);
+  checkLounge("LHR", /No1/, /^Terminal 2/, ["No1 Lounge terminal 2"]);
+  check("LHR", { "No1 Lounge": ["@3", "@2:A18"] });
   checkLounge("ATL", /The Club/, /^Concourse F/, ["the club", "The Club ATL"]);
   assert.ok(findPlaces(airportNav.LAX, "delta one", loungesAt("LAX")).every((p) => /Delta/.test(p.title)), "not gate 1 or Terminal 1");
   check("JFK", { "terminal one": "@1", four: "@4" });
@@ -400,7 +418,7 @@ test("a lounge that isn't at the airport isn't another one there", () => {
     }
   // "Club" alone is The Club, though, and a brand that's there may have any of the common words with it.
   checkLounge("BWI", /The Club/, /^Concourse D/, ["the club", "club bwi", "club lounge"]);
-  checkLounge("CUN", /Mera/, /^Terminal 3/, ["mera business lounge"]);
+  checkLounge("CUN", /Mera/, /^Terminal 3/, ["mera business lounge terminal 3"]);
   checkLounge("LGA", /Delta/, /^Terminal C/, ["delta terminal", "skyclub"]);
 });
 
@@ -416,7 +434,7 @@ test("words nobody needs don't sink a place that's clear", () => {
 });
 
 test("what can't be placed asks, or says so, instead of guessing", () => {
-  check("MEL", { domestic: ["@1", "@2", "@3", "@4"] });
+  check("MEL", { domestic: ["@1", "@3", "@4"] });
   check("JFK", { "terminal 7": [], "terminal 7 gate 12": ["12"], "T4 or T8": ["@4", "@4A", "@4B", "@8"], "centurion lounge terminal 1": ["@1"], "connecting from b30 to a5": ["B30", "A5"] });
   check("JFK", { gate: [], lounge: [], "food court": [], "starbucks terminal": [] });
   check("LAX", { "TBIT or terminal 4": ["@B", "@4"] });

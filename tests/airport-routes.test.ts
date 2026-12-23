@@ -6,7 +6,7 @@ import { airportNav, type AirportNav } from "../src/shared/data/airport-nav";
 import { gatesNamed } from "../src/shared/lib/gate-refs";
 import { gateOf, loungesAt } from "../src/shared/lib/lounge-access";
 import { measureRoute, rankMeasured, type MeasuredRoute } from "../src/shared/lib/measured-route";
-import { linkKey, outOfTheWay, parseGate, routeTo, WALK_PACE, zoneForLounge, zonesForGate, type Origin, type ParsedGate } from "../src/shared/lib/wayfinding";
+import { linkKey, outOfTheWay, parseGate, routeTo, sharesHall, WALK_PACE, zoneForLounge, zonesForGate, type Origin, type ParsedGate } from "../src/shared/lib/wayfinding";
 import { cellAt, cellCenter, isWalkable, rasterize, terminalHoles, terminalRings, walkGrid, type Pt, type WalkGrid } from "../src/shared/lib/walkable";
 import { gateNodes, gatePoint, gatesOnWay, isInZone, loungePoint, originGeometry, placeAt, prepareMapStep, routeGeometry, trainStations, zoneAt, zoneMarkers, type AirportMapData } from "../src/shared/lib/airport-map";
 
@@ -356,6 +356,9 @@ for (const code of maps) {
         const geo = routeGeometry(data, nav, origin, route, l);
         slowest = Math.max(slowest, performance.now() - t0);
         const where = `${name} → ${l.id}`;
+        // Where the route goes outside security, and whether that's a walk through a hall the two places share.
+        const out = route.zones.findIndex((z, i) => i + 1 < route.zones.length && !route.links.includes(linkKey(z, route.zones[i + 1])));
+        const isInHall = out >= 0 && sharesHall(nav, route.zones[out], route.zones[out + 1]);
         for (const p of [geo.start, geo.end]) assert.ok(p && isWalkable(g, p), `${where}: end point ${p} is outside`);
         // The start is in the zone you said (at your gate, or its middle when the gate isn't on the map).
         if (origin.kind === "gate") assert.ok(isInZone(data, nav, geo.start!, origin.zone), `${where}: starts in ${zoneAt(data, nav, geo.start!)} at ${geo.start}`);
@@ -366,7 +369,7 @@ for (const code of maps) {
           if (s.mode === "train") {
             // Trains stop only at stations (a zone's middle, or one of its stations).
             for (const p of s.pts) assert.ok(stations.some((q) => dist(p, q) < 1), `${where}: the train stops at ${p.map(Math.round)}, not a station`);
-          } else if (s.mode === "landside" && nav.landside.indoors) {
+          } else if (s.mode === "landside" && isInHall) {
             // A walk through the terminal's public halls stays inside it, as a clean polyline.
             for (let k = 1; k < s.pts.length; k++) for (const p of along(s.pts[k - 1], s.pts[k])) assert.ok(isWalkable(g, p), `${where}: the walk outside security leaves the buildings at ${p.map(Math.round)}`);
             assert.ok(length(s.pts) >= 20, `${where}: the walk outside security is ${Math.round(length(s.pts))} m long`);

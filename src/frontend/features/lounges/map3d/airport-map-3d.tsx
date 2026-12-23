@@ -11,7 +11,7 @@ import { cn } from "@/shared/lib/format";
 import { gateText } from "@/shared/lib/gate-refs";
 import { gateOf } from "@/shared/lib/lounge-directory";
 import { stretchOf } from "@/shared/lib/measured-route";
-import { zoneForLounge, type Origin } from "@/shared/lib/wayfinding";
+import { isOutside, zoneForLounge, type Origin } from "@/shared/lib/wayfinding";
 import type { LoungeWay } from "../lounge-ways";
 import { MapCredit } from "../map-credit";
 import { shortLoungeName, zoneLabels } from "../map-labels";
@@ -63,9 +63,9 @@ const zoneName = (nav: AirportNav, id: string) => zoneLabels(nav.zones).get(id) 
 
 /** What to call where you are on the map. */
 function youLabel(nav: AirportNav, origin: Origin | null, geo: RouteGeometry | null, here: boolean, clears: LoungeWay["clears"]): string {
-  // Nothing to wait in line for from there: the lounge is before security too.
-  if (!origin || origin.kind === "landside") return clears ? `After ${clears}` : "Before security";
   if (here) return "You are here";
+  // Before security, the way starts past the checkpoint; with nothing to wait in line for there, the lounge is before it too.
+  if (!origin?.zone || (origin.kind === "landside" && !isOutside(nav, origin.zone))) return clears ? `After ${clears}` : "Before security";
   const gate = origin.kind === "gate" && geo?.startAt !== "zone" ? origin.gate : undefined;
   if (gate) return `You · Gate ${gate.label}`;
   return geo?.startAt === "spot" ? "You are here" : `You · ${zoneName(nav, origin.zone)}`;

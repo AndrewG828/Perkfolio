@@ -44,6 +44,9 @@ export const MAP_FIXES: Record<
   DEL: { add: { w35261858: "Terminal 2" } },
   // Where Terminal 2's passengers check in since May 2026: no gates of its own yet.
   HKG: { add: { w1204348925: "Terminal 2" } },
+  // Public buildings joined to a terminal, each with a lounge in it.
+  HND: { add: { w819644297: "Haneda Airport Garden" } },
+  SIN: { add: { w744520551: "Jewel" } },
   // A bus station.
   MEX: { drop: ["Terminal ADO"] },
   // Not in the directions: it's a one-way bus ride after security (torontopearson.com, "Infield Concourse"), and which
