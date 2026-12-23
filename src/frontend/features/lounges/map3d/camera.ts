@@ -1,80 +1,100 @@
-export type Pt = [number, number];
+export type Meters = number;
+export type Pixels = number;
+export type Degrees = number;
+
+export type Pt = [east: Meters, south: Meters];
 export type Mat4 = Float32Array;
 
 export interface View {
-  x: number;
-  y: number;
-  dist: number;
-  heading: number;
-  tilt: number;
+  x: Meters;
+  y: Meters;
+  dist: Meters;
+  heading: Degrees;
+  tilt: Degrees;
 }
 
 export interface Frame {
-  width: number;
-  height: number;
-  pad: { top: number; right: number; bottom: number; left: number };
+  width: Pixels;
+  height: Pixels;
+  pad: { top: Pixels; right: Pixels; bottom: Pixels; left: Pixels };
 }
 
-export const FOV = 32;
-export const MAX_TILT = 66;
-export const MIN_DIST = 90;
-export const MAX_DIST = 14_000;
+const FOV: Degrees = 32;
+const MAX_TILT: Degrees = 66;
+const MIN_DIST: Meters = 90;
+export const MAX_DIST: Meters = 14_000;
 
-const rad = (deg: number) => (deg * Math.PI) / 180;
+export const rad = (degrees: Degrees) => (degrees * Math.PI) / 180;
+export const deg = (radians: number): Degrees => (radians * 180) / Math.PI;
 
-export const focal = (f: Frame) => f.height / 2 / Math.tan(rad(FOV) / 2);
+export const lerp = (a: number, b: number, t: number) => a + (b - a) * t;
 
-export const metersPerPixel = (v: View, f: Frame) => v.dist / focal(f);
+const focalLength = (f: Frame): Pixels => f.height / 2 / Math.tan(rad(FOV) / 2);
 
-export const freeCenter = (f: Frame): Pt => [(f.pad.left + f.width - f.pad.right) / 2, (f.pad.top + f.height - f.pad.bottom) / 2];
+export const metersPerPixel = (v: View, f: Frame) => v.dist / focalLength(f);
+
+export const freeCenter = (f: Frame): [x: Pixels, y: Pixels] => [(f.pad.left + f.width - f.pad.right) / 2, (f.pad.top + f.height - f.pad.bottom) / 2];
+
+export const directionOf = (heading: Degrees): Pt => [Math.sin(rad(heading)), -Math.cos(rad(heading))];
 
 interface Basis {
   right: Pt;
   ahead: Pt;
-  sin: number;
-  cos: number;
+  sinTilt: number;
+  cosTilt: number;
 }
 
 function basis(v: View): Basis {
   const h = rad(v.heading);
   const t = rad(v.tilt);
-  return { right: [Math.cos(h), Math.sin(h)], ahead: [Math.sin(h), -Math.cos(h)], sin: Math.sin(t), cos: Math.cos(t) };
+  return { right: [Math.cos(h), Math.sin(h)], ahead: directionOf(v.heading), sinTilt: Math.sin(t), cosTilt: Math.cos(t) };
 }
 
-export function project(v: View, f: Frame, x: number, y: number, up = 0): { x: number; y: number; depth: number } {
+export function project(v: View, f: Frame, x: Meters, y: Meters, up: Meters = 0): { x: Pixels; y: Pixels; depth: Meters } {
   const b = basis(v);
   const [dx, dy] = [x - v.x, y - v.y];
   const r = dx * b.right[0] + dy * b.right[1];
   const a = dx * b.ahead[0] + dy * b.ahead[1];
-  const depth = v.dist + a * b.sin - up * b.cos;
+  const depth = v.dist + a * b.sinTilt - up * b.cosTilt;
   const [cx, cy] = freeCenter(f);
-  const k = focal(f) / Math.max(depth, 1e-3);
-  return { x: cx + r * k, y: cy - (a * b.cos + up * b.sin) * k, depth };
+  const pixelsPerMeter = focalLength(f) / Math.max(depth, 1e-3);
+  return { x: cx + r * pixelsPerMeter, y: cy - (a * b.cosTilt + up * b.sinTilt) * pixelsPerMeter, depth };
 }
 
-export function groundAt(v: View, f: Frame, px: number, py: number): Pt | null {
+export function groundAt(v: View, f: Frame, px: Pixels, py: Pixels): Pt | null {
   const b = basis(v);
   const [cx, cy] = freeCenter(f);
-  const F = focal(f);
-  const sx = (px - cx) / F;
-  const sy = (cy - py) / F;
-  const den = b.cos - sy * b.sin;
-  if (den < 1e-3) return null;
-  const a = (sy * v.dist) / den;
-  const r = sx * (v.dist + a * b.sin);
+  const F = focalLength(f);
+  const slopeRight = (px - cx) / F;
+  const slopeUp = (cy - py) / F;
+  const descent = b.cosTilt - slopeUp * b.sinTilt;
+  const aboveHorizon = descent < 1e-3;
+  if (aboveHorizon) return null;
+  const a = (slopeUp * v.dist) / descent;
+  const r = slopeRight * (v.dist + a * b.sinTilt);
   return [v.x + r * b.right[0] + a * b.ahead[0], v.y + r * b.right[1] + a * b.ahead[1]];
 }
 
-export const turn = (a: number, b: number) => ((((b - a) % 360) + 540) % 360) - 180;
+const within360 = (degrees: Degrees): Degrees => ((degrees % 360) + 360) % 360;
+
+export const shortestTurn = (from: Degrees, to: Degrees): Degrees => ((((to - from) % 360) + 540) % 360) - 180;
 
 export const clampView = (v: View): View => ({
   ...v,
   dist: Math.min(MAX_DIST, Math.max(MIN_DIST, v.dist)),
   tilt: Math.min(MAX_TILT, Math.max(0, v.tilt)),
-  heading: ((v.heading % 360) + 360) % 360,
+  heading: within360(v.heading),
 });
 
-export function fitView(points: readonly (readonly [number, number, number?])[], heading: number, tilt: number, f: Frame, margin = 36, minDist = MIN_DIST, pad = f.pad): View {
+export function fitView(
+  points: readonly (readonly [x: Meters, y: Meters, up?: Meters])[],
+  heading: Degrees,
+  tilt: Degrees,
+  f: Frame,
+  margin: Pixels = 36,
+  minDist: Meters = MIN_DIST,
+  keepClear = f.pad,
+): View {
   if (!points.length) return { x: 0, y: 0, dist: 2000, heading, tilt };
   const xs = points.map((p) => p[0]);
   const ys = points.map((p) => p[1]);
@@ -85,9 +105,9 @@ export function fitView(points: readonly (readonly [number, number, number?])[],
     heading,
     tilt,
   };
-  const w = Math.max(60, f.width - pad.left - pad.right - 2 * margin);
-  const h = Math.max(60, f.height - pad.top - pad.bottom - 2 * margin);
-  const [cx, cy] = freeCenter({ ...f, pad });
+  const w = Math.max(60, f.width - keepClear.left - keepClear.right - 2 * margin);
+  const h = Math.max(60, f.height - keepClear.top - keepClear.bottom - 2 * margin);
+  const [cx, cy] = freeCenter({ ...f, pad: keepClear });
   const b = basis(v);
   for (let i = 0; i < 40; i++) {
     let [x0, y0, x1, y1] = [Infinity, Infinity, -Infinity, -Infinity];
@@ -105,84 +125,90 @@ export function fitView(points: readonly (readonly [number, number, number?])[],
       continue;
     }
     const scale = Math.max((x1 - x0) / w, (y1 - y0) / h);
-    const k = v.dist / focal(f);
-    const dx = ((x0 + x1) / 2 - cx) * k;
-    const dy = ((cy - (y0 + y1) / 2) * k) / Math.max(0.35, b.cos);
-    const next = Math.max(minDist, v.dist * (0.25 + 0.75 * scale));
-    const moved = Math.abs(dx) + Math.abs(dy) + Math.abs(next - v.dist);
-    v = { ...v, x: v.x + 0.9 * (dx * b.right[0] + dy * b.ahead[0]), y: v.y + 0.9 * (dx * b.right[1] + dy * b.ahead[1]), dist: next };
-    if (moved < 0.2) break;
+    const mpp = metersPerPixel(v, f);
+    const offRight = ((x0 + x1) / 2 - cx) * mpp;
+    const offAhead = ((cy - (y0 + y1) / 2) * mpp) / b.cosTilt;
+    const dist = Math.max(minDist, v.dist * (0.25 + 0.75 * scale));
+    const change = Math.abs(offRight) + Math.abs(offAhead) + Math.abs(dist - v.dist);
+    v = { ...v, x: v.x + 0.9 * (offRight * b.right[0] + offAhead * b.ahead[0]), y: v.y + 0.9 * (offRight * b.right[1] + offAhead * b.ahead[1]), dist };
+    if (change < 0.2) break;
   }
   return clampView(v);
 }
 
-export function routeHeading(points: readonly Pt[], f: Frame): number {
+export function routeHeading(points: readonly Pt[], f: Frame): Degrees {
   if (points.length < 2) return 0;
-  const [a, b] = [points[0], points[points.length - 1]];
-  let [dx, dy] = [b[0] - a[0], b[1] - a[1]];
-  if (Math.hypot(dx, dy) < 25) {
-    const far = points.reduce((m, p) => (Math.hypot(p[0] - a[0], p[1] - a[1]) > Math.hypot(m[0] - a[0], m[1] - a[1]) ? p : m), a);
-    [dx, dy] = [far[0] - a[0], far[1] - a[1]];
-  }
+  const start = points[0];
+  const fromStart = (p: Pt) => Math.hypot(p[0] - start[0], p[1] - start[1]);
+  const end = points[points.length - 1];
+  const isLoop = fromStart(end) < 25;
+  const goal = isLoop ? points.reduce((m, p) => (fromStart(p) > fromStart(m) ? p : m), start) : end;
+  const [dx, dy] = [goal[0] - start[0], goal[1] - start[1]];
   if (!dx && !dy) return 0;
-  const bearing = (Math.atan2(dx, -dy) * 180) / Math.PI;
+  const bearing = deg(Math.atan2(dx, -dy));
   const aspect = (f.width - f.pad.left - f.pad.right) / Math.max(1, f.height - f.pad.top - f.pad.bottom);
   const lean = Math.max(0, Math.min(58, (aspect - 0.8) * 62));
-  const options = [bearing - lean, bearing + lean];
-  const best = options.reduce((m, h) => (Math.abs(turn(0, h)) < Math.abs(turn(0, m)) ? h : m));
-  return ((best % 360) + 360) % 360;
+  const closestToNorth = [bearing - lean, bearing + lean].reduce((m, h) => (Math.abs(shortestTurn(0, h)) < Math.abs(shortestTurn(0, m)) ? h : m));
+  return within360(closestToNorth);
 }
 
-export function wayView(way: readonly (readonly [number, number, number])[], f: Frame, o: { card: { right: number; bottom: number }; flat: boolean; closest: number; heading?: number; pin?: Pt; pinHeight: number }): View {
-  const MARGIN = 34;
-  const below = (gap: number) => ({ ...f.pad, top: Math.max(f.pad.top, o.card.bottom + gap) });
+export function wayView(
+  way: readonly (readonly [x: Meters, y: Meters, up: Meters])[],
+  f: Frame,
+  o: { card: { right: Pixels; bottom: Pixels }; flat: boolean; closest: Meters; heading?: Degrees; pin?: Pt; pinHeight: Pixels },
+): View {
+  const margin: Pixels = 34;
+  const belowCard = (gap: Pixels) => ({ ...f.pad, top: Math.max(f.pad.top, o.card.bottom + gap) });
+  const besideCard = { ...f.pad, left: o.card.right + 12 };
   const headingIn = (pad: Frame["pad"]) => (o.flat ? 0 : (o.heading ?? routeHeading(way.map(([x, y]): Pt => [x, y]), { ...f, pad })));
-  const fit = (pad: Frame["pad"], heading: number) => {
-    const v = fitView(way, heading, o.flat ? 0 : 54, f, MARGIN, o.closest, pad);
-    return v.dist > 1500 && !o.flat ? fitView(way, heading, 47, f, MARGIN, o.closest, pad) : v;
+  const fit = (pad: Frame["pad"], heading: Degrees) => {
+    const v = fitView(way, heading, o.flat ? 0 : 54, f, margin, o.closest, pad);
+    const far = v.dist > 1500;
+    return far && !o.flat ? fitView(way, heading, 47, f, margin, o.closest, pad) : v;
   };
-  const heading = headingIn(below(32));
-  let under = fit(below(32), heading);
-  const foot = o.pin && project(under, f, ...o.pin);
-  if (foot && foot.x > 0 && foot.x < f.width && foot.y > 0 && foot.y < o.card.bottom + o.pinHeight) under = fit(below(o.pinHeight), heading);
-  const right = { ...f.pad, left: o.card.right + 12 };
-  if (f.width - right.left - right.right - 2 * MARGIN < 200) return under;
-  const beside = fit(right, headingIn(right));
-  return beside.dist < under.dist ? beside : under;
+  const heading = headingIn(belowCard(32));
+  let below = fit(belowCard(32), heading);
+  const foot = o.pin && project(below, f, ...o.pin);
+  const cardHidesPin = foot && foot.x > 0 && foot.x < f.width && foot.y > 0 && foot.y < o.card.bottom + o.pinHeight;
+  if (cardHidesPin) below = fit(belowCard(o.pinHeight), heading);
+  const widthBeside = f.width - besideCard.left - besideCard.right - 2 * margin;
+  if (widthBeside < 200) return below;
+  const beside = fit(besideCard, headingIn(besideCard));
+  return beside.dist < below.dist ? beside : below;
 }
 
 export function mixView(a: View, b: View, t: number): View {
   return {
-    x: a.x + (b.x - a.x) * t,
-    y: a.y + (b.y - a.y) * t,
-    dist: Math.exp(Math.log(a.dist) + (Math.log(b.dist) - Math.log(a.dist)) * t),
-    heading: a.heading + turn(a.heading, b.heading) * t,
-    tilt: a.tilt + (b.tilt - a.tilt) * t,
+    x: lerp(a.x, b.x, t),
+    y: lerp(a.y, b.y, t),
+    dist: Math.exp(lerp(Math.log(a.dist), Math.log(b.dist), t)),
+    heading: a.heading + shortestTurn(a.heading, b.heading) * t,
+    tilt: lerp(a.tilt, b.tilt, t),
   };
 }
 
-export function eye(v: View): [number, number, number] {
+function eye(v: View): [east: Meters, up: Meters, south: Meters] {
   const b = basis(v);
-  return [v.x - b.ahead[0] * v.dist * b.sin, v.dist * b.cos, v.y - b.ahead[1] * v.dist * b.sin];
+  return [v.x - b.ahead[0] * v.dist * b.sinTilt, v.dist * b.cosTilt, v.y - b.ahead[1] * v.dist * b.sinTilt];
 }
 
 export function viewProjection(v: View, f: Frame): Mat4 {
   const b = basis(v);
   const [ex, ey, ez] = eye(v);
-  const rx = [b.right[0], 0, b.right[1]];
-  const ux = [b.ahead[0] * b.cos, b.sin, b.ahead[1] * b.cos];
-  const bx = [-b.ahead[0] * b.sin, b.cos, -b.ahead[1] * b.sin];
-  const dot = (a: number[]) => a[0] * ex + a[1] * ey + a[2] * ez;
+  const right = [b.right[0], 0, b.right[1]];
+  const up = [b.ahead[0] * b.cosTilt, b.sinTilt, b.ahead[1] * b.cosTilt];
+  const back = [-b.ahead[0] * b.sinTilt, b.cosTilt, -b.ahead[1] * b.sinTilt];
+  const eyeAlong = (axis: number[]) => axis[0] * ex + axis[1] * ey + axis[2] * ez;
   const near = Math.max(1, v.dist * 0.08);
   const far = v.dist * 12 + 200;
-  const F = focal(f);
-  const px = (2 * F) / f.width;
-  const py = (2 * F) / f.height;
+  const F = focalLength(f);
+  const scaleX = (2 * F) / f.width;
+  const scaleY = (2 * F) / f.height;
   const [cx, cy] = freeCenter(f);
-  const ox = (2 * cx) / f.width - 1;
-  const oy = 1 - (2 * cy) / f.height;
-  const zz = (far + near) / (near - far);
-  const zw = (2 * far * near) / (near - far);
+  const shiftX = (2 * cx) / f.width - 1;
+  const shiftY = 1 - (2 * cy) / f.height;
+  const depthScale = (far + near) / (near - far);
+  const depthShift = (2 * far * near) / (near - far);
   const m = new Float32Array(16);
   const row = (i: number, x: number, y: number, z: number, w: number) => {
     m[i] = x;
@@ -190,9 +216,19 @@ export function viewProjection(v: View, f: Frame): Mat4 {
     m[8 + i] = z;
     m[12 + i] = w;
   };
-  row(0, px * rx[0] - ox * bx[0], px * rx[1] - ox * bx[1], px * rx[2] - ox * bx[2], -px * dot(rx) + ox * dot(bx));
-  row(1, py * ux[0] - oy * bx[0], py * ux[1] - oy * bx[1], py * ux[2] - oy * bx[2], -py * dot(ux) + oy * dot(bx));
-  row(2, zz * bx[0], zz * bx[1], zz * bx[2], -zz * dot(bx) + zw);
-  row(3, -bx[0], -bx[1], -bx[2], dot(bx));
+  const screenRow = (i: number, axis: number[], scale: number, shift: number) => {
+    const [x, y, z] = axis.map((a, k) => scale * a - shift * back[k]);
+    row(i, x, y, z, -scale * eyeAlong(axis) + shift * eyeAlong(back));
+  };
+  screenRow(0, right, scaleX, shiftX);
+  screenRow(1, up, scaleY, shiftY);
+  row(2, depthScale * back[0], depthScale * back[1], depthScale * back[2], -depthScale * eyeAlong(back) + depthShift);
+  row(3, -back[0], -back[1], -back[2], eyeAlong(back));
+  return m;
+}
+
+export function raised(vp: Mat4, up: Meters): Mat4 {
+  const m = new Float32Array(vp);
+  for (let i = 0; i < 4; i++) m[12 + i] += m[4 + i] * up;
   return m;
 }

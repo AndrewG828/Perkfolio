@@ -127,7 +127,7 @@ export default function AirportMap3D(given: AirportMap3DProps) {
     const canvas = textCanvas.current;
     const ctx = canvas?.getContext("2d");
     if (!e || !canvas || !ctx || !stage.current) return;
-    const { view, lift } = info;
+    const { view, heightScale: lift } = info;
     const f = info.frame;
     const space = new Space(f.width, f.height);
     const edge = stage.current.getBoundingClientRect();
@@ -213,7 +213,7 @@ export default function AirportMap3D(given: AirportMap3DProps) {
     }
     if (info.walkAt !== null && qSteps.length && q.step === walkStep.current) {
       const share = info.walkAt / Math.max(1, e.routeLength);
-      const i = info.pause !== null ? pausesOf(qSteps)[info.pause].step : qSteps.findIndex((s) => s.span && share <= s.span[1] + 1e-4 && share >= s.span[0] - 1e-4);
+      const i = info.pauseIndex !== null ? pausesOf(qSteps)[info.pauseIndex].step : qSteps.findIndex((s) => s.span && share <= s.span[1] + 1e-4 && share >= s.span[0] - 1e-4);
       if (i >= 0 && i !== q.step) {
         walkStep.current = i;
         q.onStep(i);
@@ -279,7 +279,7 @@ export default function AirportMap3D(given: AirportMap3DProps) {
     hadStep.current = false;
     setReady((n) => n + 1);
     return () => {
-      e.stopWalk("taken");
+      e.stopWalk("cameraTaken");
       setMenu(null);
       setFull(false);
       engine.current = null;
@@ -350,7 +350,7 @@ export default function AirportMap3D(given: AirportMap3DProps) {
     let was = hadStep.current;
     if (e.walking) {
       if (q.step === walkStep.current) return;
-      e.stopWalk("taken");
+      e.stopWalk("cameraTaken");
       was = true;
     }
     const span = q.step === null ? null : stretchOf(all, q.step);
@@ -401,7 +401,7 @@ export default function AirportMap3D(given: AirportMap3DProps) {
         setMenu({ spot: { ...place, source: "map" }, title: place.gate ? `Gate ${place.gate.label}` : zoneName(q.nav, place.zone) });
       },
       onHint: (kind) => say(kind === "touch" ? "Use two fingers to move the map" : `Click the map, or hold ${/Mac|iPhone|iPad/.test(navigator.userAgent) ? "⌘" : "Ctrl"}, to zoom by scrolling`),
-      full: () => live.current.full,
+      fullScreen: () => live.current.full,
       flat: () => live.current.flat,
     });
   }, [ready, say, wander]);
