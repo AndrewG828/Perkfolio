@@ -233,6 +233,7 @@ export function placeMarks(m: Marks, view: View, frame: Frame, space: Space): { 
   });
   const selected = inView.filter(({ p }) => p.selected).map(({ p, foot }) => placeSelected(p, foot));
   const yourTag = you && m.you?.tagSize ? placeYourTag(you, m.you.tagSize) : null;
+  for (const { footX, footY } of selected) space.take(footX - PIN_R, footY - stem - 2 * PIN_R_SELECTED, 2 * PIN_R, stem + 2 * PIN_R_SELECTED);
   const others = inView.flatMap(({ p, foot }) => {
     const at = p.selected ? null : leastCovering(p.id, foot, PIN_R);
     return at ? [{ pin: put(p, foot, PIN_R, at, null), nameSize: p.nameSize }] : [];

@@ -13,7 +13,7 @@ import { airportNav } from "../src/shared/data/airport-nav";
 import { lounges } from "../src/shared/data/lounges";
 import { loungePoint, type AirportMapData } from "../src/shared/lib/airport-map";
 import { unflat, type AirportScene } from "../src/shared/lib/airport-scene";
-import { areaOf, isInRing } from "../src/shared/lib/map-geometry";
+import { areaOf, isInRing, type Pt } from "../src/shared/lib/map-geometry";
 
 const wide: Frame = { width: 820, height: 600, pad: { top: 92, right: 58, bottom: 58, left: 22 } };
 const phone: Frame = { width: 358, height: 420, pad: { top: 92, right: 50, bottom: 58, left: 12 } };
@@ -115,6 +115,30 @@ test("a step's stretch shows whole and close, also next to a card with a long wa
   const pin: [number, number] = [0, -300];
   const up = wayView([[0, 0, 0], [...pin, 0]], phone, { card: { right: 304, bottom: 80 }, flat: false, closest: 240, pin, pinHeight: 82 });
   assert.ok(project(up, phone, ...pin).y > 80 + 82, "with room for the lounge's pin under the card");
+});
+
+test("the lounge's pin stands under the step card, however tall the card and small the map", () => {
+  const lastSteps: { way: Pt[]; lounge: Pt; heading?: number }[] = [
+    { way: [[0, 0], [30, -40]], lounge: [30, -40] },
+    { way: [[0, 0], [0, -300]], lounge: [0, -300] },
+    { way: [[0, 0], [-260, -20]], lounge: [-260, -20] },
+    { way: [[0, 0], [0, -200]], lounge: [45, -200] },
+    { way: [[0, 0], [0, -200]], lounge: [0, -150] },
+    { way: [[0, 0], [0, -120], [20, -120], [20, -6]], lounge: [20, -6] },
+    { way: [[0, 0], [4, -3]], lounge: [40, -40], heading: 140 },
+  ];
+  for (const width of [288, 343, 358])
+    for (const height of [330, 370, 420])
+      for (const bottom of [69, 120, 186, 235, 262])
+        for (const flat of [false, true])
+          for (const { way, lounge, heading } of lastSteps) {
+            const f: Frame = { width, height, pad: phone.pad };
+            const v = wayView(way.map(([x, y]) => [x, y, 0]), f, { card: { right: width - 54, bottom }, flat, closest: 240, heading, pin: lounge, pinHeight: 82 });
+            const { x, y } = project(v, f, ...lounge);
+            const why = `${width}x${height}${flat ? ", flat" : ""}, card ${bottom} px high, to ${lounge}: ${Math.round(x)},${Math.round(y)}`;
+            assert.ok(x > 0 && x < width - phone.pad.right && y <= height - 11, `on the map: ${why}`);
+            assert.ok(y >= Math.min(bottom + 82, height - 12) - 1, `under the card: ${why}`);
+          }
 });
 
 test("a route is turned so you're at the bottom and the lounge is above you", () => {
@@ -391,11 +415,13 @@ test("the chosen lounge, you and the way come first, and the other pins make roo
     assert.ok(chosen.nameAt, "the chosen lounge has its name");
     assert.ok(you, "you have your tag");
     const figure = { x: line[0].x - 10, y: line[0].y - 38, w: 20, h: 44 };
+    const light = { x: chosen.footX - 13, y: chosen.y, w: 26, h: chosen.footY - chosen.y };
     const others = pins.filter((p) => p !== chosen);
     for (const p of others) {
       assert.ok(!overlap(badge(p), you!), `${p.id} covers your tag`);
       assert.ok(!overlap(badge(p), figure), `${p.id} covers you`);
       assert.ok(!overlap(badge(p), badge(chosen)), `${p.id} covers the chosen lounge`);
+      assert.ok(!overlap(badge(p), light), `${p.id} stands in the chosen lounge's light`);
       assert.ok(!overlap(badge(p), { ...chosen.nameAt!, w: 130, h: 24 }), `${p.id} covers its name`);
     }
     for (const p of others)

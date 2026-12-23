@@ -159,6 +159,14 @@ export function routeHeading(points: readonly Pt[], f: Frame): Degrees {
   return within360(closestToNorth);
 }
 
+const clamp = (n: number, min: number, max: number) => Math.min(max, Math.max(min, n));
+
+function withPinInside(v: View, f: Frame, pin: Pt, box: { left: Pixels; right: Pixels; top: Pixels; bottom: Pixels }): View {
+  const { x, y } = project(v, f, ...pin);
+  const spotThere = groundAt(v, f, clamp(x, box.left, box.right), clamp(y, box.top, box.bottom));
+  return spotThere ? { ...v, x: v.x + pin[0] - spotThere[0], y: v.y + pin[1] - spotThere[1] } : v;
+}
+
 export function wayView(
   way: readonly (readonly [x: Meters, y: Meters, up: Meters])[],
   f: Frame,
@@ -175,9 +183,12 @@ export function wayView(
   };
   const heading = headingIn(belowCard(32));
   let below = fit(belowCard(32), heading);
-  const foot = o.pin && project(below, f, ...o.pin);
-  const cardHidesPin = foot && foot.x > 0 && foot.x < f.width && foot.y > 0 && foot.y < o.card.bottom + o.pinHeight;
-  if (cardHidesPin) below = fit(belowCard(o.pinHeight), heading);
+  if (o.pin) {
+    const box = { left: f.pad.left + 24, right: f.width - f.pad.right - 24, top: o.card.bottom + o.pinHeight, bottom: f.height - 12 };
+    const foot = project(below, f, ...o.pin);
+    const isInSight = foot.x >= box.left && foot.x <= box.right && foot.y >= box.top && foot.y <= box.bottom;
+    if (!isInSight) below = withPinInside(fit(belowCard(o.pinHeight), heading), f, o.pin, box);
+  }
   const widthBeside = f.width - besideCard.left - besideCard.right - 2 * margin;
   if (widthBeside < 200) return below;
   const beside = fit(besideCard, headingIn(besideCard));
