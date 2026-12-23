@@ -33,6 +33,7 @@ export function WayCard({ ref, way, step, onStep, playing, miles, full }: { ref:
   };
   const [first, last] = [step === 0, step === steps.length - 1];
   const arriving = last || steps.length === 1;
+  const inShort = !full && (playing || !last);
   return (
     <div ref={ref} className="absolute top-3 left-3 z-10 max-w-[calc(100%-4.75rem)] sm:max-w-[360px]" aria-live="polite">
       {now ? (
@@ -40,12 +41,12 @@ export function WayCard({ ref, way, step, onStep, playing, miles, full }: { ref:
           <span className="grid h-10 w-10 place-items-center self-start rounded-lg bg-brand text-white [grid-area:icon] sm:self-center">
             <StepIcon step={now} className="h-5 w-5" />
           </span>
-          <p className={cn("text-[13px] leading-snug font-semibold text-ink [grid-area:text] sm:text-sm", !full && "max-sm:line-clamp-3")}>{now.text}</p>
+          <p className={cn("text-[13px] leading-snug font-semibold text-ink [grid-area:text] sm:text-sm", inShort && "max-sm:line-clamp-3")}>{now.text}</p>
           <p className="text-xs text-ink-2 [grid-area:time] sm:mt-0.5">{distanceAndTime(now, miles)}</p>
           {(now.note || now.caution) && (
             <div className="space-y-0.5 text-xs leading-snug [grid-area:more] sm:mt-0.5">
-              {now.note && <p className={cn("text-ink-2", !full && (now.caution ? "max-sm:line-clamp-1" : "max-sm:line-clamp-2"))}>{now.note}</p>}
-              {now.caution && <Caution text={now.caution} className={cn(!full && "max-sm:line-clamp-2")} />}
+              {now.note && <p className={cn("text-ink-2", inShort && (now.caution ? "max-sm:line-clamp-1" : "max-sm:line-clamp-2"))}>{now.note}</p>}
+              {now.caution && <Caution text={now.caution} className={cn(inShort && "max-sm:line-clamp-2")} />}
             </div>
           )}
           {!playing && steps.length > 1 && (
