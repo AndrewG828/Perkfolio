@@ -377,6 +377,8 @@ export function moneyText(m: Money): string {
   return symbol ? `${symbol}${n}` : `${m.currency} ${n}`;
 }
 
+export const noGuests = (o: GuestCostOption) => o.overPaidLimit === 0 && o.freeGuests === 0;
+
 /** An option's guest cost in a few words: "Free", "$90", "£70", "3 passes", or why it can't be priced. */
 export function costLabel(o: GuestCostOption): string {
   if (o.cost) return o.cost.amount === 0 ? "Free" : moneyText(o.cost);
@@ -386,7 +388,7 @@ export function costLabel(o: GuestCostOption): string {
     case "locked":
       return "Needs unlock";
     case "over-limit":
-      return "Too many guests";
+      return noGuests(o) ? "No guests" : "Too many guests";
     case "passes":
       return o.passes === 1 ? "1 pass" : `${o.passes} passes`;
     case "unpublished":
@@ -417,6 +419,7 @@ export function costDetail(o: GuestCostOption, guests: number): string {
   const copay = o.copay ? `plus ${copayText(o)}` : "";
   if (guests === 0) return ["Just you", copay].filter(Boolean).join(" · ");
   if (o.unpriced === "over-limit") {
+    if (noGuests(o)) return "This lounge doesn't take guests";
     if (o.overPaidLimit !== null) return `Up to ${o.overPaidLimit} paid guest${o.overPaidLimit === 1 ? "" : "s"} here, after ${o.freeGuests} free`;
     const max = o.overLimit?.max ?? 0;
     return `Up to ${max} guest${max === 1 ? "" : "s"} per visit`;

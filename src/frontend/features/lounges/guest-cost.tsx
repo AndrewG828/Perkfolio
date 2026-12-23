@@ -323,7 +323,7 @@ export function GuestCostFinder({ cardIds, ready }: { cardIds: string[] | "all";
         <label htmlFor={`${id}-network`} className="mb-1.5 block text-xs font-semibold tracking-wide text-ink-3 uppercase">
           Lounge network
         </label>
-        <select id={`${id}-network`} className="input py-2" value={network} onChange={(e) => setPicked(e.target.value as LoungeNetwork)}>
+        <select id={`${id}-network`} className="input py-2 pointer-coarse:text-base" value={network} onChange={(e) => setPicked(e.target.value as LoungeNetwork)}>
           {all.map((n) => (
             <option key={n} value={n}>
               {loungeNetworks[n].label}
@@ -343,9 +343,8 @@ function locationHint(network: LoungeNetwork): string | null {
   const rules = loungeGuestRules.locationRules?.filter((l) => l.network === network) ?? [];
   if (rules.length === 0) return null;
   const named = rules.find((l) => l.loungeName)?.loungeName;
-  return named
-    ? `${networkLabel(network)} ${named}s have their own guest rules.`
-    : `Some ${networkLabel(network)} lounges abroad have their own guest rules or prices.`;
+  if (!named) return `Some ${networkLabel(network)} lounges abroad have their own guest rules or prices.`;
+  return `${named.startsWith(networkLabel(network)) ? `${named} locations` : `${networkLabel(network)} ${named}s`} have their own guest rules.`;
 }
 
 function OptionRow({
@@ -410,6 +409,7 @@ function RulesDetails({ option: o }: { option: GuestCostOption }) {
   const visits = o.visits === "unlimited" ? null : visitsLabel(o.visits, o.rule.passesOnly);
   const here = o.location;
   const limit = o.rule.guestLimit;
+  const cardLimitApplies = !here || (here.covered && here.rule.maxPaidGuests === undefined);
   const lines = [
     here?.covered ? `At this lounge: ${here.rule.notes}` : null,
     here?.notAdmitted ? `This lounge doesn't admit this card. ${here.rule.notes}` : null,
@@ -419,7 +419,7 @@ function RulesDetails({ option: o }: { option: GuestCostOption }) {
     o.copay ? `Entering through Priority Pass here adds ${copayText(o)}.` : null,
     o.unlockIgnored ? "The spend unlock isn't stated to apply at this lounge, so it isn't counted here." : null,
     o.childFee !== null && !(here && !here.covered) ? `Child guests: ${moneyText(o.childFee)} each (the age band is in the notes).` : null,
-    limit && !(here && !here.covered)
+    limit && cardLimitApplies
       ? `Up to ${limit.max} guest${limit.max === 1 ? "" : "s"} per visit${limit.beyond ? `, or ${limit.beyond}${limit.beyondFree ? " (also free)" : ""}` : ""}.`
       : null,
     o.rule.guestPasses ? `Guests can also use ${o.rule.guestPasses}.` : null,

@@ -2,9 +2,10 @@
 
 # Perkfolio
 
-Airport lounge finder first, card benefits second: terminal maps of the lounges at big airports marked with the ones
-your cards get you into; then Points & Miles (transfers, award sweet spots, program guides), a tracker for credits,
-points, certificates and card applications, card comparison and ranking, and travel tools.
+Airport lounge finder first, card benefits second: say where you are at an airport and see the closest lounges and the
+way to any of them on a 3D map, marked with the ones your cards get you into; then Points & Miles (transfers, award
+sweet spots, program guides), a tracker for credits, points, certificates and card applications, card comparison and
+ranking, and travel tools.
 Live at https://perkfolio-app.vercel.app (Vercel project `perkfolio`, deploys `main`).
 Repo: https://github.com/AndrewG828/Perkfolio. First-time machine setup: **SETUP.md**.
 
@@ -21,10 +22,18 @@ npm run lint
 npm run build          # run all four before pushing
 npm run db:migrate     # apply DB migrations by hand (reads DATABASE_URL from .env.local)
 npm run points:import -- --a <dir> --b <dir>   # regenerate src/shared/data/points from research (Data pipelines)
-npm run maps:build     # airport maps from OpenStreetMap → public/airport-maps/<CODE>.json
+npm run maps:fetch -- <raw-dir> [CODE …]              # raw map data: Overture Maps (OpenStreetMap and more)
+npm run maps:build -- <raw-dir> [CODE …] [--replace]  # → public/airport-maps/ and airport-scenes/<CODE>.json
 npm run airports:build # airport list from OurAirports → public/data/airports.json
 vercel logs --project perkfolio --json   # prod logs; Hobby keeps only ~30 minutes
 ```
+
+## Commits and pull requests
+
+Andrew is the only contributor: commit as `Andrew <123743491+AndrewG828@users.noreply.github.com>`, author and committer,
+and leave `Co-Authored-By`, session and "Generated with" lines out of commits and pull requests. A Claude Code cloud
+session starts out with Claude's name and signing key, so set `user.name`, `user.email` and `commit.gpgsign false` in this
+repo before its first commit. The monthly data check follows this too.
 
 ## Layout: where code goes
 
@@ -32,7 +41,7 @@ vercel logs --project perkfolio --json   # prod logs; Hobby keeps only ~30 minut
 src/app/        Routes only: page.tsx / layout.tsx / route.ts. Keep them thin; import from the folders below.
 src/frontend/   Runs in the browser.
   components/     Shared UI: site-header/-footer (menus in site-nav.ts), photo-frame, source-links, card-art, ...
-  features/       A page's views: lounges, points, cards, compare, best-card, calculator, next-card, tracker,
+  features/       A page's views: lounges (+ map3d/), points, cards, compare, best-card, calculator, next-card, tracker,
                   tools (+ catalog.ts), start, import, move
   state/          Client stores: wallet-store, account, compare-store, strategy-prefs, point-values, airports
   lib/            Browser helpers (the .ics builder)
@@ -48,14 +57,18 @@ src/shared/     Pure code used by both sides. No React, no server APIs.
   data/           cards/, lounges, networks, airport-geo, airport-nav, calculator-rates, card-images
     points/         Points & Miles, made by points:import (by hand: types, program-names, card-partners, index)
     strategy/       Issuer application rules, points expiration, cards the rules name that we don't list, program list
-    travel/         Baggage, entry rules, hotel earning, lounge guest rules, regions, card-term checks, seed status
+    travel/         Baggage, entry rules, hotel earning, lounge guest rules and check-in, regions, card-term checks,
+                    seed status
   lib/            wallet, wallet-schema, wallet-merge; periods, credit-status, limits, dates, format; lounge-access,
-                  wayfinding, airport-map, walkable, osm-airport; points, point-value; eligibility, next-card,
-                  welcome-offer, trackers; geo, airports, hotel-points, guest-cost, card-terms, start-flows, search
-                  and travel-format helpers
+                  lounge-check-in, place-search (+ place-words), airport-query, wayfinding, measured-route, airport-map,
+                  walkable, map-geometry, gate-refs, osm-airport; points, point-value; eligibility, next-card,
+                  welcome-offer, trackers; geo, airports, hotel-points, guest-cost, card-terms, start-flows, search and
+                  travel-format helpers
 src/proxy.ts    Rewrites the old domain (credit-card-hacking.vercel.app) to /move.
-scripts/        db-migrate, build-airport-maps, build-airports, import-points-research. tests/  node:test, run with tsx.
-public/         cards/<id>.webp, airport-maps/<CODE>.json, data/airports.json, photos/ (each one credited)
+scripts/        db-migrate, overture (maps:fetch), build-airport-maps (+ terminal-buildings, airport-scene, map-fixes),
+                build-airports, import-points-research. tests/  node:test, run with tsx.
+public/         cards/<id>.webp, airport-maps/ and airport-scenes/<CODE>.json, data/airports.json, photos/ (each one
+                credited)
 ```
 
 Rules of thumb: a client component may import `frontend/` and `shared/`, plus `"use server"` actions from
@@ -67,14 +80,14 @@ neither. Use the `@/` alias (`@/backend/...`, `@/shared/...`).
 | Route | Views in `frontend/features/` | URL state |
 | --- | --- | --- |
 | `/` | (page) | lounges first (search, big airports), then one row into Points & Miles, tracker, tools |
-| `/lounges`, `/lounges/[code]` | `lounges/` | `?from=<gate>&to=<lounge>`, `?guests=2`, `?card=` |
+| `/lounges`, `/lounges/[code]` | `lounges/` | `?from=<place>&to=<lounge>`, `?guests=2`, `?card=` |
 | `/cards`, `/cards/[id]`, `/compare` | `cards/`, `compare/` | `?category=&issuer=`, `?cards=a,b,c` |
 | `/best-card`, `/calculator`, `/next-card` | `best-card/`, `calculator/`, `next-card/` | `?category=dining`, `?credits=half`, `?type=business\|all` |
 | `/tracker` | `tracker/` | `?tab=credits\|points\|certificates\|redemptions\|applications` |
 | `/points`, `/points/…` (sweet-spots, transfers, programs/[id], airlines, booking-rules) | `points/` | `?region=` |
 | `/tools`, `/tools/…` (distance, baggage, entry-requirements, hotel-points) | `tools/` | `?route=JFK-LHR-SIN` |
 | `/start` | `start/` | `?flow=trip&from=JFK&to=HND&cabin=business` |
-| `/about` | (page) | `#methodology`, `#points-data`, `#photos`, `#disclaimer` |
+| `/about` | (page) | `#methodology`, `#points-data`, `#maps`, `#photos`, `#disclaimer` |
 | `/move`, `/import` | `move/`, `import/` | old-domain wallet handoff; unlinked, noindex |
 
 Menus are data in `frontend/components/site-nav.ts` (`NAV` header groups, `TOP_LINKS`, `FOOTER_COLUMNS`); a new page
@@ -126,14 +139,18 @@ The repository's upsert only writes if the stored version equals `base`; the new
   version, base }` and merges with `mergeWallets3(base, local, remote)` from `shared/lib/wallet-merge.ts`.
 - **Account:** `frontend/state/account.ts` (from `/api/me`) and `frontend/components/account-menu.tsx` (sign in/out,
   sync status, Sync now, Delete account).
-- **Bundles:** client islands import data-free helpers (`shared/lib/ratios.ts`, `transfer-dates.ts`,
-  `user-facts.ts`, `account-history.ts`, `features/points/ratio-pill.tsx`), never the Points & Miles index, and the card
-  files name partners from `transfer-routes.ts`; `tests/point-value.test.ts` walks the imports to keep it that way. The
-  dynamic routes export `ensureStatic = "navigation"`, so an unknown id answers 404 on its first request.
+- **Bundles:** client islands import data-free helpers (`shared/lib/ratios.ts`, `transfer-dates.ts`, `user-facts.ts`,
+  `account-history.ts`, `features/points/ratio-pill.tsx`), never the Points & Miles index, and the card files name
+  partners from `transfer-routes.ts`; `tests/point-value.test.ts` walks the imports to keep it that way. An airport page
+  gets its own airport's nav data as a prop, and the 3D map loads when it's shown. The dynamic routes export
+  `ensureStatic = "navigation"`, so an unknown id answers 404 on its first request.
 - **Rendering:** anything reading `new Date()` or localStorage renders after hydration (`useHydrated()`), or
   prerendering breaks. `useSearchParams` needs a `<Suspense>` boundary. Filters live in the URL so results can be
   shared: views write them with `history.replaceState` (Start here uses `pushState`, so Back works) and drop values
   they can't use.
+- **Going to another page:** it opens at the top (`data-scroll-behavior` on `<html>` lets Next.js jump there past our
+  smooth scrolling, and `site-header.tsx` takes care of the few pixels Next.js leaves under the sticky header, but not
+  on Back and Forward, which go where you were), and the keyboard goes on from `<main>` when what had the focus is gone.
 - **Other storage:** localStorage `perkfolio:strategy:v1` (prefs, not synced), `perkfolio:airport-map:v1:<CODE>`,
   `perkfolio:banner-dismissed`; sessionStorage `perkfolio:compare:v1` (compare selection).
 
@@ -141,35 +158,118 @@ The repository's upsert only writes if the stored version equals `base`; the new
 
 - **Access:** `/lounges` (search, big-airport tiles, directory, guest finder) and `/lounges/[code]`. Rules live in
   `shared/lib/lounge-access.ts` (`accessFor`, `refusedAt`, `isClosed`, `accessibleCountByAirport`); the directory part
-  (`terminalsAt`, `gateOf`, `bigAirports` = 5+ lounges, no card data) is `lounge-directory.ts`, which pages that only list
-  airports import. A lounge's own rule can turn a card away (`locationRules[].notAdmitted`: Arlanda admits only the
-  consumer Platinum); a lounge with `cardAccessUnconfirmed` (Plaza Premium First) opens to no card; a `closed` lounge
-  (dated `from`/`until`, checked against the visitor's date after hydration) shows "Closed until …" and is left out of
-  access counts, nearest lounges and the automatic destination. With no cards to check (an empty wallet), airport pages
-  show every lounge and price guests with every card's rules, as the finder does. Tiles, the directory and the concourse
-  overview count open lounges only ("5 of 5 open lounges · 1 closed", `openOfLabel`). `airport-geo.ts` has
-  coordinates for the OpenStreetMap embed and `terminalOrder` where natural sorting is wrong (ATL's T, A–F); add both
-  for a new airport. The schematic terminal map spaces pins by the gate parsed from `location` ("near gate B18").
-- **Directions:** `shared/data/airport-nav.ts` describes each big airport as zones (gates, checkpoints, airside
-  train/walk/bus links with minutes and optional `caution`, landside links); `shared/lib/wayfinding.ts` resolves "I'm
-  at gate B18" to a zone, routes with Dijkstra (cautioned links cost extra), falls back to leave → landside → re-clear
-  security, and ranks lounges by time (`ownTerminalOnly`: Heathrow, where you can only use your own terminal's lounges;
-  before a gate is given at an airport with more than one checkpoint, nothing is called "nearest": `nearestNeedsOrigin`).
-  When cards are checked, the automatic destination is only ever a lounge they open (at Heathrow, in your own
-  terminal); with none, there's no destination and the panel says why. An airport whose
-  zones have no gate rules (LHR, LGA) asks which terminal a typed gate is in. Add a new lounge's terminal string to a
-  zone's `terminals`. Times are estimates; re-verify links when airports announce construction.
-- **Airport map:** `frontend/features/lounges/airport-map.tsx` (SVG, pan/zoom) with the route on top. Geometry comes
-  from `npm run maps:build` (`shared/lib/osm-airport.ts`); list a new file in `shared/data/airport-map-files.ts` (a test
-  checks), since only listed files are fetched. Without one the browser builds the map from overpass-api.de and caches
-  it, and says so when that fails (LAS, MIA, PHL and PHX have no file yet: Overpass wasn't reachable when they were
-  last built). The wheel zooms without scrolling the page; on phones one finger scrolls the page, two move the map. Routes stay inside buildings: `shared/lib/walkable.ts` rasterizes outlines into a ~3 m grid (A* down
-  the middle of corridors, then string pulling) and `shared/lib/airport-map.ts` splits it into zones (IAD's "Concourse
-  A & B" belongs to both), keeps pins (~9 m in from the wall, never in a jet bridge) and You inside, and walks each leg
-  through the doors between zones. A walkway OSM lacks (ORD's B–C tunnel) is a dotted connector (≤ 300 m, only on a nav
-  walk link); trains are dashed hops between stations, drawn under the buildings; buses and trips outside security
-  are arcs that keep off buildings. The page builds all this in idle-time steps (`prepareMapStep`), never in a render.
-  Credit "© OpenStreetMap contributors (ODbL)" wherever the map shows.
+  (`terminalsAt`, `gateOf`, `bigAirports` = 5+ lounges, U.S. first, no card data) is `lounge-directory.ts`, which pages
+  that only list airports import. A lounge's own rule can turn a card away (`locationRules[].notAdmitted`: Arlanda
+  admits only the consumer Platinum); a lounge with `cardAccessUnconfirmed` (Plaza Premium First) opens to no card; a
+  `closed` lounge (dated `from`/`until`, checked against the visitor's date after hydration) shows "Closed until …" and
+  is left out of access counts, nearest lounges and the automatic destination. With no cards to check (an empty wallet),
+  airport pages show every lounge and price guests with every card's rules, as the finder does. Tiles, the directory and
+  the concourse overview count open lounges only ("5 of 5 open lounges · 1 closed", `openOfLabel`). `airport-geo.ts` has
+  the point each airport's map files and "Use my location" are measured from (changing one means rebuilding that
+  airport's map, a test checks, and moving what `map-fixes.ts` draws on it by hand) and `terminalOrder` where natural
+  sorting is wrong (ATL's T, A–F); add both for a new airport. The schematic concourse overview (`terminal-map.tsx`,
+  folded under the 3D map) spaces pins by the gate parsed from `location` ("near gate B18").
+- **Where you are:** `place-picker.tsx` takes a terminal, gate or place in the visitor's words ("T4", "gate b 32",
+  "TBIT", "haven't cleared security at terminal 1", a lounge). `shared/lib/place-words.ts` reads the words (flight
+  numbers, waits, group sizes and checkpoint numbers aren't gates; "22B" is gate B22; "5B" is Terminal 5, unless there's
+  a gate B5) and `place-search.ts` scores the airport's zones against them by name, `aliases` and gate rules. The list
+  and the map follow the typing once one place clearly leads (`clearWinner`); otherwise the page asks, with one-tap
+  choices ("before security" asks which checkpoint). A lounge that was picked outlasts the pauses while a gate is being
+  typed; it's let go once you settle on a place that can't walk to it. Words that only describe ("main hall", "north")
+  ask unless they're a place's whole name, a name several zones share is an alias on each (Honolulu's "Terminal 2"), the
+  airport's own name ("Haneda Terminal 3") says nothing about which place, and a lounge brand that isn't at the airport
+  never leads to another lounge. The address bar holds a place's value (`B32`, `@8:5` = gate 5 in zone 8, `@4`,
+  `landside:4`) or the unclear words (`placeValue()`); `resolvePlace()` reads both. A visit starts afresh (`AirportView`
+  is keyed by the router's `bfcacheId`), and going Back shows what the address says. The box on `/lounges` takes airport
+  and place together ("JFK T4": `airport-query.ts`, with `airport-places.ts` loading the nav data only then). A tap on
+  the map or "Use my location" (`use-location.ts`; refused when vaguer than 250 m) is an exact spot (`Origin.at`) that
+  stays in memory: never sent, stored or put in the URL. Neither can tell which side of security you're on, so in a
+  terminal they count as past it and "Not through yet?" switches; in a hall no gates share they count as before it
+  (`placeAt()`'s `beforeSecurity`). Nor can they tell floors apart: where areas with other lounges or flights are one
+  above the other (`orIn`: Frankfurt's A and Z gates), the page asks which one you're in, by the gates each has at that
+  stand (A50 or Z50), or by the halls' names when both have that number (Delhi's gate 27).
+- **Directions:** `shared/data/airport-nav.ts` describes every airport in the directory as zones (gates, checkpoints,
+  airside train/walk/bus links with minutes and optional `caution`, `connectingOnly` for a bus you can't take from
+  outside security, `stopsAtGate` for the gates a bus stops at when a good source names them, and `landside`, the way
+  between terminals before security, `exceptFor` those with another, like Singapore's Terminal 4, whose passengers go
+  through their own checkpoint: `ownCheckpointOnly`, as the way back to it after security has rules);
+  `shared/lib/wayfinding.ts` routes with Dijkstra (cautioned links cost extra) and falls back to leave → landside →
+  re-clear security. `measured-route.ts` then measures the walks on the drawn way, on the ways without each of its links
+  and, from before security, on the way over to the lounge's own checkpoint first (where terminals have a way between
+  them outside, `landside.minutes` > 0), so the way is the quickest and "closest" is by distance walked, and writes the
+  steps (which way out of the gate's door, "straight" only when the wall by the gate agrees, and none at the end of a
+  long arm; gates passed), whose whole minutes add up to the total (a short one is "under 1 min"); trains, buses, trips
+  outside security and security lines keep the nav's minutes, and so does everything when there's no map
+  (`minutesBetweenPiers` for a terminal whose piers are far apart). A lounge marked `beforeSecurity` is reached without
+  any, and from the gates by going out of it first: those come after the others and say what you leave (`Route.leaves`:
+  "before security"; `"likely"`, when sources disagree, says so: Monterrey's Terminal B). If you haven't gone through
+  security, its row says "security after" (`Route.clearsAfter`), and one in another terminal ranks by the way there and
+  back (`Route.minutesBack`), since you still go through your own checkpoint. Two kinds of zone have no gates because
+  they're before security: a public building joined to a terminal (`landsideOf`: Singapore's Jewel) and a hall where
+  people only check in and clear security, with a train from there to the gates (`checkInOnly`: Denver's Jeppesen
+  Terminal; Orlando's main terminal is two, one for each checkpoint); no way after security leads back through one. A
+  terminal that's closed says so in its name (Los Angeles's Terminal 5). Any lounge can be picked. Add a new lounge's
+  terminal string to a zone's `terminals`. Times are estimates; re-verify links when airports announce construction.
+- **Which lounge is the closest:** only ones you can use rank. `ownTerminalOnly` leaves out lounges across a landside
+  trip: `security` where you can only clear security in your own terminal, or it isn't confirmed that you may use
+  another's (Heathrow, Arlanda), `lounges` where they only take their own terminal's passengers (Toronto); a lounge with
+  `flightsFromZones` takes only passengers of those zones (Cancún's Terminal 3), and its notes say so. Picking one still
+  shows where it is and why you can't go (`offLimits`). A zone or lounge with `flights` (Amsterdam: within or outside
+  the Schengen area) is for those flights: ones past passport control (`Route.otherSide`) come last, under their own
+  heading, and are never picked for you. Before a place is given at an airport with more than one checkpoint, nothing is
+  called "nearest" (`nearestNeedsOrigin`). The automatic destination follows the filters and, when cards are checked, is
+  only ever a lounge they open; with none, there's no destination and the panel says why. Equally near lounges list
+  Priority Pass ones after a card's or an airline's own.
+- **Exact spots:** a pin stands at the lounge's own coordinates (`Lounge.spot`: for one whose directions name no gate,
+  or none on our map; check it again when the lounge moves), else by the gate in its `location`, at a landmark it names
+  (`LANDMARKS` in `airport-map.ts`: "between Concourses D and E") or by the lounge it's next to (`neighbor()`). With
+  none of these (`spotKnown()` is false) the way is `approx`: as far as every other such lounge in that terminal,
+  without a distance, marked "Exact spot not known", with a dashed circle on the map in place of a door. So give a
+  lounge its nearest gate ("near gate B18") whenever a good source names one, and never a guess: `gateOf()` reads the
+  first gate in the text and skips a range ("gates 40–59"). What a checkpoint checks (`Route.clears`: Singapore's are
+  immigration, with security at the gate) words the steps and questions (`checkpointWord()`).
+- **Check-in:** lounges that take it before you arrive are in `shared/data/travel/lounge-check-in.ts`: U.S. Centurion
+  and Escape Lounges and a few abroad, each with its id in American Express's lounge directory (`appId`) and its page on
+  queue.americanexpress.com (`webPage`; none where only the app has it). `checkInFor()` offers it for an open lounge you
+  can reach, to cards that open it through its own network (no Priority Pass), and at Escape Lounges only to the cards
+  Amex's directory gives it to (`cardsAtEscapeLounges`: not the Delta Reserve). `lounge-check-in.tsx` links straight to
+  that lounge in the Amex app (`amexapp://loungeFinder`) on touch devices and to the web page on others: with the
+  directions, on the lounge's row, and on the map's card once you arrive. Delta has no check-in ahead, so Sky Clubs get
+  a tip about its app instead.
+- **Airport map:** `lounge-map.tsx` shows the 3D map (`map3d/`, WebGL2 without a library: `engine.ts` draws,
+  `geometry.ts` makes the meshes, `camera.ts` has the view math, `overlay.ts` places pins and labels, `gestures.ts`
+  handles input, `way-card.tsx` has the time and the steps), or the flat SVG one (`airport-map.tsx`) in a browser
+  without WebGL2 or when the 3D code doesn't load. The way runs from the gate, the exact spot, or the middle of the
+  terminal (`zoneMiddle`) to the chosen lounge. Every lounge whose spot you can see (not off the map or under a card)
+  has a pin, clear of the line, You, the controls and the other pins, and its name where there's room; the chosen one's
+  stands in sight below the step card at the end of the way, and a step that ends close to it shows the rest of the way
+  too (`wayView`). The wheel scrolls the page until the map is clicked (or with Ctrl/⌘), and a trackpad pinch zooms the
+  map (Safari has its own events for it: `gesturechange`); on a touchscreen two fingers move the map and one scrolls the
+  page, except in full screen. Until the map is here, the list shows placeholders, for four seconds at most
+  (`PATIENCE_MS`), then our own estimates.
+- **Map files:** each airport has two: its map (outlines, gates, runways: what routes are found on) and its scene
+  (aprons, jet bridges, nearby buildings, parked planes for scale, and water out to 10 km, each area with its islands
+  after its outline: scenery the map works without). List a new map in `shared/data/airport-map-files.ts` (a test
+  checks); without one the browser builds it from overpass-api.de, caches it, and says so when that fails. `maps:build`
+  keeps an existing map, since its routes are tested against that outline, unless `--replace`: use that when an airport
+  opens or renumbers gates (fetch it again first), then add the new zone to `airport-nav.ts` and run the route tests.
+  Where OpenStreetMap is behind or wrong, fix it in `scripts/map-fixes.ts` (buildings, and `strayGates`: labels where
+  there's no such gate; `why` says what's behind) or `GATE_LABELS` in `osm-airport.ts` (gate numbers that aren't the
+  signs'), and drop the entry once it has caught up; `gate-refs.ts` reads labels that stand for several gates
+  ("C15/C16", "A1A-D"). `MapCredit` ("© OpenStreetMap contributors, Overture Maps Foundation") goes wherever a map
+  shows, linked to `/about#maps`, which names the other sources of the buildings and roads: `maps:fetch` prints the ones
+  it finds, so add a new one there.
+- **Routes on the map** stay inside buildings: `shared/lib/walkable.ts` rasterizes outlines (minus courtyards) into a ~3
+  m grid (A* down the middle of corridors, then string pulling) and `shared/lib/airport-map.ts` splits it into zones by
+  building and gate (IAD's "Concourse A & B" belongs to both; zones one above the other, like Amsterdam's Pier D, or
+  that nothing on the map divides share their cells: `ZoneIndex.sameFloorPlan`; so do zones around a gate they share; a
+  zone that reaches into a building with another name lists it in `alsoInBuildings`), keeps pins (~9 m in from the wall,
+  never in a jet bridge) and You inside, and walks each leg through the doors between zones, then straight across open
+  halls (`withShortcuts`). A walkway OSM lacks (ORD's B–C tunnel) is a dotted connector (≤ 300 m, or as long as a named
+  walkway's minutes, only on a nav walk link); trains are dashed hops between stations; buses and trips outside security
+  are arcs that keep off buildings and runways. A bus stops at the gate its link names (`stopsAtGate`), or between the
+  numbers either side when the map hasn't got that gate. The page builds all this in idle-time steps (`prepareMapStep`),
+  never in a render.
 - **Guest cost:** `shared/lib/guest-cost.ts` (`GuestCost` on lounge rows, `GuestCostFinder` on `/lounges`): guests
   beyond `freeGuests` × the card's `guestFeeUsd`. A null fee shows "Fee not published", never the network's usual fee
   (issuers price one network differently); spend unlocks, `guestLimit`, `guestPasses`/`passesOnly`, `localFees` and
@@ -177,7 +277,7 @@ The repository's upsert only writes if the stored version equals `base`; the new
   from the lounge's notes. Best card: cheapest, then no co-pay, more spare free guests, unlimited visits; none when a
   card whose fee isn't published leaves fewer guests to pay for (`unclear`). A location rule with its own prices
   replaces the card's child rate too, and lounge rows label the card's terms as U.S. terms next to the lounge's own.
-- **Photo:** an airport with `airportPhoto(code)` shows it in its page header (`AirportPhoto`), credited in full.
+- **Photo:** an airport with `airportPhoto(code)` shows it beside its lounge list (`AirportPhoto`), credited in full.
 
 ## Points & Miles
 
@@ -322,9 +422,10 @@ one it couldn't confirm but that stays is listed in `travel/card-term-checks.ts`
 through `checkTerms` (`shared/lib/card-terms.ts`) on lounge rows, card pages and Compare; drop an entry when the card
 data is fixed.
 
-**By hand:** lounges (`shared/data/lounges.ts`), `airport-geo.ts` and `airport-nav.ts`. `npm run maps:build` rebuilds
-the airport maps from OpenStreetMap; `npm run airports:build` downloads OurAirports' CSV (or takes a path) and keeps
-scheduled-service airports with an IATA code, biggest first.
+**By hand:** lounges (`shared/data/lounges.ts`), `airport-geo.ts` and `airport-nav.ts` (a new airport needs all three, then
+`maps:fetch` and `maps:build` for its map; in the U.S. also its state, `STATES` in `airport-query.ts`). `npm run
+airports:build` downloads OurAirports' CSV (or takes a path) and keeps scheduled-service airports with an IATA code,
+biggest first.
 
 ## Security rules (keep these true)
 
@@ -379,8 +480,13 @@ database.** Use a Neon `dev` branch for local work, or leave it unset. Env var c
 - What the tests hold the code and data to (fix the cause; don't loosen a test):
   - `wallet`: three-way merges, `parseWallet` caps and formats, new fields survive sync, a full wallet < 256 KB.
   - `lounges`, `wayfinding`, `walkable`, `airport-map`, `airport-routes`: coordinates for every airport with lounges,
-    nav data that puts every big-airport lounge in a zone, and routes on every pre-built map from every gate that stay
-    in the buildings (trains at stations, arcs off buildings, pins by their gates).
+    nav data that puts every lounge in a zone, and routes on every pre-built map from every gate that stay in the
+    buildings (trains at stations, arcs off buildings, pins by their gates). `airport-routes` is the slow one.
+  - `place-search`, `airport-query`, `gate-refs`, `measured-route`: places typed in words, gate labels, steps that add up.
+  - `lounge-check-in`: app and web links to the very lounge, only for cards that open it through its own network.
+  - `map3d`, `map-build`: camera, meshes and pins of the 3D map; maps, scenes and nav for the same airports, each map
+    measured from its airport's coordinates, nothing standing in water, islands left dry, the sea going on past the
+    picture, and every map fix still at work.
   - `points`: generated modules are valid (ids, references, ratios, regions, ISO dates, https URLs) and follow the
     change log; every card is classified; every photo is credited and openly licensed, every file under
     `public/photos/` has a credit, and the About page credits every photo a page shows.

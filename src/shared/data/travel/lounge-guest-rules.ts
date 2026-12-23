@@ -797,6 +797,19 @@ export const loungeGuestRules: LoungeGuestRulesData = {
       notes: "Amex's finder says the American Express Lounge by Pontus Frithiof at Stockholm Arlanda admits only Consumer Platinum cards, within 3 hours of departure, so Business Platinum cardmembers are not admitted. Consumer and Additional Platinum cardmembers get 1 free guest, then pay $50 per guest aged 13 and over and $25 for ages 3 to 12, with under-3s free.",
       sources: ["https://www.americanexpress.com/en-us/travel/lounges/the-platinum-card/ARN/"],
     },
+    {
+      network: "united-club",
+      loungeName: "United Club Fly",
+      cards: ["united-club-infinite"],
+      freeGuests: 0,
+      maxPaidGuests: 0,
+      unlockFreeGuests: null,
+      notes: "United Club Fly, the grab-and-go clubs in Denver and Houston, doesn't take members' guests or one-time passes.",
+      sources: [
+        "https://thepointsguy.com/guide/ultimate-guide-united-club-access/",
+        "https://upgradedpoints.com/travel/airports/denver-den-airport-lounges/",
+      ],
+    },
     // Capital One's $75,000 unlock: 2 free guests at Capital One Lounges, 1 at Capital One Landings.
     {
       network: "capital-one",

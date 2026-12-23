@@ -49,7 +49,7 @@ export const START_TOOL: Tool = {
 };
 
 export const TOOLS: Tool[] = [
-  { href: "/lounges", title: "Lounge finder", blurb: "Every lounge we cover, marked with the ones your cards open, with terminal maps at the big airports.", icon: Armchair, group: "trip" },
+  { href: "/lounges", title: "Lounge finder", blurb: "The closest lounges to your gate and the way there on a 3D map, marked with the ones your cards open.", icon: Armchair, group: "trip" },
   { href: "/tools/distance", title: "Flight distance", blurb: "Great-circle miles and flight time for any route, with up to three stops.", icon: Route, group: "trip" },
   { href: "/tools/entry-requirements", title: "Entry requirements", blurb: "Visas and travel authorizations for U.S. passport holders, by country.", icon: Stamp, group: "trip", isNew: true },
   { href: "/tools/baggage", title: "Baggage fees", blurb: "Official bag pages, U.S. checked-bag fees and award-ticket rules.", icon: Luggage, group: "trip" },

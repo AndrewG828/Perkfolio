@@ -63,14 +63,6 @@ export function textWidth(text: string, size: number, weight: number, caps = fal
 const overlaps = (a: Box, b: Box, pad = 2) =>
   a.left < b.left + b.w + pad && b.left < a.left + a.w + pad && a.top < b.top + b.h + pad && b.top < a.top + a.h + pad;
 
-/** Distance from p to the segment a–b (screen pixels). */
-export function segmentDistance(p: [number, number], a: [number, number], b: [number, number]): number {
-  const [dx, dy] = [b[0] - a[0], b[1] - a[1]];
-  const len2 = dx * dx + dy * dy;
-  const t = len2 ? Math.max(0, Math.min(1, ((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / len2)) : 0;
-  return Math.hypot(p[0] - a[0] - t * dx, p[1] - a[1] - t * dy);
-}
-
 /** Small boxes along a screen-space polyline, so labels keep off the route. */
 export function lineBoxes(pts: [number, number][], step = 9, half = 4): Box[] {
   const out: Box[] = [];
@@ -163,16 +155,27 @@ export function shortLoungeName(name: string, max = 28): string {
   return `${(space > max / 2 ? cut.slice(0, space) : cut).trim()}…`;
 }
 
+const shortTerminal = (zoneName: string) => zoneName.split(",")[0].replace(/^Terminal\s+/, "T");
+
 /**
  * A zone name for the map: the concourse when the name has a terminal in front ("Terminal 4, Concourse A"), and
  * "Intl" for "International" ("Tom Bradley Intl", without "Terminal" when that's long).
  */
 export function shortZoneName(name: string): string {
   const parts = name.split(",");
+  const gates = /^\s*gates\s+(\S+)/i.exec(parts.length > 1 ? parts[parts.length - 1] : "")?.[1];
+  const isBareNumber = /^\d/.test(gates ?? "");
+  if (gates) return isBareNumber ? `${shortTerminal(name)} gates ${gates}` : `Gates ${gates}`;
   const short = (parts.length > 1 ? parts[parts.length - 1] : name)
     .replace(/[()]/g, "")
     .replace(/\bInternational\b/g, "Intl")
     .replace(/\s+/g, " ")
     .trim();
   return short.length > 18 && /\bIntl Terminal$/.test(short) ? short.replace(/ Terminal$/, "") : short;
+}
+
+export function zoneLabels(zones: readonly { id: string; name: string }[]): Map<string, string> {
+  const short = zones.map((z) => shortZoneName(z.name));
+  const someReadTheSame = new Set(short).size < short.length;
+  return new Map(zones.map((z, i) => [z.id, someReadTheSame && z.name.includes(",") ? `${shortTerminal(z.name)} ${short[i]}` : short[i]]));
 }

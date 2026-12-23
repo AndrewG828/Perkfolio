@@ -3,10 +3,14 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { airportNav } from "../src/shared/data/airport-nav";
+import { lounges } from "../src/shared/data/lounges";
 import { gateOf, loungesAt } from "../src/shared/lib/lounge-access";
-import { gatePoint, loungePoint, routeGeometry, trainStations, zoneAnchor, zoneAt, type AirportMapData } from "../src/shared/lib/airport-map";
+import { gateNodes, gatePoint, isInZone, loungePoint, MAX_ZONES, originGeometry, routeGeometry, spotKnown, trainStations, zoneAnchor, zoneAt, type AirportMapData } from "../src/shared/lib/airport-map";
+import type { Pt } from "../src/shared/lib/map-geometry";
 import { parseGate, routeTo, zoneForLounge } from "../src/shared/lib/wayfinding";
+import { labelGates, projector } from "../src/shared/lib/osm-airport";
 import { build } from "../scripts/build-airport-maps";
+import { withLounges } from "./lounge-data";
 
 // A tiny made-up ATL: concourses as columns 300 m apart, gates 1..20 down each one.
 const concourses = ["T", "A", "B", "C", "D", "E", "F"];
@@ -20,12 +24,17 @@ const data: AirportMapData = {
 };
 const nav = airportNav.ATL;
 const zone = (id: string) => nav.zones.find((z) => z.id === id)!;
+const mapFile = (code: string): AirportMapData => JSON.parse(readFileSync(join(__dirname, "..", "public", "airport-maps", `${code}.json`), "utf8"));
 
 /** True if a point is inside concourse `c`'s 40 m wide building in the made-up ATL. */
 const inConcourse = (c: string, [x, y]: [number, number]) => {
   const cx = concourses.indexOf(c) * 300;
   return x >= cx - 20 && x <= cx + 20 && y >= -400 && y <= 400;
 };
+
+test("no airport has more zones than the map keeps a bit for in each cell", () => {
+  for (const [code, { zones }] of Object.entries(airportNav)) assert.ok(zones.length <= MAX_ZONES, `${code} has ${zones.length} zones: the map leaves out any after ${MAX_ZONES}`);
+});
 
 test("zone anchors sit in the middle of their gates, inside the building", () => {
   const a = zoneAnchor(data, nav, zone("E"))!;
@@ -34,7 +43,7 @@ test("zone anchors sit in the middle of their gates, inside the building", () =>
 });
 
 test("gate and lounge positions come from the gate refs", () => {
-  assert.deepEqual(gatePoint(data, zone("B"), "B18"), [600, -380 + 17 * 40]);
+  assert.deepEqual(gatePoint(data, nav, zone("B"), "B18"), [600, -380 + 17 * 40]);
   const centurion = loungesAt("ATL").find((l) => l.id === "centurion-atl-e")!;
   const p = loungePoint(data, nav, centurion)!; // near gate E11
   assert.ok(inConcourse("E", p) && Math.hypot(p[0] - 1500, p[1] - (-380 + 10 * 40)) < 5, `${p}`);
@@ -108,11 +117,199 @@ test("gate refs: several letters cover their gate, and a gate missing from the m
     attribution: "test",
   };
   const z = (id: string) => airportNav.JFK.zones.find((x) => x.id === id)!;
-  assert.deepEqual(gatePoint(jfk, z("1"), "3"), [0, 0]);
+  assert.deepEqual(gatePoint(jfk, airportNav.JFK, z("1"), "3"), [0, 0]);
   // Terminal 8's gate 9 is between its 8 and 10, not Terminal 1's gate 9.
-  assert.deepEqual(gatePoint(jfk, z("8"), "9"), [20, 300]);
+  assert.deepEqual(gatePoint(jfk, airportNav.JFK, z("8"), "9"), [20, 300]);
   // Nothing numbered near gate 40: not on the map.
-  assert.equal(gatePoint(jfk, z("8"), "40"), null);
+  assert.equal(gatePoint(jfk, airportNav.JFK, z("8"), "40"), null);
+});
+
+test("a gate is found however its number is written, unless two could be meant, and never under another letter or in another terminal", () => {
+  const airport = (code: string, terminals: Record<string, string[]>): AirportMapData => ({
+    code,
+    origin: [0, 0],
+    terminals: [],
+    runways: [],
+    gates: Object.entries(terminals).flatMap(([t, refs], i) => refs.map((ref, n) => ({ ref, x: i * 1000 + n * 40, y: 0, t }))),
+    attribution: "test",
+  });
+  const sjc = airport("SJC", { "Terminal A": ["15", "16"], "Terminal B": ["17", "18"] });
+  const dca = airport("DCA", { "Terminal 2, Concourse B": ["B15", "B16"], "Terminal 2, Concourse C": ["C15", "C23"] });
+  const ord = airport("ORD", { "Terminal 2": ["E7", "F7", "F8"] });
+  const jfk = airport("JFK", { "Terminal 1": ["9"], "Terminal 8": ["8", "10"] });
+  const cases: [map: AirportMapData, zone: string, typed: string, found: string[]][] = [
+    [sjc, "A", "A15", ["15"]],
+    [sjc, "A", "15", ["15"]],
+    [sjc, "B", "B17", ["17"]],
+    [dca, "B", "15", ["B15"]],
+    [dca, "C", "15", ["C15"]],
+    [dca, "B", "C15", []],
+    [ord, "EF", "F7", ["F7"]],
+    [ord, "EF", "7", []],
+    [ord, "EF", "8", ["F8"]],
+    [ord, "EF", "E8", []],
+    [jfk, "8", "9", []],
+    [jfk, "1", "9", ["9"]],
+  ];
+  for (const [map, zone, typed, found] of cases) assert.deepEqual(gateNodes(map, airportNav[map.code], zone, typed).map((g) => g.ref), found, `${map.code} zone ${zone}, gate ${typed}`);
+});
+
+test("a gate the map lacks goes by the closest number within five of it, else in the middle of its terminal", () => {
+  const from = (label: string) => originGeometry(data, nav, { kind: "gate", zone: "B", gate: parseGate(label)! })!;
+  const [last, middle] = [gatePoint(data, nav, zone("B"), "B20")!, zoneAnchor(data, nav, zone("B"))!];
+  assert.equal(from("B20").startAt, "gate");
+  for (const label of ["B22", "B25"]) {
+    const { start, startAt } = from(label);
+    assert.ok(startAt === "near-gate" && Math.hypot(start![0] - last[0], start![1] - last[1]) < 45, `${label}: ${startAt} at ${start}`);
+  }
+  const { start, startAt } = from("B26");
+  assert.ok(startAt === "zone" && Math.hypot(start![0] - middle[0], start![1] - middle[1]) < 5, `B26: ${startAt} at ${start}`);
+});
+
+test("a gate numbered between two piers goes by the closest of their gates, not in the middle of the terminal", () => {
+  const clt: AirportMapData = {
+    code: "CLT",
+    origin: [35.21, -80.94],
+    terminals: [{ name: "Concourse A", rings: [[[0, 0], [440, 0], [440, -400], [400, -400], [400, -40], [40, -40], [40, -400], [0, -400], [0, 0]]] }],
+    runways: [],
+    gates: [
+      ...[9, 10, 11, 12, 13].map((n, i) => ({ ref: `A${n}`, x: 45, y: -220 - i * 40, t: "Concourse A" })),
+      ...[21, 22, 23, 24, 25].map((n, i) => ({ ref: `A${n}`, x: 395, y: -380 + i * 40, t: "Concourse A" })),
+    ],
+    attribution: "test",
+  };
+  const a = airportNav.CLT.zones.find((z) => z.id === "A")!;
+  for (const [label, closest] of [["A15", "A13"], ["A16", "A13"], ["A18", "A21"], ["A19", "A21"]]) {
+    const { start, startAt } = originGeometry(clt, airportNav.CLT, { kind: "gate", zone: "A", gate: parseGate(label)! })!;
+    const [x, y] = gatePoint(clt, airportNav.CLT, a, closest)!;
+    assert.ok(startAt === "near-gate" && Math.hypot(start![0] - x, start![1] - y) < 45, `${label}: ${startAt} at ${start}, not by ${closest}`);
+  }
+});
+
+test("a lounge with no gate goes by the spot on the map its location names", () => {
+  const maps = new Map<string, AirportMapData>();
+  const mapOf = (code: string) => {
+    if (!maps.has(code)) maps.set(code, mapFile(code));
+    return maps.get(code)!;
+  };
+  const withPinsPlacedAgain = (says: Parameters<typeof withLounges>[0], check: () => void) => {
+    maps.clear();
+    withLounges(says, check);
+  };
+  const loungeAt = (code: string, id: string) => loungesAt(code).find((l) => l.id === id)!;
+  const metersToZone = (code: string, [x, y]: Pt, zone: string) => {
+    for (let r = 0; r < 200; r += 4) for (let a = 0; a < 2 * Math.PI; a += 0.2) if (isInZone(mapOf(code), airportNav[code], [x + r * Math.cos(a), y + r * Math.sin(a)], zone)) return r;
+    return Infinity;
+  };
+  const meets: [code: string, lounge: string, location: string, oneSide: string, otherSide: string][] = [
+    ["CLT", "centurion-clt", "Mezzanine level between Concourses D and E, after security", "D", "E"],
+    ["LAX", "delta-sky-club-lax-t3", "In the Sky Way corridor connecting Terminals 2 and 3", "2", "3"],
+    ["AMS", "centurion-ams", "Between Piers E and F", "E", "F"],
+    ["PHL", "chase-sapphire-phl-de", "D/E connector, just past security", "D", "E"],
+    ["PHL", "pp-phl-minute-suites", "A/B connector", "AE", "B"],
+    ["MIA", "pp-mia-turkish-hj", "3rd floor of the H–J connector, after security", "H", "J"],
+    ["MSP", "escape-msp-t1", "Mezzanine level, above the entrance to Concourse E", "Mall", "E"],
+    ["MSP", "delta-sky-club-msp-f", "At the start of Concourse F", "Mall", "F"],
+    ["DCA", "capital-one-landing-dca-t2", "In National Hall, just before Concourse D", "NH", "D"],
+    ["AMS", "pp-ams-aspire-41", "Level 3 of Lounge 2 (Panorama Deck), by Pier E", "L2", "E"],
+  ];
+  withPinsPlacedAgain(Object.fromEntries(meets.map(([, id, location]) => [id, { location }])), () => {
+    for (const [code, id, location, a, b] of meets) {
+      const [map, nav, l] = [mapOf(code), airportNav[code], loungeAt(code, id)];
+      const pin = loungePoint(map, nav, l)!;
+      const away = [a, b].map((z) => metersToZone(code, pin, z));
+      assert.ok(spotKnown(map, nav, l) && Math.max(...away) <= 30, `${code}, "${location}": ${away.join(" and ")} m from ${a} and ${b}`);
+    }
+  });
+
+  const others: Record<string, { location: string }> = {
+    "pp-clt-minute-suites": { location: "Main Atrium between Concourses B and C, next to the food court" },
+    "united-club-fly-den-b": { location: "Center of concourse" },
+    "united-club-den-b-east": { location: "East side" },
+    "centurion-jfk-t4": { location: "After security" },
+  };
+  withPinsPlacedAgain(others, () => {
+    const known = (code: string, id: string) => spotKnown(mapOf(code), airportNav[code], loungeAt(code, id));
+    const atrium = loungePoint(mapOf("CLT"), airportNav.CLT, loungeAt("CLT", "pp-clt-minute-suites"))!;
+    const [toB, toC] = ["B", "C"].map((z) => metersToZone("CLT", atrium, z));
+    assert.ok(known("CLT", "pp-clt-minute-suites") && Math.abs(toB - toC) <= 20 && isInZone(mapOf("CLT"), airportNav.CLT, atrium, "Atrium"), `${toB} m from B, ${toC} m from C`);
+    const [center, middle] = [loungePoint(mapOf("DEN"), airportNav.DEN, loungeAt("DEN", "united-club-fly-den-b"))!, zoneAnchor(mapOf("DEN"), airportNav.DEN, airportNav.DEN.zones.find((z) => z.id === "B")!)!];
+    assert.ok(known("DEN", "united-club-fly-den-b") && Math.hypot(center[0] - middle[0], center[1] - middle[1]) < 40, `${center}, the concourse's middle at ${middle}`);
+    assert.ok(!known("DEN", "united-club-den-b-east") && !known("JFK", "centurion-jfk-t4"), "a side or a checkpoint isn't a spot");
+  });
+
+  const connector: Record<string, { location: string }> = {
+    "delta-sky-club-mia-h": { location: "Airside in the H–J connector, left of the Concourse H security checkpoint" },
+    "pp-mia-turkish-hj": { location: "3rd floor of the H–J connector, after security (take the elevator midway between concourses H and J)" },
+  };
+  withPinsPlacedAgain(connector, () => {
+    const [byH, midway] = Object.keys(connector).map((id) => metersToZone("MIA", loungePoint(mapOf("MIA"), airportNav.MIA, loungeAt("MIA", id))!, "J"));
+    assert.ok(midway < byH, `the lounge midway is ${midway} m from J, the one by H's checkpoint ${byH} m`);
+  });
+});
+
+test("a lounge with coordinates of its own stands there, inside its terminal", () => {
+  const maps = new Map<string, AirportMapData>();
+  for (const l of lounges) {
+    if (!l.spot) continue;
+    const [id, [lat, lon]] = [l.id, l.spot];
+    const [code, nav] = [l.airportCode, airportNav[l.airportCode]];
+    if (!maps.has(code)) maps.set(code, mapFile(code));
+    const map = maps.get(code)!;
+    const [spot, pin] = [projector(code)({ lat, lon }), loungePoint(map, nav, l)!];
+    const off = Math.round(Math.hypot(pin[0] - spot[0], pin[1] - spot[1]));
+    assert.ok(off <= 40, `${id} is ${off} m from its spot`);
+    assert.ok(isInZone(map, nav, pin, zoneForLounge(nav, l)!.id), `${id} is in ${zoneAt(map, nav, pin)}`);
+    assert.ok(spotKnown(map, nav, l), `${id} has a spot`);
+  }
+});
+
+test("a public building keeps to its own walls, and the way from it goes to where security is", () => {
+  for (const [code, id, terminal, lounge] of [
+    ["SIN", "J", "1D", "plaza-premium-sin-t1"],
+    ["HND", "3G", "3", "centurion-hnd-t3"],
+  ]) {
+    const map = mapFile(code);
+    const nav = airportNav[code];
+    const zone = nav.zones.find((z) => z.id === id)!;
+    const building = map.terminals.find((t) => t.name === zone.name)!;
+    const [xs, ys] = [0, 1].map((i) => building.rings[0].map((p) => p[i]));
+    const [x0, x1, y0, y1] = [Math.min(...xs), Math.max(...xs), Math.min(...ys), Math.max(...ys)];
+    for (let x = x0 - 150; x <= x1 + 150; x += 10)
+      for (let y = y0 - 150; y <= y1 + 150; y += 10) if (isInZone(map, nav, [x, y], id)) assert.ok(x > x0 - 5 && x < x1 + 5 && y > y0 - 5 && y < y1 + 5, `${code}: ${zone.name} has ${x},${y}`);
+    const l = lounges.find((x) => x.id === lounge)!;
+    const from = (zone: string) => routeGeometry(map, nav, { kind: "landside", zone }, routeTo(nav, { kind: "landside", zone }, l)!, l);
+    const [geo, own] = [from(id), from(terminal)];
+    const trip = geo.segments.filter((s) => s.mode === "landside");
+    assert.equal(trip.length, 1, code);
+    assert.deepEqual(trip[0].pts.at(-1), own.start, `${code}: security is where it is from Terminal ${terminal}`);
+    assert.ok(isInZone(map, nav, geo.start!, id), code);
+  }
+});
+
+test("a bus to a terminal never stops at the wall of the public building joined to it, which is outside security", () => {
+  const [map, nav] = [mapFile("SIN"), airportNav.SIN];
+  const jewel = map.terminals.find((t) => t.name === "Jewel")!.rings[0];
+  const lounge = lounges.find((l) => l.id === "plaza-premium-sin-t1")!;
+  const origin = { kind: "gate" as const, zone: "4" };
+  const bus = routeGeometry(map, nav, origin, routeTo(nav, origin, lounge)!, lounge).segments.find((s) => s.mode === "bus")!;
+  const [x, y] = bus.pts.at(-1)!;
+  const metersFromJewel = Math.min(...jewel.map((p) => Math.hypot(p[0] - x, p[1] - y)));
+  assert.ok(metersFromJewel > 50, `the bus from Terminal 4 to Terminal 1 stops ${Math.round(metersFromJewel)} m from Jewel`);
+});
+
+test("a gate two places share is in the same stretch of the concourse for both", () => {
+  for (const [code, a, b] of [["DEL", "3D:31", "3I:31"], ["YYZ", "1D:D53", "1F:F53"], ["YYZ", "1E:E79", "1F:F79"], ["BOS", "C:C6", "E:E2"]]) {
+    const map = mapFile(code);
+    const [one, two] = [a, b].map((at) => {
+      const [zone, label] = at.split(":");
+      const geo = originGeometry(map, airportNav[code], { kind: "gate", zone, gate: parseGate(label)! })!;
+      assert.equal(geo.startAt, "gate", `${code} ${label}`);
+      assert.ok(isInZone(map, airportNav[code], geo.start!, zone), `${code} ${label}`);
+      return geo.start!;
+    });
+    assert.ok(Math.hypot(one[0] - two[0], one[1] - two[1]) < 30, `${code}: ${a} at ${one}, ${b} at ${two}`);
+  }
 });
 
 test("a building named for two concourses is split between them (IAD's Concourse A & B)", () => {
@@ -137,6 +334,24 @@ test("a building named for two concourses is split between them (IAD's Concourse
   for (const p of [a, b]) assert.ok(p[1] > 8 && p[1] < 32, `${p}`);
 });
 
+test("a stray gate at the end of a pier is on the pier, not in the main hall the building is named for", () => {
+  const name = "Terminal 5 (International)";
+  const arn: AirportMapData = {
+    code: "ARN",
+    origin: [59.65, 17.93],
+    terminals: [{ name, rings: [[[0, 0], [900, 0], [900, 40], [0, 40], [0, 0]]] }],
+    runways: [],
+    gates: [
+      { ref: "24", x: 10, y: 45, t: name },
+      ...[18, 16, 14, 12].map((n, i) => ({ ref: `D${n}`, x: 60 + i * 50, y: 45, t: name })),
+      ...[1, 3, 5, 7].map((n, i) => ({ ref: `E${n}`, x: 650 + i * 50, y: 45, t: name })),
+    ],
+    attribution: "test",
+  };
+  for (const x of [12, 40, 210]) assert.equal(zoneAt(arn, airportNav.ARN, [x, 20]), "D", `${x} m from the end of Pier D`);
+  assert.equal(zoneAt(arn, airportNav.ARN, zoneAnchor(arn, airportNav.ARN, airportNav.ARN.zones.find((z) => z.id === "5")!)!), "5", "the Marketplace is still on the map");
+});
+
 test("missing gates go by the neighbours on their own side when odd and even gates face each other", () => {
   // Made-up JFK Terminal 8: odd gates along the south side, even ones along the north; no gate 9.
   const jfk: AirportMapData = {
@@ -150,30 +365,39 @@ test("missing gates go by the neighbours on their own side when odd and even gat
     ],
     attribution: "test",
   };
-  const p = gatePoint(jfk, airportNav.JFK.zones.find((x) => x.id === "8")!, "9")!;
+  const p = gatePoint(jfk, airportNav.JFK, airportNav.JFK.zones.find((x) => x.id === "8")!, "9")!;
   assert.ok(p[1] < 20, `gate 9 at ${p} should be on the odd (south) side`);
 });
 
-test("terminals without gate rules place gates from their own buildings (Heathrow, Terminal 4's 4xx refs)", () => {
+test("Heathrow's gates go by their signs, not their stand numbers, each in its own terminal", () => {
+  const terminals: AirportMapData["terminals"] = [
+    { name: "Heathrow Terminal 5", rings: [[[0, 0], [400, 0], [400, 100], [0, 100], [0, 0]]] },
+    { name: "Terminal 4", rings: [[[0, 1000], [400, 1000], [400, 1100], [0, 1100], [0, 1000]]] },
+    { name: "Terminal 2A", rings: [[[0, 2000], [400, 2000], [400, 2100], [0, 2100], [0, 2000]]] },
+  ];
   const lhr: AirportMapData = {
     code: "LHR",
     origin: [51.47, -0.45],
-    terminals: [
-      { name: "Heathrow Terminal 5", rings: [[[0, 0], [400, 0], [400, 100], [0, 100], [0, 0]]] },
-      { name: "Terminal 4", rings: [[[0, 1000], [400, 1000], [400, 1100], [0, 1100], [0, 1000]]] },
-    ],
+    terminals,
     runways: [],
-    gates: [
-      { ref: "A7", x: 100, y: 105, t: "Heathrow Terminal 5" },
-      { ref: "A18", x: 300, y: 105, t: "Heathrow Terminal 5" },
-      { ref: "409", x: 100, y: 1105, t: "Terminal 4" },
-      { ref: "410", x: 140, y: 1105, t: "Terminal 4" },
-    ],
+    gates: labelGates(
+      "LHR",
+      [
+        { ref: "A7", x: 100, y: 105, t: null },
+        { ref: "A18", x: 300, y: 105, t: null },
+        { ref: "409", x: 60, y: 1105, t: null },
+        { ref: "410", x: 100, y: 1105, t: null },
+        { ref: "223", x: 100, y: 2105, t: null },
+        { ref: "236L", x: 300, y: 2105, t: null },
+      ],
+      terminals,
+    ),
     attribution: "test",
   };
+  assert.deepEqual(lhr.gates.map((g) => g.ref), ["A7", "A18", "9", "10", "A23", "B36"]);
   const z = (id: string) => airportNav.LHR.zones.find((x) => x.id === id)!;
-  assert.deepEqual(gatePoint(lhr, z("5"), "A7"), [100, 105]);
-  assert.deepEqual(gatePoint(lhr, z("4"), "10"), [140, 1105]);
+  assert.deepEqual(gatePoint(lhr, airportNav.LHR, z("5"), "A7"), [100, 105]);
+  assert.deepEqual(gatePoint(lhr, airportNav.LHR, z("4"), "10"), [100, 1105]);
   // On the grid: the terminal's middle inside it, and You at gate A7 inside the building by the gate (OSM has the gate
   // just outside its south wall), not out at the terminal's middle.
   const mid = zoneAnchor(lhr, airportNav.LHR, z("5"))!;
@@ -213,7 +437,7 @@ test("with building outlines, a walk the buildings can't carry isn't drawn acros
 });
 
 test("trains stop at stations: DFW's terminals have two, and a train stops at the one nearer the lounge", () => {
-  const data: AirportMapData = JSON.parse(readFileSync(join(__dirname, "..", "public", "airport-maps", "DFW.json"), "utf8"));
+  const data = mapFile("DFW");
   const nav = airportNav.DFW;
   for (const zone of nav.zones) {
     const st = trainStations(data, nav, zone);

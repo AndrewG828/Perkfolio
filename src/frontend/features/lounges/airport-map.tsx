@@ -1,86 +1,28 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Locate, MapPinOff, Minus, Plus } from "lucide-react";
+import { Locate, Minus, Plus } from "lucide-react";
 import type { Lounge } from "@/shared/data/types";
 import type { AirportNav } from "@/shared/data/airport-nav";
-import { PREBUILT_AIRPORT_MAPS } from "@/shared/data/airport-map-files";
 import { loungeNetworks } from "@/shared/data/networks";
 import type { LoungeAccessGrant } from "@/shared/lib/lounge-access";
-import { zoneForLounge, type Origin, type Route } from "@/shared/lib/wayfinding";
-import { build, overpassQuery } from "@/shared/lib/osm-airport";
+import { isZoneBeforeSecurity, wayKey, zoneForLounge, type Origin, type Route } from "@/shared/lib/wayfinding";
 import {
-  bounds,
-  isMapPrepared,
   loungePoint,
-  prepareMapStep,
   routeGeometry,
+  spotKnown,
   zoneMarkers,
   type AirportMapData,
-  type Pt,
   type SegmentMode,
 } from "@/shared/lib/airport-map";
-import { terminalRings } from "@/shared/lib/walkable";
+import { boxOf, closestOnSegment, isInRing, type Pt } from "@/shared/lib/map-geometry";
+import { terminalHoles, terminalRings } from "@/shared/lib/walkable";
 import { cn } from "@/shared/lib/format";
-import { CAPS_TRACKING, lineBoxes, placeLabels, segmentDistance, shortLoungeName, shortZoneName, type Box, type LabelItem } from "./map-labels";
+import { gateText } from "@/shared/lib/gate-refs";
+import { MapCredit } from "./map-credit";
+import { CAPS_TRACKING, lineBoxes, placeLabels, shortLoungeName, zoneLabels, type Box, type LabelItem } from "./map-labels";
 
 type View = { x: number; y: number; w: number; h: number };
-
-const cache = new Map<string, Promise<AirportMapData | null>>();
-const LOCAL_KEY = (code: string) => `perkfolio:airport-map:v1:${code}`;
-
-/** Builds the map in the browser from OpenStreetMap when there's no pre-built file for this airport. */
-async function buildFromOsm(code: string): Promise<AirportMapData | null> {
-  try {
-    const saved = window.localStorage.getItem(LOCAL_KEY(code));
-    if (saved) return JSON.parse(saved) as AirportMapData;
-  } catch {}
-  const res = await fetch("https://overpass-api.de/api/interpreter", {
-    method: "POST",
-    body: new URLSearchParams({ data: overpassQuery(code) }),
-    signal: AbortSignal.timeout(30_000),
-  });
-  if (!res.ok) return null;
-  const data = build(code, await res.json());
-  if (data.gates.length === 0 && data.terminals.length === 0) return null;
-  try {
-    window.localStorage.setItem(LOCAL_KEY(code), JSON.stringify(data));
-  } catch {}
-  return data;
-}
-
-function loadMap(code: string) {
-  if (!cache.has(code)) {
-    cache.set(
-      code,
-      (PREBUILT_AIRPORT_MAPS.includes(code)
-        ? fetch(`/airport-maps/${code}.json`).then((r) => (r.ok ? (r.json() as Promise<AirportMapData>) : buildFromOsm(code)))
-        : buildFromOsm(code)
-      ).catch(() => null),
-    );
-  }
-  return cache.get(code)!;
-}
-
-/**
- * Runs `fn` when the browser is idle (or soon, where there's no requestIdleCallback), passing how many milliseconds
- * it may take before it should yield; returns a cancel function.
- */
-function whenIdle(fn: (budget: () => number) => void): () => void {
-  const w = window as Window & {
-    requestIdleCallback?: (cb: (deadline: { timeRemaining: () => number }) => void, opts?: { timeout: number }) => number;
-    cancelIdleCallback?: (id: number) => void;
-  };
-  if (w.requestIdleCallback && w.cancelIdleCallback) {
-    const id = w.requestIdleCallback((deadline) => fn(() => Math.min(deadline.timeRemaining(), 12)), { timeout: 250 });
-    return () => w.cancelIdleCallback!(id);
-  }
-  const id = window.setTimeout(() => {
-    const t0 = performance.now();
-    fn(() => 12 - (performance.now() - t0));
-  }, 16);
-  return () => window.clearTimeout(id);
-}
 
 const MAP_BG = "#e3e8ee";
 const BUILDING = "#fdfcf8";
@@ -99,20 +41,21 @@ const SEGMENT_STYLE: Record<SegmentMode, { dash?: (w: number) => string; color: 
 const CONTROLS = { w: 52, h: 124 };
 /** How far in from the map's edges (px) the You marker and the lounge sit when fitted, so their labels fit too. */
 const EDGE = { x: 24, y: 44 };
+const GUESSED_SPOT_METERS = 38;
 const isRide = (m: SegmentMode) => m === "train" || m === "bus" || m === "landside";
 
 /** A view around the points: short routes zoom in further, so a 40 m walk is still visible. */
 function fit(pts: Pt[], aspect: number): View | null {
-  const b = bounds(pts);
-  if (!b) return null;
-  const ext = Math.max(b.maxX - b.minX, b.maxY - b.minY);
+  if (!pts.length) return null;
+  const [minX, minY, maxX, maxY] = boxOf(pts);
+  const ext = Math.max(maxX - minX, maxY - minY);
   const pad = Math.min(160, Math.max(60, ext * 0.3));
-  let w = Math.max(b.maxX - b.minX, 160) + pad * 2;
-  let h = Math.max(b.maxY - b.minY, 160) + pad * 2;
+  let w = Math.max(maxX - minX, 160) + pad * 2;
+  let h = Math.max(maxY - minY, 160) + pad * 2;
   if (w / h < aspect) w = h * aspect;
   else h = w / aspect;
-  const cx = (b.minX + b.maxX) / 2;
-  const cy = (b.minY + b.maxY) / 2;
+  const cx = (minX + maxX) / 2;
+  const cy = (minY + maxY) / 2;
   return { x: cx - w / 2, y: cy - h / 2, w, h };
 }
 
@@ -154,24 +97,8 @@ function along(pts: Pt[], spacing: number): { p: Pt; deg: number }[] {
   return out.filter(({ p }) => Math.hypot(p[0] - pts[pts.length - 1][0], p[1] - pts[pts.length - 1][1]) > spacing * 0.4);
 }
 
-/**
- * Indoor-style airport map (terminal outlines, runways and gates from OpenStreetMap) with lounge pins and the
- * current route drawn on top, inside the buildings. Pan by dragging, zoom with the wheel, pinch or the buttons; pins
- * pick a destination.
- */
-export function AirportMap({
-  code,
-  nav,
-  lounges,
-  grants,
-  closed = () => false,
-  checking,
-  origin,
-  route,
-  target,
-  onPick,
-}: {
-  code: string;
+export interface AirportMapProps {
+  data: AirportMapData;
   nav: AirportNav;
   lounges: Lounge[];
   grants: Map<string, LoungeAccessGrant[]>;
@@ -182,10 +109,14 @@ export function AirportMap({
   route: Route | null;
   target: Lounge | null;
   onPick: (l: Lounge) => void;
-}) {
-  const [data, setData] = useState<AirportMapData | null | undefined>(undefined);
-  /** The map whose zones and pins are worked out (once per airport, after it loads, outside a render). */
-  const [prepared, setPrepared] = useState<AirportMapData | null>(null);
+}
+
+/**
+ * Indoor-style airport map (terminal outlines, runways and gates from OpenStreetMap) with lounge pins and the
+ * current route drawn on top, inside the buildings. Pan by dragging, zoom with the wheel, pinch or the buttons; pins
+ * pick a destination.
+ */
+export default function AirportMap({ data, nav, lounges, grants, closed = () => false, checking, origin, route, target, onPick }: AirportMapProps) {
   /** A pan/zoom the user made, remembered for the route it was made on. */
   const [manual, setManual] = useState<{ key: string; view: View } | null>(null);
   const [size, setSize] = useState({ w: 800, h: 420 });
@@ -194,63 +125,43 @@ export function AirportMap({
   const drag = useRef<{ pointers: Map<number, { x: number; y: number }>; start?: View; dist?: number } | null>(null);
 
   useEffect(() => {
-    let alive = true;
-    loadMap(code).then((d) => alive && setData(d));
-    return () => {
-      alive = false;
-    };
-  }, [code]);
-
-  // The walkable grid, zones, pins and crossings take ~150–350 ms to work out the first time: do it in pieces of a
-  // few milliseconds when the browser is idle, not in a render. Later visits to the same airport find it cached.
-  const ready = Boolean(data && (prepared === data || isMapPrepared(data, nav)));
-  useEffect(() => {
-    if (!data || isMapPrepared(data, nav)) return;
-    let cancel = () => {};
-    // A few pieces per idle period, while it has time to spare (each piece takes a few milliseconds).
-    const step = (budget: () => number) => {
-      do {
-        if (prepareMapStep(data, nav)) return setPrepared(data);
-      } while (budget() > 4);
-      cancel = whenIdle(step);
-    };
-    cancel = whenIdle(step);
-    return () => cancel();
-  }, [data, nav]);
-
-  useEffect(() => {
     const el = box.current;
     if (!el) return;
     // A box measured while hidden or collapsed reads 0 wide or tall: keep the last real size (no Infinity scales).
     const ro = new ResizeObserver(([e]) => e.contentRect.width > 0 && e.contentRect.height > 0 && setSize({ w: e.contentRect.width, h: e.contentRect.height }));
     ro.observe(el);
     return () => ro.disconnect();
-  }, [data, ready]);
+  }, []);
 
   // The route's geometry (a search on the walkable grid), redone only when the route itself changes: keyed on what it
   // is, since the page builds new origin and route objects on every render (typing, wallet sync, filters).
   const originKey = origin ? JSON.stringify(origin) : "";
-  const routeKey = route ? `${route.zones.join(">")}|${route.links.join(",")}` : "";
+  const routeKey = route ? wayKey(route) : "";
   const geo = useMemo(
-    () => (ready && data && route && origin && target ? routeGeometry(data, nav, origin, route, target) : null),
+    () => (route && origin && target ? routeGeometry(data, nav, origin, route, target) : null),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [ready, data, nav, originKey, routeKey, target],
+    [data, nav, originKey, routeKey, target],
   );
   // Pins come from one placement of every lounge at the airport, so filtering never moves them.
   const pins = useMemo(() => {
-    if (!ready || !data) return [];
     const shown = target && !lounges.some((l) => l.id === target.id) ? [...lounges, target] : lounges;
     return shown.map((lounge) => ({ lounge, p: loungePoint(data, nav, lounge) })).filter((x): x is { lounge: Lounge; p: Pt } => x.p !== null);
-  }, [ready, data, nav, lounges, target]);
+  }, [data, nav, lounges, target]);
   // One path per ring: OSM's outer rings are unioned (overlapping ones mustn't cut holes in each other).
-  const outlines = useMemo(() => (data ? terminalRings(data).flatMap((rings) => rings.map((r) => `M${r.map((p) => `${p[0]} ${p[1]}`).join("L")}Z`)) : []), [data]);
-  const markers = useMemo(() => (ready && data ? zoneMarkers(data, nav) : []), [ready, data, nav]);
+  const outlines = useMemo(() => {
+    const path = (r: Pt[]) => `M${r.map((p) => `${p[0]} ${p[1]}`).join("L")}Z`;
+    const courtyards = terminalHoles(data);
+    return terminalRings(data).flatMap((rings, i) => {
+      const outlineAround = (courtyard: Pt[]) => rings.find((ring) => isInRing(courtyard[0], ring)) ?? rings[0];
+      return rings.map((ring) => [ring, ...courtyards[i].filter((c) => outlineAround(c) === ring)].map(path).join(""));
+    });
+  }, [data]);
+  const markers = useMemo(() => zoneMarkers(data, nav), [data, nav]);
 
   // Fit to the route when it changes (or to the terminals when there's no route).
   const fitKey = geo ? geo.segments.flatMap((s) => s.pts).concat(geo.end ? [geo.end] : []).join(";") : "all";
   const aspect = size.w / Math.max(size.h, 1);
   const fitView = (): View | null => {
-    if (!data) return null;
     const routePts = geo ? [...geo.segments.flatMap((s) => s.pts), ...(geo.end ? [geo.end] : []), ...(geo.start ? [geo.start] : [])] : [];
     const all = data.terminals.flatMap((t) => t.rings.flat());
     let v = fit(routePts.length ? routePts : all.length ? all : pins.map((p) => p.p), aspect);
@@ -290,22 +201,6 @@ export function AirportMap({
     return () => el.removeEventListener("wheel", onWheel);
   });
 
-  if (data === undefined || (data && !ready))
-    return (
-      <div className="grid h-[340px] animate-pulse place-items-center rounded-md bg-canvas text-sm text-ink-3 sm:h-[420px]" aria-live="polite">
-        {data ? "Finding the way…" : "Loading the airport map…"}
-      </div>
-    );
-  if (data === null)
-    return (
-      <div className="flex items-start gap-2 rounded-md border border-line bg-canvas p-4 text-sm text-ink-2" role="status">
-        <MapPinOff className="mt-0.5 h-4 w-4 shrink-0 text-ink-3" aria-hidden />
-        <span>
-          The map of {code} couldn&apos;t load right now (it&apos;s built from OpenStreetMap). The directions below still
-          work, and the Concourse overview further down shows where each lounge is.
-        </span>
-      </div>
-    );
   if (!view) return null;
 
   const scale = Math.min(size.w / view.w, size.h / view.h); // px per meter
@@ -363,25 +258,19 @@ export function AirportMap({
     if (drag.current && drag.current.pointers.size < 2) drag.current.dist = undefined;
   };
 
-  const zoneName = (id: string) => shortZoneName(nav.zones.find((z) => z.id === id)?.name ?? id);
+  const names = zoneLabels(nav.zones);
+  const zoneName = (id: string) => names.get(id) ?? id;
   const startGate = origin?.kind === "gate" ? origin.gate : undefined;
-  // When the gate isn't on the map the marker is at the zone's middle: say so, and don't label it with the gate.
   const gateMissing = Boolean(startGate && geo?.startAt === "zone");
   // "Gate 3" rather than a bare number; from security, where you come out (the zone's middle), not the checkpoint.
   const youLabel =
-    origin?.kind === "gate"
+    origin?.zone && (origin.kind !== "landside" || isZoneBeforeSecurity(nav, origin.zone))
       ? startGate && !gateMissing
         ? `${startGate.prefix ? "" : "Gate "}${startGate.label}`
         : zoneName(origin.zone)
-      : "After security";
-  const startNote =
-    startGate && origin?.kind === "gate"
-      ? gateMissing
-        ? `Gate ${startGate.label} isn't on the map yet, so you're shown in the middle of ${zoneName(origin.zone)}.`
-        : geo?.startAt === "near-gate"
-          ? `Gate ${startGate.label} isn't on the map yet, so it's placed by the gates numbered next to it.`
-          : null
-      : null;
+      : route && route.steps[0]?.kind !== "security"
+        ? "Before security"
+        : `After ${route?.clears ?? "security"}`;
   const isOpen = (l: Lounge) => (grants.get(l.id)?.length ?? 0) > 0;
   // Zoomed far out (a long route on a phone), smaller pins and no gate dots, so the concourses stay readable.
   const far = scale < 0.3;
@@ -445,7 +334,7 @@ export function AirportMap({
     }
     labelItems.push({
       id: `zone:${m.zone.id}`,
-      text: shortZoneName(m.zone.name).toUpperCase(),
+      text: zoneName(m.zone.id).toUpperCase(),
       x,
       y,
       r: 6,
@@ -472,7 +361,7 @@ export function AirportMap({
       const [x, y] = toScreen([g.x, g.y]);
       if (!inView(x, y) || labelled.some((o) => o.ref === g.ref && Math.hypot(o.p[0] - g.x, o.p[1] - g.y) < 60)) return;
       labelled.push({ ref: g.ref, p: [g.x, g.y] });
-      labelItems.push({ id: `gate:${i}`, text: g.ref, x, y, r: 2.5, size: 9, weight: 500, spots: ["above", "below"] });
+      labelItems.push({ id: `gate:${i}`, text: gateText(g.ref), x, y, r: 2.5, size: 9, weight: 500, spots: ["above", "below"] });
     });
   }
   const labels = placeLabels(labelItems, obstacles, size.w, size.h);
@@ -545,7 +434,7 @@ export function AirportMap({
   const routeScreen = walks.map((s) => s.pts.map(toScreen));
   const underRoute = (p: Pt, r: number) => {
     const [x, y] = toScreen(p);
-    return routeScreen.some((pts) => pts.slice(1).some((b, i) => segmentDistance([x, y], pts[i], b) < r + lineW / 2 + 1));
+    return routeScreen.some((pts) => pts.slice(1).some((b, i) => closestOnSegment([x, y], pts[i], b).distance < r + lineW / 2 + 1));
   };
 
   const drawPin = ({ lounge: l, p }: { lounge: Lounge; p: Pt }) => {
@@ -584,14 +473,14 @@ export function AirportMap({
   };
 
   return (
-    <div className="space-y-2">
-      <div ref={box} className="relative h-[340px] overflow-hidden rounded-md border border-line sm:h-[420px]" style={{ background: MAP_BG }}>
+    <div className="flex h-full flex-col gap-2">
+      <div ref={box} className="relative h-full min-h-[340px] overflow-hidden rounded-md border border-line" style={{ background: MAP_BG }}>
         <svg
           ref={svg}
           viewBox={`${view.x} ${view.y} ${view.w} ${view.h}`}
           className="h-full w-full touch-pan-y select-none"
           role="img"
-          aria-label={`Map of ${code} terminals${target ? ` with the way to ${target.name}` : ""}`}
+          aria-label={`Map of ${data.code} terminals${target ? ` with the way to ${target.name}` : ""}`}
           onPointerDown={onPointerDown}
           onPointerMove={onPointerMove}
           onPointerUp={onPointerUp}
@@ -608,7 +497,7 @@ export function AirportMap({
             <path key={`to${i}`} d={d} fill="none" stroke="#8e9bab" strokeWidth={5.5} vectorEffect="non-scaling-stroke" strokeLinejoin="round" />
           ))}
           {outlines.map((d, i) => (
-            <path key={`tf${i}`} d={d} fill={BUILDING} stroke={BUILDING} strokeWidth={3} vectorEffect="non-scaling-stroke" strokeLinejoin="round" />
+            <path key={`tf${i}`} d={d} fill={BUILDING} fillRule="evenodd" stroke={BUILDING} strokeWidth={3} vectorEffect="non-scaling-stroke" strokeLinejoin="round" />
           ))}
           {rides.map((s, i) => drawSegment(s, `rf${i}`, 0.4))}
           {!far &&
@@ -628,7 +517,7 @@ export function AirportMap({
           {/* The lounge's ring, under the stations, so a train that stops beside it still shows its stop. */}
           {targetPin && (
             <g aria-hidden="true">
-              <circle cx={targetPin.p[0]} cy={targetPin.p[1]} r={px(19)} fill="var(--color-brand)" opacity={0.16} />
+              <circle cx={targetPin.p[0]} cy={targetPin.p[1]} r={spotKnown(data, nav, targetPin.lounge) ? px(19) : Math.max(GUESSED_SPOT_METERS, px(24))} fill="var(--color-brand)" opacity={0.16} />
               <circle cx={targetPin.p[0]} cy={targetPin.p[1]} r={px(14.5)} fill="none" stroke="var(--color-brand)" strokeWidth={2.5} vectorEffect="non-scaling-stroke" />
             </g>
           )}
@@ -691,7 +580,6 @@ export function AirportMap({
           </button>
         </div>
       </div>
-      {startNote && <p className="text-xs text-ink-2">{startNote}</p>}
       <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-ink-3">
         <span className={cn("flex items-center gap-1.5", !hasMode("walk") && "hidden")}>
           <span className="h-1 w-5 rounded bg-brand" /> Walk
@@ -708,10 +596,10 @@ export function AirportMap({
           <span className="h-1 w-5 rounded bg-[repeating-linear-gradient(90deg,var(--color-warn)_0_2px,transparent_2px_7px)]" /> Outside security
         </span>
         <span className="ml-auto">
-          <span className="hidden pointer-fine:inline">Drag to move · scroll to zoom · </span>
-          <span className="pointer-fine:hidden">Two fingers to move or zoom · </span>
-          Map data {data.attribution}
+          <span className="hidden pointer-fine:inline">Drag to move · scroll to zoom</span>
+          <span className="pointer-fine:hidden">Two fingers to move or zoom</span>
         </span>
+        <MapCredit />
       </div>
     </div>
   );

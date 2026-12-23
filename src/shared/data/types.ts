@@ -159,6 +159,7 @@ export interface Lounge {
   terminal: string;
   /** e.g. "After security, near gate B5" */
   location?: string;
+  spot?: readonly [lat: number, lon: number];
   /** e.g. "Opened 2025; showers available" */
   notes?: string;
   /**
@@ -172,6 +173,9 @@ export interface Lounge {
    * card is counted as getting in, and the row says why.
    */
   cardAccessUnconfirmed?: string;
+  flights?: "schengen" | "non-schengen";
+  flightsFromZones?: string[];
+  beforeSecurity?: true | "likely";
 }
 
 export interface Airport {

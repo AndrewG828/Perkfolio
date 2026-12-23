@@ -1,9 +1,11 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import type { AirportMapData } from "../src/shared/lib/airport-map";
+import type { Pt } from "../src/shared/lib/map-geometry";
 import {
   cellAt,
   cellPath,
+  doorOnConcourse,
   gapsBetween,
   isWalkable,
   nearestSeeds,
@@ -14,7 +16,6 @@ import {
   stitchRings,
   visible,
   walkGrid,
-  type Pt,
 } from "../src/shared/lib/walkable";
 
 // A made-up L-shaped terminal: a 200 m arm along the top and one down the left, both 40 m wide.
@@ -156,6 +157,19 @@ test("a point in a jet bridge or gate stub moves out into the concourse it comes
   // Already roomy: stays put.
   const mid = cellAt(g, [100, 20]);
   assert.equal(outOfArm(g, mid), mid);
+});
+
+test("a gate on a concourse faces away from its wall; one at the end of a stub or a concourse doesn't say", () => {
+  const concourse: Pt[] = [[0, 0], [300, 0], [300, 40], [160, 40], [160, 80], [145, 80], [145, 40], [0, 40], [0, 0]];
+  const g = walkGrid(map([[concourse]]))!;
+  const faces = (gate: Pt) => doorOnConcourse(g, gate)?.facing.map((x) => Math.round(x));
+  assert.deepEqual(faces([70, 0]), [0, 1], "from the north wall, south");
+  assert.deepEqual(faces([70, 40]), [0, -1], "from the south wall, north");
+  assert.deepEqual(faces([70, -9]), [0, 1], "marked on the apron, by the nearest wall");
+  assert.equal(faces([152, 80]), undefined, "the stub's end");
+  assert.equal(faces([145, 65]), undefined, "the stub's side: it only leads one way");
+  assert.equal(faces([300, 20]), undefined, "the concourse's end");
+  assert.equal(faces([70, -60]), undefined, "too far off to know which wall");
 });
 
 test("the seed search gives the same zones in pieces as all at once", () => {

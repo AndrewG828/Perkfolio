@@ -3,35 +3,37 @@
 import { useId, useRef, useState } from "react";
 import { useSearchParams } from "next/navigation";
 import { Ban, Check, ChevronDown, Clock, Info, Navigation, Users, X } from "lucide-react";
-import type { Airport, Card, Lounge } from "@/shared/data/types";
+import type { Card, Lounge } from "@/shared/data/types";
 import { loungeNetworks } from "@/shared/data/networks";
 import { loungeGuestRules } from "@/shared/data/travel/lounge-guest-rules";
 import { closedLabel, networksFor, type LoungeAccessGrant } from "@/shared/lib/lounge-access";
-import { cardsWithRules, copayText, costLabel, guestCosts, locationRuleFor } from "@/shared/lib/guest-cost";
+import type { CheckIn } from "@/shared/lib/lounge-check-in";
+import { cardsWithRules, copayText, costLabel, guestCosts, locationRuleFor, noGuests } from "@/shared/lib/guest-cost";
 import { shortCardName } from "@/shared/lib/card-name";
 import { checkTerms } from "@/shared/lib/card-terms";
 import { getCard } from "@/shared/data/cards";
 import { CardArt } from "@/frontend/components/card-art";
 import { cn } from "@/shared/lib/format";
 import { GuestCost, costText, useGuestCount } from "./guest-cost";
+import { CheckInLinks } from "./lounge-check-in";
 
 export function LoungeRow({
   lounge,
-  airport,
   access,
   refused = [],
   closed = false,
   checking,
+  checkIn,
   onDirections,
 }: {
   lounge: Lounge;
-  airport: Airport;
   access: LoungeAccessGrant[];
   /** Selected cards whose network covers the lounge but that it doesn't admit, with why. */
   refused?: { card: Card; reason: string }[];
   /** Closed for now (shown as such; no guest summary). */
   closed?: boolean;
   checking: boolean;
+  checkIn: CheckIn | null;
   onDirections?: () => void;
 }) {
   const net = loungeNetworks[lounge.network];
@@ -83,7 +85,7 @@ export function LoungeRow({
     const ownPricing = covered && (local!.fee !== undefined || local!.guestFeeUsd !== undefined || local!.freeGuests !== undefined);
     return {
       grant: a,
-      text: ownPricing ? `At U.S. lounges: ${checked.text}` : checked.text,
+      text: ownPricing ? `${local!.loungeName ? `At other ${loungeNetworks[a.via].label}s` : "At U.S. lounges"}: ${checked.text}` : checked.text,
       here: covered ? local!.notes : null,
       notes: checked.notes,
     };
@@ -118,11 +120,12 @@ export function LoungeRow({
                       type="button"
                       onClick={onDirections}
                       className="inline-flex items-center gap-1 text-sm font-medium text-brand hover:underline"
-                      aria-label={`Directions to ${lounge.name} at ${airport.code}`}
+                      aria-label={`Directions to ${lounge.name}, ${lounge.terminal}`}
                     >
                       <Navigation className="h-3.5 w-3.5" /> Directions
                     </button>
                   )}
+                  {checkIn?.by === "amex" && <CheckInLinks checkIn={checkIn} place={`${lounge.name}, ${lounge.terminal}`} className="items-center gap-1 text-sm font-medium text-brand hover:underline" />}
                   {canPriceGuests && (
                     <button
                       type="button"
@@ -240,7 +243,7 @@ export function LoungeRow({
                 ) : why === "unpublished" ? (
                   "the fee for extra guests isn't published"
                 ) : why === "over-limit" ? (
-                  "more guests than the card's terms allow"
+                  noGuests(first!) ? "this lounge doesn't take guests" : "more guests than the card's terms allow"
                 ) : why === "locked" ? (
                   "this lounge opens after a spend unlock"
                 ) : (

@@ -1,5 +1,7 @@
 import type { NextConfig } from "next";
 
+const ALLOW_USE_MY_LOCATION = "geolocation=(self)";
+
 /**
  * Security headers on every response. The CSP is deliberately narrow (no script rules, which would need per-request
  * nonces and break static rendering): it blocks framing (clickjacking), plugins and <base> hijacking.
@@ -10,7 +12,7 @@ const securityHeaders = [
   { key: "X-Content-Type-Options", value: "nosniff" },
   { key: "Referrer-Policy", value: "strict-origin-when-cross-origin" },
   { key: "Strict-Transport-Security", value: "max-age=63072000; includeSubDomains" },
-  { key: "Permissions-Policy", value: "camera=(), microphone=(), geolocation=(), payment=(), usb=()" },
+  { key: "Permissions-Policy", value: `camera=(), microphone=(), ${ALLOW_USE_MY_LOCATION}, payment=(), usb=()` },
 ];
 
 const nextConfig: NextConfig = {
