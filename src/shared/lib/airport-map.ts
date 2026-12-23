@@ -26,6 +26,7 @@ import {
   snapPoint,
   terminalHoles,
   terminalRings,
+  visible,
   walkGrid,
   type WalkGrid,
 } from "./walkable";
@@ -179,7 +180,8 @@ const zoneGateCache = new WeakMap<AirportMapData, Map<string, MapGate[]>>();
 
 /**
  * The OSM gates in a zone: by its gate rules, and by the building OSM puts each gate in. A zone without gate rules has
- * the gates in its own buildings that no other zone's rules cover, so lounges there still go by their gates.
+ * the gates in its own buildings, so lounges there still go by their gates; but not a stray one in a building with other
+ * zones' gates, which is more likely theirs (Stockholm's "24", at the end of Pier D, isn't in the Marketplace).
  */
 function gatesInZone(data: AirportMapData, nav: AirportNav, zone: NavZone): MapGate[] {
   let byZone = zoneGateCache.get(data);
@@ -188,7 +190,8 @@ function gatesInZone(data: AirportMapData, nav: AirportNav, zone: NavZone): MapG
   if (hit) return hit;
   const others = nav.zones.filter((z) => z.id !== zone.id);
   if (!zone.gates?.length) {
-    const out = data.gates.filter((g) => zoneHasTerminal(nav, zone, g.t) && !others.some((z) => coversGate(z, g.ref)));
+    const theirBuildings = new Set(data.gates.filter((g) => others.some((z) => coversGate(z, g.ref))).map((g) => g.t));
+    const out = data.gates.filter((g) => zoneHasTerminal(nav, zone, g.t) && !theirBuildings.has(g.t));
     byZone.set(zone.id, out);
     return out;
   }
@@ -1550,38 +1553,78 @@ function lastWaypoint(ix: ZoneIndex, zs: number[]): Pt | null {
 function walkLeg(ix: ZoneIndex, zs: number[], from: Pt, to: Pt): Piece[] | null {
   const key = `${zs} ${from} ${to}`;
   let leg = ix.legs.get(key);
-  if (leg === undefined) {
-    leg = walkByDoors(ix, zs, from, to);
-    const across = leg?.length === 1 && zs.length > 1 ? walkAcross(ix, zs, from, to, leg[0].pts) : null;
-    if (across) leg = [{ pts: across, connector: false }];
-    ix.legs.set(key, leg);
-  }
+  if (leg === undefined) ix.legs.set(key, (leg = walkByDoors(ix, zs, from, to)));
   return leg;
 }
 
-/** How much of the walk by the doors between zones a walk straight across them may take, to be drawn instead. */
+/** How far to either side of a door a walk may go straight across instead, in cells (about 150, 75 and 36 m). */
+const AROUND_DOOR = [50, 25, 12];
+
+/**
+ * A walk's cells without its detours to the doors between its zones: the whole walk straight across if it can be, else
+ * the stretch around each door. In an open hall two zones share, the door is just a point on the line between them, and
+ * going by it can mean walking past the lounge and back.
+ */
+function skipDoors(ix: ZoneIndex, zs: number[], cells: number[]): number[] {
+  const doors = zs.slice(1).flatMap((b, i) => {
+    const door = ix.doors.get(pairKey(zs[i], b));
+    return door ? [cellAt(ix.g, door)] : [];
+  });
+  if (!doors.some((door) => cells.includes(door))) return cells;
+  let out = straightAcross(ix, zs, cells) ?? cells;
+  for (const reach of AROUND_DOOR)
+    for (const door of doors) {
+      const at = out.indexOf(door);
+      if (at < 0) continue;
+      const [from, to] = [Math.max(0, at - reach), Math.min(out.length - 1, at + reach)];
+      const across = straightAcross(ix, zs, out.slice(from, to + 1));
+      if (across) out = [...out.slice(0, from), ...across, ...out.slice(to + 1)];
+    }
+  return out;
+}
+
+/**
+ * How much of the way by a door the way straight across may take, to be drawn instead. Cutting a corner to save less than
+ * that isn't worth it: the map doesn't say which part of a hall is before security.
+ */
 const ACROSS = 0.85;
 /** Room to the nearest wall (m) that makes a hall open enough to walk straight across. */
 const OPEN = 6;
 
 /**
- * The same walk straight across its zones, when that's much shorter than `byDoors`, the way by the doors between them.
- * In an open hall two zones share, the door is just a point on the line between them, and going by it can mean walking
- * past the lounge and back. Null when it isn't shorter, would leave the walk's zones, or goes some other way than across
- * open floor (at Honolulu, over two gaps between buildings to a passage outside).
+ * The way straight across a walk's zones between the ends of `byDoor`, a stretch of it that goes by a door, when that's
+ * much shorter. Null when it isn't, would leave the zones, or goes some other way than across open floor (at Honolulu,
+ * over two gaps between buildings to a passage outside).
  */
-function walkAcross(ix: ZoneIndex, zs: number[], from: Pt, to: Pt, byDoors: Pt[]): Pt[] | null {
+function straightAcross(ix: ZoneIndex, zs: number[], byDoor: number[]): number[] | null {
   const { g } = ix;
-  const [a, b] = [cellAt(g, from), cellAt(g, to)];
-  const longest = ACROSS * pathLength(byDoors);
-  if (dist(from, to) > longest || g.comp[a] !== g.comp[b]) return null;
+  const [a, b] = [byDoor[0], byDoor[byDoor.length - 1]];
+  const lengthOf = (cells: number[]) => pathLength(smoothCells(g, cells));
+  const longest = ACROSS * lengthOf(byDoor);
+  if (dist(cellCenter(g, a), cellCenter(g, b)) > longest) return null;
   const inside = (c: number) => zs.some((z) => onLevel(ix, z, c));
   const cells = cellPath(g, a, b, zonePenalty(ix, zs.reduce((m, z) => m | bit(z), 0)));
-  if (!cells?.every(inside)) return null;
-  const pts = smoothCells(g, cells, from, to, inside);
-  if (pathLength(pts) > longest) return null;
-  const onTheWay = (p: Pt) => byDoors.some((q, i) => i > 0 && segDist(p, byDoors[i - 1], q) <= OPEN);
-  return cells.every((c) => g.room[c] >= OPEN || onTheWay(cellCenter(g, c))) ? pts : null;
+  if (!cells?.every(inside) || lengthOf(cells) > longest) return null;
+  // Where two buildings touch, there's a wall between them only on the map: the floor is open again two cells on.
+  const isOpen = (i: number) => cells.slice(Math.max(0, i - 2), i + 3).some((c) => g.room[c] >= OPEN);
+  const line = byDoor.map((c) => cellCenter(g, c));
+  const isOnTheWay = (p: Pt) => line.some((q) => dist(p, q) <= OPEN);
+  return cells.every((c, i) => isOpen(i) || isOnTheWay(cellCenter(g, c))) ? cells : null;
+}
+
+/**
+ * A walk's line without the corners where it turns back on itself, wherever it can go straight across open floor instead.
+ * Smoothing can leave one: at Singapore, 20 m past Terminal 3's station and back.
+ */
+function withoutHooks(g: WalkGrid, line: Pt[], accept?: (cell: number) => boolean): Pt[] {
+  if (line.length < 3) return line;
+  const out = [line[0]];
+  for (let k = 1; k < line.length - 1; k++) {
+    const [a, b, c] = [out[out.length - 1], line[k], line[k + 1]];
+    const turnsBack = (a[0] - b[0]) * (c[0] - b[0]) + (a[1] - b[1]) * (c[1] - b[1]) > 0;
+    if (!turnsBack || !visible(g, a, c, OPEN, accept, g.room)) out.push(b);
+  }
+  return [...out, line[line.length - 1]];
 }
 
 /**
@@ -1629,7 +1672,8 @@ function walkByDoors(ix: ZoneIndex, zs: number[], from: Pt, to: Pt): Piece[] | n
       let ok = legMask;
       for (const c of run) if (ix.label[c] >= 0) ok |= bit(ix.label[c]);
       const accept = runFree ? undefined : (c: number) => ix.label[c] < 0 || ((ok >> ix.label[c]) & 1) === 1;
-      pieces.push({ pts: smoothCells(g, run, runFrom, end, accept), connector: false });
+      const line = smoothCells(g, skipDoors(ix, zs, run), runFrom, end, accept);
+      pieces.push({ pts: withoutHooks(g, line, accept), connector: false });
     }
     run = [];
     runFree = false;

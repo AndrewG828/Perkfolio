@@ -213,7 +213,9 @@ function timeSteps(data: AirportMapData, nav: AirportNav, route: Route, geo: Rou
         // Up to where the way comes into the step's zone.
         end = at;
         while (s.to && end < length && !isInZone(data, nav, pointAlong(pts, end), s.to)) end += 4;
-        if (end >= length) end = at + (length - at) / (list.length - i);
+        // It can end before it does: the lounge is right where its zone begins ("at the start of Concourse F"). A zone it
+        // only runs past on its way to the next one isn't a stop of its own.
+        if (end >= length) end = list.slice(i + 1).some((next) => next.to) ? at : length;
       }
       const meters = end - at;
       const note = pts.length > 1 && meters > 1 ? passing(gatesAlong(gates, cut(pts, at, end), skip)) : undefined;

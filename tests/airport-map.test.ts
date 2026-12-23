@@ -314,6 +314,26 @@ test("a building named for two concourses is split between them (IAD's Concourse
   for (const p of [a, b]) assert.ok(p[1] > 8 && p[1] < 32, `${p}`);
 });
 
+test("a stray gate at the end of a pier is on the pier, not in the main hall the building is named for", () => {
+  // Made-up Stockholm: one long building called Terminal 5, like the Marketplace in it. The D gates are along its west
+  // end, the last one without its letter, and the E gates along the east.
+  const name = "Terminal 5 (International)";
+  const arn: AirportMapData = {
+    code: "ARN",
+    origin: [59.65, 17.93],
+    terminals: [{ name, rings: [[[0, 0], [900, 0], [900, 40], [0, 40], [0, 0]]] }],
+    runways: [],
+    gates: [
+      { ref: "24", x: 10, y: 45, t: name },
+      ...[18, 16, 14, 12].map((n, i) => ({ ref: `D${n}`, x: 60 + i * 50, y: 45, t: name })),
+      ...[1, 3, 5, 7].map((n, i) => ({ ref: `E${n}`, x: 650 + i * 50, y: 45, t: name })),
+    ],
+    attribution: "test",
+  };
+  for (const x of [12, 40, 210]) assert.equal(zoneAt(arn, airportNav.ARN, [x, 20]), "D", `${x} m from the end of Pier D`);
+  assert.equal(zoneAt(arn, airportNav.ARN, zoneAnchor(arn, airportNav.ARN, airportNav.ARN.zones.find((z) => z.id === "5")!)!), "5", "the Marketplace is still on the map");
+});
+
 test("missing gates go by the neighbours on their own side when odd and even gates face each other", () => {
   // Made-up JFK Terminal 8: odd gates along the south side, even ones along the north; no gate 9.
   const jfk: AirportMapData = {
