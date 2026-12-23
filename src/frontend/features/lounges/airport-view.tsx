@@ -572,7 +572,7 @@ function Visit({ code, nav, photo }: AirportViewProps) {
 
           <section aria-labelledby="lounge-list-title" className="space-y-4">
             <h2 id="lounge-list-title" className="text-lg font-semibold text-navy">
-              Lounges at {code}
+              Lounges by terminal
             </h2>
             {groups.map((g) => {
               const shown = g.lounges.filter(visible);
