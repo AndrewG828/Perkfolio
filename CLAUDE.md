@@ -148,6 +148,9 @@ The repository's upsert only writes if the stored version equals `base`; the new
   prerendering breaks. `useSearchParams` needs a `<Suspense>` boundary. Filters live in the URL so results can be
   shared: views write them with `history.replaceState` (Start here uses `pushState`, so Back works) and drop values
   they can't use.
+- **Going to another page:** it opens at the top (`data-scroll-behavior` on `<html>` lets Next.js jump there past our
+  smooth scrolling, and `site-header.tsx` takes care of the few pixels Next.js leaves under the sticky header), and the
+  keyboard goes on from `<main>` when what had the focus is gone.
 - **Other storage:** localStorage `perkfolio:strategy:v1` (prefs, not synced), `perkfolio:airport-map:v1:<CODE>`,
   `perkfolio:banner-dismissed`; sessionStorage `perkfolio:compare:v1` (compare selection).
 
