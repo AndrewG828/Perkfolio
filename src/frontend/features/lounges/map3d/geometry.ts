@@ -1,6 +1,6 @@
 import earcut from "earcut";
 import type { AirportMapData, Pt, SegmentMode } from "@/shared/lib/airport-map";
-import type { AirportScene, Flat } from "@/shared/lib/airport-scene";
+import type { AirportScene, FlatXY } from "@/shared/lib/airport-scene";
 import { terminalHoles, terminalRings } from "@/shared/lib/walkable";
 
 export type Rgb = readonly [number, number, number];
@@ -102,7 +102,7 @@ function normal(a: V3, b: V3, c: V3): V3 {
   return [x / l, y / l, z / l];
 }
 
-export const unflat = (f: Flat, from = 0): Pt[] => {
+export const unflat = (f: FlatXY, from = 0): Pt[] => {
   const out: Pt[] = [];
   for (let i = from; i + 1 < f.length; i += 2) out.push([f[i], f[i + 1]]);
   return out;
@@ -493,7 +493,7 @@ const standOf = ([x, y, heading, length]: AirportScene["planes"][number]): Pt[] 
 
 export function airfieldMesh(data: AirportMapData, scene: AirportScene | null): MeshData {
   const m = new MeshBuilder();
-  const flat = (f: Flat, color: Rgb) => {
+  const flat = (f: FlatXY, color: Rgb) => {
     for (const s of shapesOf([unflat(f)])) area(m, s, 0, color);
   };
   for (const f of scene?.aprons ?? []) flat(f, PALETTE.apron);

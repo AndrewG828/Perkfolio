@@ -1,5 +1,5 @@
 import type { AirportMapData } from "../src/shared/lib/airport-map";
-import type { AirportScene, Flat } from "../src/shared/lib/airport-scene";
+import type { AirportScene, FlatXY } from "../src/shared/lib/airport-scene";
 import { areaOf, boxesWithin, boxOf, closestOnSegment, inside, projector, simplify, simplifyRing, type Box, type OsmElement } from "../src/shared/lib/osm-airport";
 import { terminalHoles, terminalRings } from "../src/shared/lib/walkable";
 
@@ -21,7 +21,7 @@ const distance = (a: Pt, b: Pt) => Math.hypot(a[0] - b[0], a[1] - b[1]);
 const step = (from: Pt, direction: Pt, meters: number): Pt => [from[0] + direction[0] * meters, from[1] + direction[1] * meters];
 const perimeterOf = (r: Pt[]) => r.reduce((s, p, i) => s + distance(r[(i + 1) % r.length], p), 0);
 const averageWidth = (r: Pt[]) => (2 * areaOf(r)) / perimeterOf(r);
-const flat = (pts: Pt[]): Flat => pts.flatMap(([x, y]) => [Math.round(x), Math.round(y)]);
+const flat = (pts: Pt[]): FlatXY => pts.flatMap(([x, y]) => [Math.round(x), Math.round(y)]);
 const dropRepeatedEnd = (r: Pt[]) => (r.length > 1 && r[0][0] === r[r.length - 1][0] && r[0][1] === r[r.length - 1][1] ? r.slice(0, -1) : r);
 const isClosed = (l: NonNullable<OsmElement["geometry"]>) => l.length > 3 && l[0].lat === l[l.length - 1].lat && l[0].lon === l[l.length - 1].lon;
 
@@ -199,7 +199,7 @@ export function buildScene(code: string, elements: OsmElement[], map: AirportMap
   const distanceToWall = (p: Pt) => nearestWall(p).distance;
 
   const pointsOf = (e: OsmElement): Pt[] => (e.geometry ?? []).map(proj);
-  const linesIn = (e: OsmElement, box: Box): Flat[] => runsOfSegmentsIn(pointsOf(e), box).map((l) => flat(simplify(l, LINE_TOLERANCE_METERS)));
+  const linesIn = (e: OsmElement, box: Box): FlatXY[] => runsOfSegmentsIn(pointsOf(e), box).map((l) => flat(simplify(l, LINE_TOLERANCE_METERS)));
   const ringsIn = (e: OsmElement, role: "outer" | "inner", box: Box): Pt[][] =>
     (e.geometry ? [{ role: "outer", geometry: e.geometry }] : (e.members ?? []))
       .filter((m) => (m.role === "inner") === (role === "inner") && m.geometry && isClosed(m.geometry))
