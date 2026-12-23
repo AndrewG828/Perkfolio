@@ -377,7 +377,10 @@ export default function AirportMap3D(given: AirportMap3DProps) {
     ro.observe(el);
     const io = new IntersectionObserver(([entry]) => e.setVisible(entry.isIntersecting));
     io.observe(el);
+    const letThePageScroll = () => e.yieldToScrolling();
+    window.addEventListener("scroll", letThePageScroll, { passive: true });
     return () => {
+      window.removeEventListener("scroll", letThePageScroll);
       ro.disconnect();
       io.disconnect();
     };
@@ -452,11 +455,18 @@ export default function AirportMap3D(given: AirportMap3DProps) {
     if (!el || !enginesMade) return;
     return attachGestures(el, {
       view: () => engine.current!.view,
+      aim: () => engine.current!.aim,
       frame: () => frame.current,
       onView: (v) => {
         markMoved();
         engine.current?.setView(latest.current.flat ? { ...v, tilt: 0 } : v);
       },
+      onAim: (v) => {
+        markMoved();
+        engine.current?.easeTo(v);
+      },
+      onHold: () => engine.current?.hold(),
+      onLetGo: (speed) => engine.current?.glide(speed),
       onTap: ([x, y]) => {
         const e = engine.current;
         if (!e) return;
@@ -474,11 +484,13 @@ export default function AirportMap3D(given: AirportMap3DProps) {
     });
   }, [enginesMade, showHint, markMoved]);
 
-  const nudge = (change: (v: View, f: Frame) => View, ms = 260) => {
+  const nudge = (change: (v: View, f: Frame) => View, ms?: number) => {
     const e = engine.current;
     if (!e) return;
     markMoved();
-    e.flyTo(change(e.aim, frame.current), ms);
+    const v = change(e.aim, frame.current);
+    if (ms) e.flyTo(v, ms);
+    else e.easeTo(v);
   };
   const zoom = (factor: number) => nudge((v, f) => zoomAt(v, f, factor, ...freeCenter(f)));
   const northUp = () => {
