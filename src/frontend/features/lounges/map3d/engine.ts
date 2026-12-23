@@ -3,6 +3,7 @@ import type { AirportScene } from "@/shared/lib/airport-scene";
 import type { Pt } from "@/shared/lib/map-geometry";
 import {
   MAX_DIST,
+  aimedAbove,
   clampView,
   directionOf,
   lerp,
@@ -361,7 +362,7 @@ export class MapEngine {
     this.stopWalk("cameraTaken");
     this.onWalkEnd = onEnd;
     this.flyingToWalk = true;
-    this.startFlight(this.walkView(start.x, start.z, start.heading), 900, () => {
+    this.startFlight(this.walkView(start, start.heading), 900, () => {
       this.flyingToWalk = false;
       const pauses = pauseShares.map((share) => share * length);
       this.walk = { at: 0, metersPerSecond: length / seconds, heading: start.heading, pauses, nextPause: 0, stoodSeconds: 0 };
@@ -369,8 +370,8 @@ export class MapEngine {
     });
   }
 
-  private walkView(x: Meters, y: Meters, heading: Degrees): View {
-    return { x, y, dist: this.frame.height < 480 ? 210 : 260, heading, tilt: 58 };
+  private walkView(at: { x: Meters; y: Meters; z: Meters }, heading: Degrees): View {
+    return aimedAbove({ x: at.x, y: at.z, dist: this.frame.height < 480 ? 210 : 260, heading, tilt: 58 }, at.y);
   }
 
   private get pausedAt(): number | null {
@@ -454,7 +455,7 @@ export class MapEngine {
     w.at = Math.min(w.pauses[w.nextPause] ?? length, w.at + w.metersPerSecond * seconds);
     const p = alongRoute(path, w.at)!;
     w.heading += shortestTurn(w.heading, p.heading) * Math.min(1, seconds * 2.4);
-    const to = this.walkView(p.x, p.z, w.heading);
+    const to = this.walkView(p, w.heading);
     const pull = Math.min(1, seconds * 6);
     const follow = (part: "x" | "y" | "dist" | "tilt") => lerp(this.view[part], to[part], pull);
     this.view = { ...to, x: follow("x"), y: follow("y"), dist: follow("dist"), tilt: follow("tilt") };

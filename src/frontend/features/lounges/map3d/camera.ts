@@ -51,6 +51,12 @@ function basis(v: View): Basis {
   return { right: [Math.cos(h), Math.sin(h)], ahead: directionOf(v.heading), sinTilt: Math.sin(t), cosTilt: Math.cos(t) };
 }
 
+export function aimedAbove(v: View, up: Meters): View {
+  const b = basis(v);
+  const toGround = up / b.cosTilt;
+  return { ...v, x: v.x + b.ahead[0] * toGround * b.sinTilt, y: v.y + b.ahead[1] * toGround * b.sinTilt, dist: v.dist + toGround };
+}
+
 export function project(v: View, f: Frame, x: Meters, y: Meters, up: Meters = 0): { x: Pixels; y: Pixels; depth: Meters } {
   const b = basis(v);
   const [dx, dy] = [x - v.x, y - v.y];
