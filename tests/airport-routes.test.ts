@@ -81,12 +81,13 @@ function walksOf(geo: RouteGeometry): Pt[][] {
   return walks;
 }
 
-function detourOf(g: WalkGrid, walk: Pt[]): string | null {
+function detourOf(g: WalkGrid, walk: Pt[], isAllowed: (p: Pt) => boolean): string | null {
   const total = length(walk);
-  for (const stretch of [60, 120, 240])
+  const isOpenBetween = (a: Pt, b: Pt) => visible(g, a, b, 6, (cell) => isAllowed(cellCenter(g, cell)), g.room);
+  for (const stretch of [30, 60, 120, 240])
     for (let at = 0; at + stretch <= total; at += 10) {
       const [a, b] = [pointAt(walk, at), pointAt(walk, at + stretch)];
-      if (dist(a, b) < 0.7 * stretch && visible(g, a, b, 6, undefined, g.room)) return `${stretch} m from ${a.map(Math.round)} to ${b.map(Math.round)}, ${Math.round(dist(a, b))} m away`;
+      if (dist(a, b) < 0.8 * stretch && isOpenBetween(a, b)) return `${stretch} m from ${a.map(Math.round)} to ${b.map(Math.round)}, ${Math.round(dist(a, b))} m away`;
     }
   return null;
 }
@@ -447,7 +448,8 @@ for (const code of maps) {
             }
           }
         }
-        for (const walk of walksOf(geo)) assert.equal(detourOf(g, walk), null, `${where}: the walk goes out of its way`);
+        const isOnItsWay = (p: Pt) => zoneAt(data, nav, p) === null || route.zones.some((z) => isInZone(data, nav, p, z));
+        for (const walk of walksOf(geo)) assert.equal(detourOf(g, walk, isOnItsWay), null, `${where}: the walk goes out of its way`);
         // Down the middle: a long walk is mostly clear of the walls (narrow piers and connectors allowing).
         if (routeWalked * 2 > 150) assert.ok(routeNear / routeWalked < 0.7, `${where}: ${Math.round((100 * routeNear) / routeWalked)}% of the walk is along a wall`);
       }
