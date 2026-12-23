@@ -1195,6 +1195,7 @@ export function isInZone(data: AirportMapData, nav: AirportNav, p: Pt, id: strin
 }
 
 const AT_GATE_METERS = 35;
+const SAME_STAND_METERS = 25;
 
 export interface AreaAtSpot {
   zone: string;
@@ -1211,28 +1212,28 @@ export function placeAt(data: AirportMapData, nav: AirportNav, p: Pt, reachMeter
   const ix = zoneIndex(data, nav);
   const c = ix ? nearestCell(ix.g, p, reachMeters, (i) => ix.label[i] >= 0) : -1;
   if (!ix || c < 0) return null;
-  const near = data.gates
-    .map((g) => ({ g, d: Math.hypot(g.x - p[0], g.y - p[1]) }))
-    .filter((x) => x.d < AT_GATE_METERS)
-    .sort((a, b) => a.d - b.d);
-  const areaOf = (k: number): AreaAtSpot => {
-    const { zone } = ix.zones[k];
-    for (const { g } of near) {
-      const gate = gateByRulesOrFirst(zone, g.ref);
-      const startAtGate = gate && gateSpot(ix, data, k, gate.label)?.p;
-      if (startAtGate && distance(startAtGate, p) < AT_GATE_METERS * 1.7) return { zone: zone.id, gate };
-    }
-    return { zone: zone.id, gate: null };
-  };
   const { zone } = ix.zones[ix.label[c]];
   const leadsElsewhere = (other: NavZone) => !isConnected(nav, zone.id, other.id) || zone.flights !== other.flights;
   const othersOnThisFloor = [...ix.zones.keys()].filter((k) => isCellIn(ix, k, c) && leadsElsewhere(ix.zones[k].zone));
-  return {
-    ...areaOf(ix.label[c]),
-    at: p,
-    beforeSecurity: isBeforeSecurity(zone) || ix.hallsWithoutGates.has(ix.g.comp[c]),
-    orIn: othersOnThisFloor.map(areaOf),
+  const areasHere = [ix.label[c], ...othersOnThisFloor];
+  const asGateOf = (k: number, ref: string): ParsedGate | null => {
+    const isSomeonesHere = areasHere.some((other) => coversGate(ix.zones[other].zone, ref));
+    const gate = (isSomeonesHere ? gateByRules : gateByRulesOrFirst)(ix.zones[k].zone, ref);
+    const start = gate && gateSpot(ix, data, k, gate.label)?.p;
+    return start && distance(start, p) < AT_GATE_METERS * 1.7 ? gate : null;
   };
+  const near = data.gates
+    .map((g) => ({ ref: g.ref, at: [g.x, g.y] as Pt }))
+    .filter((g) => distance(g.at, p) < AT_GATE_METERS)
+    .sort((a, b) => distance(a.at, p) - distance(b.at, p))
+    .map((g) => ({ at: g.at, inAreas: areasHere.map((k) => asGateOf(k, g.ref)) }))
+    .filter((g) => g.inAreas.some(Boolean));
+  const atThisStand = near.filter((g) => distance(g.at, near[0].at) < SAME_STAND_METERS);
+  const [area, ...orIn] = areasHere.map((k, i): AreaAtSpot => ({
+    zone: ix.zones[k].zone.id,
+    gate: atThisStand.map((g) => g.inAreas[i]).find(Boolean) ?? null,
+  }));
+  return { ...area, at: p, beforeSecurity: isBeforeSecurity(zone) || ix.hallsWithoutGates.has(ix.g.comp[c]), orIn };
 }
 
 export interface ZoneMarker {
