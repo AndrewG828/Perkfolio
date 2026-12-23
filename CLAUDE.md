@@ -165,10 +165,13 @@ The repository's upsert only writes if the stored version equals `base`; the new
   (ATL's T, A–F); add both for a new airport. The schematic terminal map spaces pins by the gate parsed from `location`
   ("near gate B18").
 - **Where you are:** `place-picker.tsx` takes a terminal, gate or place in the visitor's words ("T4", "gate b 32",
-  "TBIT", "haven't cleared security at terminal 1", a lounge). `shared/lib/place-words.ts` reads the words and
+  "TBIT", "haven't cleared security at terminal 1", a lounge). `shared/lib/place-words.ts` reads the words (flight
+  numbers, waits and checkpoint numbers aren't gates; "22B" is gate B22; "5B" is Terminal 5, unless there's a gate B5) and
   `place-search.ts` scores the airport's zones against them by name, `aliases` and gate rules. The list and the map follow
   the typing once one place clearly leads (`clearWinner`); otherwise the page asks, with one-tap choices ("before
-  security" asks which checkpoint). The address bar holds a place's value (`B32`, `@8:5` = gate 5 in zone 8, `@4`,
+  security" asks which checkpoint). Words that only describe ("main hall", "north") ask unless they're a place's whole
+  name, a name several zones share is an alias on each (Honolulu's "Terminal 2"), and a lounge brand that isn't at the
+  airport never leads to another lounge. The address bar holds a place's value (`B32`, `@8:5` = gate 5 in zone 8, `@4`,
   `landside:4`) or the unclear words (`placeValue()`); `resolvePlace()` reads both. A visit starts afresh and Back
   finds it as it was: `AirportView` is keyed by the router's `bfcacheId`. The box on `/lounges` takes airport and place
   together ("JFK T4": `airport-query.ts`, with `airport-places.ts` loading the nav data only then). A tap on the map or
@@ -380,8 +383,9 @@ through `checkTerms` (`shared/lib/card-terms.ts`) on lounge rows, card pages and
 data is fixed.
 
 **By hand:** lounges (`shared/data/lounges.ts`), `airport-geo.ts` and `airport-nav.ts` (a new airport needs all three, then
-`maps:fetch` and `maps:build` for its map). `npm run airports:build` downloads OurAirports' CSV (or takes a path) and keeps
-scheduled-service airports with an IATA code, biggest first.
+`maps:fetch` and `maps:build` for its map; in the U.S. also its state, `STATES` in `airport-query.ts`). `npm run
+airports:build` downloads OurAirports' CSV (or takes a path) and keeps scheduled-service airports with an IATA code,
+biggest first.
 
 ## Security rules (keep these true)
 

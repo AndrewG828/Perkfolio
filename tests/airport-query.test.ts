@@ -127,7 +127,49 @@ test("every airport the words name is offered, by its nicknames and with its nam
     "pheonix t4": ["PHX @4", "PHX"],
     "san fransisco g9": ["SFO G9", "SFO"],
     "losangeles": ["LAX"],
+    "la gaurdia": ["LGA"],
+    ny: ["JFK", "LGA", "EWR"],
+    "ny t4": "JFK @4",
   });
+});
+
+test("a city's state or country goes with it, and isn't asked about", () => {
+  check({
+    "Austin, TX": ["AUS"],
+    "denver colorado": ["DEN"],
+    "Portland, OR": ["PDX"],
+    "charlotte north carolina terminal b": ["CLT @B", "CLT"],
+    "seattle washington": ["SEA"],
+    "New York, NY": ["JFK", "LGA"],
+    "toronto canada": ["YYZ"],
+    "Paris, France": ["CDG"],
+    "paris france 2F": ["CDG @2F", "CDG"],
+    "melbourne australia": ["MEL"],
+    "monterrey mexico": ["MTY"],
+    "dubai united arab emirates": ["DXB"],
+    "Hong Kong SAR": ["HKG"],
+    "hong kong china east hall": ["HKG @East", "HKG"],
+    "London UK T5": "LHR @5",
+    texas: ["AUS", "DFW", "IAH"],
+    "Anchorage, Alaska": ["ANC"],
+  });
+  for (const elsewhere of ["buffalo ny", "san antonio texas", "fort myers florida"]) assert.deepEqual(listed(elsewhere), [], elsewhere);
+  // An airline isn't a state or a country.
+  assert.match(searchResults("anchorage alaska lounge", ours, terminals)[0].place?.title ?? "", /Alaska Lounge/);
+  check({ "tokyo japan airlines": ["HND ?japan airlines", "NRT ?japan airlines"] });
+});
+
+test("every airport goes with its country, and every U.S. one with a state", () => {
+  const states =
+    "Alabama Alaska Arizona Arkansas California Colorado Connecticut Delaware Florida Georgia Hawaii Idaho Illinois Indiana Iowa Kansas Kentucky Louisiana Maine Maryland Massachusetts Michigan Minnesota Mississippi Missouri Montana Nebraska Nevada New-Hampshire New-Jersey New-Mexico New-York North-Carolina North-Dakota Ohio Oklahoma Oregon Pennsylvania Rhode-Island South-Carolina South-Dakota Tennessee Texas Utah Vermont Virginia Washington West-Virginia Wisconsin Wyoming"
+      .split(" ")
+      .map((s) => s.replace("-", " "));
+  // Nothing is left over to ask about.
+  const goesWith = (code: string, city: string, region: string) => split(`${city}, ${region}`).includes(`${code}|`);
+  for (const { code, city, country } of ours) {
+    assert.ok(goesWith(code, city, country), `"${city}, ${country}" gives ${split(`${city}, ${country}`).join(", ")}`);
+    if (country === "United States") assert.ok(states.some((s) => goesWith(code, city, s)), `${code} needs its state in STATES`);
+  }
 });
 
 test("the box lists the places typed before the airport, all that fit equally well, and leaves the rest to its page", () => {
@@ -140,6 +182,11 @@ test("the box lists the places typed before the airport, all that fit equally we
     "heathrow t5a": ["LHR @5", "LHR"],
     "ewr c1": ["EWR @C1", "EWR"],
     "sydney 1": ["SYD @1B", "SYD @1C", "SYD 1", "SYD"],
+    "layover in Denver": ["DEN"],
+    // Only what fits, where the airport's page would offer the other places too.
+    "seattle north": ["SEA @N", "SEA"],
+    "JFK main terminal": ["JFK @4", "JFK"],
+    "connecting at JFK T4": "JFK @4",
     "JFK foo": ["JFK ?foo"],
     "denver xyz": ["DEN ?xyz"],
     "terminal 4": [],

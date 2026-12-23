@@ -12,12 +12,14 @@ export interface Name {
   kind: "name";
   type: TypeWord | null;
   des: string;
-  /** The gate it could be as well: a bare "5" is Terminal 5 or gate 5. */
+  /** The gate it could be as well: a bare "5" is Terminal 5 or gate 5, and "5b" Terminal 5 or gate B5. */
   gate?: string;
 }
 export interface Gate {
   kind: "gate";
   label: string;
+  /** Only a number, which may be something else's: "delta 456". */
+  bare?: boolean;
 }
 /** A word that may be in a place's name: "bradley", "satellite", "centurion". */
 export interface Word {
@@ -45,12 +47,16 @@ export interface Here {
   halls: ReadonlySet<string>;
   /** The letters its gates start with. Where one is T (Atlanta), "T4" is a gate. */
   prefixes: ReadonlySet<string>;
+  /** Whether a gate here has this number, with or without a letter. */
+  hasGate: (number: string) => boolean;
   /** The other words in its places' names: "bradley", "satellite". */
   words: ReadonlySet<string>;
   /** The words after a lone A in them ("Terminal A-West"), so "a west" is the letter and "a Starbucks" isn't. */
   afterA: ReadonlySet<string>;
   /** The words and numbers in its lounges' names: "capital", "one", "no1", "41". */
   lounges: ReadonlySet<string>;
+  /** Its own code ("jfk"), which says nothing about where in it they are. */
+  code?: string;
 }
 
 /** A lookup by word, written the other way round: what it means, then the words for it. */
@@ -86,19 +92,42 @@ const SMALL = list(
   "at in on to from of off by for with or and the no not yet still just now currently right already have havent has hasnt had",
   "go going gone got get getting headed heading want need find looking close closest nearest next near nearby beside between",
   "around across opposite front behind inside located standing sitting waiting arriving arrived arrival landing landed boarding",
-  "departing departure departures leaving flying after past passed through cleared clear beyond post side area wing",
+  "departing departure departures leaving flying connecting connection transfer transit layover stopover delayed stuck",
+  "after past passed through cleared clear beyond post side area wing",
 );
 /** The same, but things: "a flight" is any flight, where "a side" is Concourse A's. */
 const PLAIN_THINGS = list("airport flight flights lounge lounges plane");
+/** Other things there's one of everywhere: "a bar near gate 12" isn't in Concourse A, where "A restrooms" is. */
+const THINGS = list("bar pub restaurant cafe coffee shop store kiosk restroom bathroom toilet seat table bench window desk counter bus shuttle train quiet smoking");
+/** What follows the letter of a concourse for a part of it: "A west", "the A north end". */
+const PARTS = list("north south east west northern southern eastern western center central main end middle");
 /** Words that mean the lounge itself. An airline's name alone ("delta") may as well be its gates. */
 const LOUNGE_WORDS = list("lounge lounges club clubs theclub clubhouse suites amex centurion sapphire capital admirals aspire escape plaza");
 /** Words worth knowing when they're misspelled, besides the airport's own names. */
 const OFTEN_MISSPELLED = list("terminal concourse satellite security checkpoint arrivals baggage parking outside before through international domestic");
 
-/** Times, waits and who's with them, whose numbers aren't gates: "boarding at 5:30", "in 20 min", "with 2 kids". */
-const COUNTS = /\b\d{1,2}:\d{2}(?:\s*[ap]\.?m\b)?|\b\d{1,2}\s*[ap]\.?m\b|\b\d+[\s-]*(?:min(?:ute)?s?|h(?:ou)?rs?)\b|\bwith \d+ [a-z]+/gi;
+/** Times, waits and who's with them, whose numbers aren't gates. */
+const COUNTS = new RegExp(
+  [
+    /\b\d{1,2}[:.]\d{2}(?:\s*[ap]\.?m)?\b/, // "5:30", "5.30 pm"
+    /\b\d{1,2}\s*(?:[ap]\.?m|o\W?clock)\b/, // "5pm", "5 o'clock"
+    /\b\d\d?h\d\d\b/, // "2h30"
+    /\b\d+(?:\.\d+)?[\s-]*(?:more )?(?:min(?:ute)?s?|h(?:ou)?rs?|days?)\b(?! suites)/, // "20 min", "2 more hours", but not "gate 16 Minute Suites"
+    /\bwith \d+ [a-z]+/, // "with 3 friends"
+    /\b\d+ of us\b/,
+  ]
+    .map((r) => r.source)
+    .join("|"),
+  "gi",
+);
+/** What else is counted: "5 gates from B22", "2 adults". */
+const COUNTED = list("gates people adults kids children passengers bags friends stops");
 /** Other things that go by a number or a letter: "door 3", "row F". */
-const NUMBERED = /\b(door|exit|desk|counter|belt|carousel|claim|lane|zone|seat|row|aisle|group|lot|flight) \d{1,4}[a-z]?\b|\b(row|aisle|group|lot|seat) [a-z]\b/g;
+const NUMBERED = /\b(door|exit|desk|counter|belt|carousel|claim|lane|zone|platform|station|seat|row|aisle|group|lot|flight) \d{1,4}[a-z]?\b|\b(row|aisle|group|lot|seat) [a-z]\b/g;
+/** Airlines' codes, as a flight's number has them: "UA 123". */
+const AIRLINE_CODES = list("aa ac af ai as av ay az ba br ca cm cx cz dl ei ek ey ha ib jl ke kl lh lx mu nh nk nz os oz qf qr sk sn sq sv tk tp ua va vn vs vy wn ws");
+/** Those that may be a gate as well: B6 is JetBlue only with a long number after it. */
+const CODES_LIKE_GATES = list("b6 f9 g4");
 /** "Gate number 14", "my gate is b 14". */
 const LINKED = new RegExp(`\\b(gates?|terminal|concourse|pier) (?:(?:is|at|number|no|nr) )+(?=[a-z]{0,2} ?\\d|[b-z]\\b|(?:${[...NUMBER_WORDS.keys()].join("|")})\\b)`, "g");
 
@@ -139,6 +168,10 @@ const STATION = any(STATIONS);
 const SIDE_WORDS = any([...ALWAYS_BEFORE, ...MOSTLY_BEFORE, ...STATIONS], "g");
 /** "At a security checkpoint": any one, where "A security" is Concourse A's. */
 const A_CHECKPOINT = new RegExp(`\\b(at|by|near|in|to|through|past|outside) a (?=${CHECKPOINT})`, "g");
+/** "Checkpoint 2": its own number, unless a terminal has it too ("security 4"). */
+const CHECKPOINT_NUMBER = /\b(security|checkpoint|check point|tsa) (\d{1,2})\b/g;
+/** "Before my flight" and "before boarding" are times, not a side of security. */
+const BEFORE_FLYING = /\bbefore (?=(?:(?:my|our|the|a|i|we) )?(?:next )?(?:flight|board|boarding|departure|takeoff|take off|flying|leaving)\b)/g;
 
 /** Lowercase words and numbers, without accents, punctuation, times or counts. */
 export const clean = (s: string) =>
@@ -151,8 +184,10 @@ export const clean = (s: string) =>
     .toLowerCase()
     // "T4's" is T4, and "haven’t" is one word.
     .replace(/[’'`´]s\b|[’'`´]/g, "")
-    // "U.S." is one word.
+    // "U.S." is one word, 1.5 has no gate 5 in it, and "T04" is T4.
     .replace(/\b([a-z])\.(?=[a-z]\b)/g, "$1")
+    .replace(/(\d)\.\d\b/g, "$1")
+    .replace(/(^|\D)0+(?=\d)/g, "$1")
     .replace(/&/g, " and ")
     .replace(/[^a-z0-9]+/g, " ")
     .trim();
@@ -204,13 +239,15 @@ export function respell(typed: string, known: Iterable<string>, shortest = 6): s
   return best;
 }
 
-/** Puts back the spaces people leave out: "terminal4", "gateb22", "T4B22", "TD22". */
+/** Puts back the spaces people leave out: "terminal4", "gateb22", "T4B22", "TD22", "skyclub". */
 function unglued(t: string): string[] {
-  const short = /^(t?\d)([a-z]\d{1,3}[a-z]?)$/.exec(t) ?? /^(t[a-g])(\d{1,3}[a-z]?)$/.exec(t);
-  if (short) return [short[1], short[2]];
+  const [, front, back] = /^(t?\d)([a-z]\d{1,3}[a-z]?)$/.exec(t) ?? /^(t[a-g])(\d{1,3}[a-z]?)$/.exec(t) ?? /^([a-z]{3,})(club|lounge|court)$/.exec(t) ?? [];
+  if (front) return [front, back];
   const [, word, rest] = /^([a-z]{3,})(\d\w*)$/.exec(t) ?? [];
   if (!word) return [t];
-  return TYPE_WORDS.has(word.slice(0, -1)) && !TYPE_WORDS.has(word) ? [word.slice(0, -1), word.slice(-1) + rest] : [word, rest];
+  // "Terminald22" ends in the gate's letter.
+  if (TYPE_WORDS.has(word.slice(0, -1)) && !TYPE_WORDS.has(word)) return [word.slice(0, -1), word.slice(-1) + rest];
+  return [word, ...unglued(rest)];
 }
 
 /** A typed word as it was meant: "secuirty" is security, "gaet 5" is gate 5, "concourseb" is concourse b. */
@@ -253,17 +290,29 @@ function gateNamed(label: string, here: Here): Thing[] {
 /** The type a word stands for, also when it's cut short ("termi 4", or "conco" while typing). */
 const typeOf = (t: string) => TYPE_WORDS.get(t) ?? (t.length >= 3 ? (["terminal", "concourse", "satellite", "gate"] as const).find((w) => w.startsWith(t)) : undefined);
 
+const isThing = (word: string) => PLAIN_THINGS.has(word) || THINGS.has(word);
+
 /** Whether "a" is only a word ("at a gate", "by a Starbucks") and not the letter ("I'm in A", "A gates", "a west"). */
 function isArticle(typed: readonly string[], i: number, said: readonly Thing[], here: Here): boolean {
   const next = typed[i + 1];
-  if (next === undefined || LETTER.test(next) || /^\d/.test(next) || here.afterA.has(next)) return false;
+  // Nothing after it takes an article: "A", "A or B", "A 12", "A level 3", "A west", "A near the food court".
+  if (next === undefined || LETTER.test(next) || /^(?:level)?\d/.test(next)) return false;
+  if (here.afterA.has(next) || PARTS.has(next) || SMALL.has(next)) return false;
+  // "Boarding Area A".
   if (/^(?:area|hall|wing|zone|section|building)$/.test(typed[i - 1] ?? "")) return false;
   const type = TYPE_WORDS.get(next);
-  if (!type) return !SMALL.has(next);
-  if (next.endsWith("s")) return false;
-  // "A concourse" is Concourse A when that's all they say, or what they start with.
-  return type === "gate" || (i > 0 && (said.length > 0 || typed.slice(i + 2).some((t) => !isSmall(t))));
+  // One of a thing has an article, and several don't: "A gates", "A lounges".
+  if (next.endsWith("s") && (type || isThing(next.slice(0, -1)))) return false;
+  const after = typed.slice(i + 2);
+  // "A gate" and "A concourse" are Concourse A's when that's all they say, and "A gate 12" is gate A12.
+  if (type === "gate") return !NUMBER.test(after[0] ?? "") && (i > 0 || after.length > 0);
+  if (type) return i > 0 && (said.length > 0 || after.some((t) => !isSmall(t)));
+  // "A Starbucks" starts with where they are, unless that comes later: "a Starbucks in T4". "At a Starbucks" is any one.
+  return i > 0 || isThing(next) || after.some((t) => /\d/.test(t) || LETTER.test(t) || TYPE_WORDS.has(t));
 }
+
+/** "3h" is a wait, except in Chicago's Terminal 3, Concourse H. */
+const isWait = (t: string, here: Here) => /^\d\d?h$/.test(t) && !here.names.has(t) && !here.halls.has(t);
 
 /**
  * A terminal's number at `i`, with its hall's letter where the airport has those: "4", "2E", "2 e", or "4B" for Terminal
@@ -271,25 +320,45 @@ function isArticle(typed: readonly string[], i: number, said: readonly Thing[], 
  */
 function terminalAt(typed: readonly string[], i: number, said: readonly Thing[], here: Here): { names: string[]; used: number; suffix: string } | null {
   const [, digit, letter] = /^(\d)([a-z]?)$/.exec(typed[i] ?? "") ?? [];
-  if (!digit) return null;
+  if (!digit || isWait(typed[i], here)) return null;
   const next = typed[i + 1] ?? "";
-  if (!letter && LETTER.test(next) && here.names.has(digit + next) && !(next === "a" && isArticle(typed, i + 1, said, here))) return { names: [digit + next], used: 2, suffix: "" };
+  const isApart = !letter && LETTER.test(next) && here.names.has(digit + next) && !(next === "a" && isArticle(typed, i + 1, said, here));
+  if (isApart) return { names: [digit + next], used: 2, suffix: "" };
   if (!letter || here.names.has(digit + letter)) return { names: [digit + letter], used: 1, suffix: "" };
-  return here.halls.has(digit + letter) ? { names: [digit, letter], used: 1, suffix: "" } : { names: [digit], used: 1, suffix: letter };
+  if (here.halls.has(digit + letter)) return { names: [digit, letter], used: 1, suffix: "" };
+  return { names: [digit], used: 1, suffix: letter };
 }
+
+/** "B22"; two letters only where gates have them, as "UA12" is a flight and "No1" a lounge. */
+const isLettered = (t: string, here: Here) => LETTERED.test(t) && (!/^[a-z]{2}/.test(t) || here.prefixes.has(t.slice(0, 2)));
+
+/** 1 for a letter at `i` that's the end of the gate before it ("B22 A"), and not a place of its own ("B22, C gates"). */
+function suffixAt(typed: readonly string[], i: number): number {
+  const [t = "", next = ""] = typed.slice(i);
+  return LETTER.test(t) && !TYPE_WORDS.has(next) && !NUMBER.test(next) ? 1 : 0;
+}
+
+/** "B22", "b 22", "a 22". */
+const readLettered: Rule = (typed, i, said, here) => {
+  const [t = "", next = ""] = typed.slice(i);
+  const apart = /^[a-z]{1,2}$/.test(t) && t !== "i" && NUMBER.test(next) && !isWait(next, here);
+  const label = apart ? t + next : t;
+  if (!isLettered(label, here)) return 0;
+  said.push(...gateNamed(label, here));
+  const used = apart ? 2 : 1;
+  return used + suffixAt(typed, i + used);
+};
 
 /** "Gate b22", "gate b 22", "gate 22", or "gate B". "Gate" alone says nothing. */
 const readGate: Rule = (typed, i, said, here) => {
   if (typeOf(typed[i]) !== "gate") return 0;
-  const [next = "", then = ""] = typed.slice(i + 1);
-  if (LETTERED.test(next) || NUMBER.test(next)) {
-    said.push(...gateNamed(next, here));
+  const next = typed[i + 1] ?? "";
+  if (NUMBER.test(next)) {
+    said.push({ kind: "gate", label: next });
     return 2;
   }
-  if (/^[a-z]{1,2}$/.test(next) && !SMALL.has(next) && NUMBER.test(then)) {
-    said.push(...gateNamed(next + then, here));
-    return 3;
-  }
+  const lettered = readLettered(typed, i + 1, said, here);
+  if (lettered) return 1 + lettered;
   if (!LETTER.test(next) || next === "i") return 1;
   said.push(name(null, next));
   return 2;
@@ -309,7 +378,7 @@ const readType: Rule = (typed, i, said, here) => {
     return 2;
   }
   const number = terminalAt(typed, i + 1, said, here);
-  const isNamed = type === "satellite" || here.words.has(typed[i - 1] ?? "");
+  const isNamed = here.words.has(type === "satellite" ? type : (typed[i - 1] ?? ""));
   if (number && (here.names.has(number.names[0]) || !isNamed)) {
     const [first, ...hall] = number.names;
     said.push(name(type, first), ...hall.map((h) => name(null, h)));
@@ -341,15 +410,11 @@ const readShort: Rule = (typed, i, said, here) => {
   return number.used + (apart ? 1 : 0);
 };
 
-/** "B22", "b 22", "a 22". */
-const readLettered: Rule = (typed, i, said, here) => {
-  const [t, next = ""] = typed.slice(i);
-  const apart = LETTER.test(t) && t !== "i" && NUMBER.test(next);
-  const label = apart ? t + next : t;
-  // "UA12" is a flight and "No1" a lounge: two letters only count where gates have them.
-  if (!LETTERED.test(label) || (/^[a-z]{2}/.test(label) && !here.prefixes.has(label.slice(0, 2)))) return 0;
-  said.push(...gateNamed(label, here));
-  return apart ? 2 : 1;
+/** "UA 123": a flight, whose number is no gate. */
+const readFlight: Rule = (typed, i) => {
+  const [code, number = ""] = typed.slice(i);
+  if (!/^\d{1,4}$/.test(number)) return 0;
+  return AIRLINE_CODES.has(code) || (CODES_LIKE_GATES.has(code) && number.length > 2) ? 2 : 0;
 };
 
 /** A number on its own: a terminal's (or a gate's) where one has it, else a gate's. */
@@ -357,23 +422,28 @@ const readNumber: Rule = (typed, i, said, here) => {
   const t = typed[i];
   const before = typed[i - 1] ?? "";
   if (!NUMBER.test(t)) return 0;
-  // "5 gates from B22".
-  if (typed[i + 1] === "gates") return 2;
-  // "Aspire Lounge 41".
-  if (here.lounges.has(t) && (LOUNGE_WORDS.has(before) || here.lounges.has(before))) {
+  if (COUNTED.has(typed[i + 1] ?? "")) return 2;
+  if (isWait(t, here)) return 1;
+  const number = terminalAt(typed, i, said, here);
+  const isPlace = number !== null && number.names.every((n) => here.names.has(n));
+  // "Aspire Lounge 41", and "Speedbird 178 T5": what's no gate here is something else's number.
+  const isLounge = here.lounges.has(t) && (LOUNGE_WORDS.has(before) || here.lounges.has(before));
+  if (isLounge || (!isPlace && (before === "lounge" || !here.hasGate(t)))) {
     said.push({ kind: "word", word: t });
     return 1;
   }
-  const number = terminalAt(typed, i, said, here);
-  const isPlace = number !== null && !number.suffix && number.names.every((n) => here.names.has(n));
   const last = said.findLast((s) => s.kind !== "word");
   // Right after a place, a plain number is a gate there ("T5 10"), but "terminal 4 or 5" and "2A/2C" are two places.
   const another = last?.kind === "name" && /^\d/.test(last.des) && /^(?:and|or|to)$/.test(before);
   if (!isPlace || (last && !another && number.names.join("").length === 1)) {
-    said.push({ kind: "gate", label: t });
+    // "Gates 1–59", "B22 or 24": right after a gate, it's another.
+    const isListed = said.at(-1) === last && last?.kind === "gate" && !last.bare && /^(?:and|or|to)$|\d/.test(before);
+    said.push({ kind: "gate", label: t, bare: !isListed });
     return 1;
   }
-  said.push(...number.names.map((n) => ({ ...name(null, n), ...(/^\d$/.test(t) && !last && { gate: t }) })));
+  // "5", and "5B" where Terminal 5 has no B.
+  const gate = !last && (/^\d$/.test(t) || number.suffix) ? t : undefined;
+  said.push(...number.names.map((n) => ({ ...name(null, n), gate })));
   return number.used;
 };
 
@@ -387,18 +457,22 @@ const readLetter: Rule = (typed, i, said, here) => {
   return 1;
 };
 
-const readWord: Rule = (typed, i, said) => {
-  if (!isSmall(typed[i])) said.push({ kind: "word", word: typed[i], last: i === typed.length - 1 });
+const readWord: Rule = (typed, i, said, here) => {
+  if (!isSmall(typed[i]) && typed[i] !== here.code) said.push({ kind: "word", word: typed[i], last: i === typed.length - 1 });
   return 1;
 };
 
-const RULES: readonly Rule[] = [readGate, readType, readShort, readLettered, readNumber, readLetter, readWord];
+const RULES: readonly Rule[] = [readGate, readType, readShort, readFlight, readLettered, readNumber, readLetter, readWord];
 
 /** Splits text into the things a place is named by, at an airport where they're called what `here` says. */
 export function readPlace(text: string, here: Here): Query {
   const raw = clean(text).replace(/\bi m\b/g, "im").split(" ").filter(Boolean).flatMap(unglued);
   const said = raw.map((t, i) => meant(t, raw[i + 1], here)).join(" ");
-  const s = joined(said.replace(LINKED, "$1 ")).replace(NUMBERED, "$1$2").replace(A_CHECKPOINT, "$1 ");
+  const s = joined(said.replace(LINKED, "$1 "))
+    .replace(NUMBERED, "$1$2")
+    .replace(CHECKPOINT_NUMBER, (all, checkpoint, number) => (here.names.has(number) ? all : checkpoint))
+    .replace(A_CHECKPOINT, "$1 ")
+    .replace(BEFORE_FLYING, "");
 
   const typed = s
     .replace(SIDE_WORDS, " ")
@@ -406,12 +480,14 @@ export function readPlace(text: string, here: Here): Query {
     .filter(Boolean)
     // "Terminal four", but not "Capital One".
     .map((t, i, all) => (all.length === 1 || typeOf(all[i - 1] ?? "") ? (NUMBER_WORDS.get(t) ?? t) : t));
-  const things: Thing[] = [];
+  let things: Thing[] = [];
   for (let i = 0; i < typed.length; ) {
     let used = 0;
     for (const rule of RULES) if ((used = rule(typed, i, things, here))) break;
     i += used;
   }
+  // "Delta 456, gate B22": with a gate said in full, a number on its own is something else's.
+  if (things.some((t) => t.kind === "gate" && !t.bare)) things = things.filter((t) => t.kind !== "gate" || !t.bare);
 
   const lounge = typed.some((t) => LOUNGE_WORDS.has(t));
   const pastSecurity = things.some((t) => t.kind === "gate" || (lounge && t.kind === "word" && here.lounges.has(t.word)));

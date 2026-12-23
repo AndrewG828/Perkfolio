@@ -50,6 +50,7 @@ test("a terminal, however it's written, is found", () => {
   for (const text of ["Terminal 4", "terminal 4", "T4", "t 4", "term 4", "Terminal four", "I'm in terminal 4", "currently at T4!"]) assert.equal(where("JFK", text), "Terminal 4 (main hall)", text);
   for (const text of ["TBIT", "Tom Bradley", "bradley", "tom brad", "international terminal"]) assert.equal(where("LAX", text), "Tom Bradley International Terminal", text);
   for (const text of ["Concourse B", "concourse b", "b", "B gates", "conc b", "terminal B"]) assert.equal(where("DEN", text), "Concourse B", text);
+  for (const text of ["T04", "terminal 04", "Ｔ４", "terminal no. 4", "T#4"]) assert.equal(where("JFK", text), "Terminal 4 (main hall)", text);
   assert.equal(where("LHR", "T5"), "Terminal 5");
   assert.equal(where("SFO", "terminal 1"), "Harvey Milk Terminal 1");
   assert.equal(where("PHL", "a west"), "Terminal A-West");
@@ -216,6 +217,7 @@ test("what the page gets when nothing is clear keeps meaning what was typed", ()
   assert.equal(value("LAX", "5"), "@5");
   assert.equal(value("LAX", "  tbit "), "@B");
   assert.equal(value("JFK", "food court"), "food court");
+  assert.equal(value("ORD", "2b"), "2b", "Terminal 2 or gate B2");
   for (const nothing of ["", "   ", "?!"]) assert.equal(value("JFK", nothing), "");
   // Links shared before mean the same.
   assert.equal(where("LAX", "5"), "Gate 5 · Terminal 1");
@@ -227,7 +229,7 @@ test("what the page gets when nothing is clear keeps meaning what was typed", ()
 test("A is the letter, except before a word like gate or bar", () => {
   for (const [code, nav] of Object.entries(airportNav)) {
     if (!nav.zones.some((z) => z.gates?.some((r) => r.prefix === "A"))) continue;
-    for (const text of ["in A", "at A", "near A", "by A", "I'm in A", "A gates", "A"]) assert.match(first(code, text) ?? "", /^@/, `${code} "${text}"`);
+    for (const text of ["in A", "at A", "near A", "by A", "I'm in A", "A gates", "A gate", "A lounges", "A Starbucks", "A level 3", "A", "A north end"]) assert.match(first(code, text) ?? "", /^@/, `${code} "${text}"`);
     for (const text of ["I'm at a gate", "at a bar", "by a lounge"]) assert.deepEqual(findPlaces(nav, text, loungesAt(code)), [], `${code} "${text}"`);
   }
   check("SFO", { "Boarding Area A": "@A", "Boarding Area G": "@G" });
@@ -236,6 +238,9 @@ test("A is the letter, except before a word like gate or bar", () => {
   check("PHL", { "at a gate in Terminal B": "@B" });
   check("DEN", { "concorse a": "@A", "a 34": "A34" });
   check("ATL", { "A concourse, near the center": "@A", "at a concourse near B22": "B22" });
+  check("JFK", { "a Starbucks in terminal 4": "@4", "at A gate 12": "A12", "a gate near T4": "@4" });
+  check("SLC", { "A west": "@A", "a east": "@A" });
+  check("DTW", { "A north": "@A", "A center": "@A" });
 });
 
 test("a gate right after terminal or concourse is that gate", () => {
@@ -251,6 +256,48 @@ test("a gate right after terminal or concourse is that gate", () => {
   check("BDL", { "East concourse 7": "7" });
 });
 
+test("a gate's letter may be the one they gave its concourse, and a letter after a gate is only the end of its number", () => {
+  check("PHX", { "T4 B gate 12": "B12", "T3 F gate 5": "F5" });
+  check("ORD", { "concourse k gate 12": "K12", "T3 H gate 8": "H8" });
+  check("SFO", { "boarding area F gate 14": "F14" });
+  check("HNL", { "concourse e gate 1": "E1" });
+  check("ATL", { "gate b 12 a": "B12", "B12, C concourse": ["B12", "@C"] });
+  check("CLT", { "e38 a": "E38" });
+});
+
+test("a letter after a number is a hall's, the gate's own (22B for B22), or nobody's", () => {
+  check("DEN", { "22b": "B22", "gate 22B": "B22", "concourse a gate 22b": "A22" });
+  check("ATL", { "12d": "D12" });
+  check("SJC", { "gate 22b": "B22" });
+  check("JFK", { "T4 22b": "B22", "4b": "@4B", "T8 12b": "12", "gate 4 b22": "B22", "B22 or 24": "B22" });
+  // Where there are plain numbers too, it may be either.
+  check("CDG", { "gate 20k": ["20", "K20"], "2E": ["@2EK", "@2EL", "@2EM"] });
+  // Terminal 5 has no B, but it's still Terminal 5 before it's gate 5.
+  check("LAX", { "5b": "@5", "gate 5b": "5", "gate 25b": "25" });
+  check("SYD", { "2a": "@2" });
+  check("ORD", { "2b": ["@EF", "B2"] });
+});
+
+test("the number of a flight, a wait, a checkpoint or the people with them isn't a gate", () => {
+  check("JFK", { "DL 456 gate b22": "B22", "delta 456, B22": "B22", "delta 456 terminal 4": "@4", "B6 512, T5": "@5" });
+  check("ORD", { "UA 123 B12": "B12", "UA123 b12": "B12" });
+  check("SFO", { "united 85 gate G94": "G94", "UA 85 terminal 3": "@3" });
+  check("LHR", { "BA 178 T5": "@5", "speedbird 178 terminal 5": "@5" });
+  check("MCO", { "gates 1-59": ["1", "59"], "gate 5 or 100": ["5", "100"] });
+  check("JFK", { "2 people at terminal 4": "@4", "me and 2 kids at T4": "@4", "3 bags, T4": "@4", "1h layover at T4": "@4", "T4 in 1.5 hours": "@4", "17.45 T4": "@4", "2h30 at T4": "@4", "3h at T4": "@4" });
+  check("LAX", { "international terminal 3h": "@B", "terminal 4 3h": "@4" });
+  check("DEN", { "at B, 3h layover": "@B", "gate b, 3h": "@B", "B 3": "B3" });
+  check("ORD", { "terminal 3 H": "@HK", "3H": "@HK" });
+  check("LAX", { "T1.5": "@1" });
+  check("LAX", { "2 hours before my flight at T4": "@4", "T4 before boarding": "@4", "T4 before security": "landside:4" });
+  check("AUS", { "checkpoint 2": "landside:BJ" });
+  check("SEA", { "checkpoint 3": "landside", "security 4": "landside" });
+  check("JFK", { "security 4": "landside:4", "T4 checkpoint 2": "landside:4" });
+  check("LAX", { "platform 2": [] });
+  check("JFK", { "boarding at 5 o'clock, T4": "@4", "flight at 8 oclock terminal 4": "@4" });
+  check("AMS", { "KLM Crown Lounge 52": [], "lounge 2": "@L2" });
+});
+
 test("a name two places share asks, and a lounge's \"Concourse H/J\" doesn't stand in for the place next door", () => {
   check("MIA", { "Terminal J": "@J", "concourse h": "@H" });
   check("MCO", { "Terminal A": ["@1", "@3", "@2", "@4"], "Terminal B": ["@1", "@3", "@2", "@4"], "Terminal A gate 102": "102", "terminal a gate 40": "40", "Terminal B, Airside 4": "@4" });
@@ -263,12 +310,55 @@ test("a name two places share asks, and a lounge's \"Concourse H/J\" doesn't sta
   check("SFO", { "International Terminal": ["@G", "@A"] });
 });
 
-test("a satellite is the place called one, and its number is only a guess where none is", () => {
+test("a satellite is the place called one, never the building it belongs to or a terminal with its number", () => {
   check("NRT", { "satellite 2": "@2S", "T2 satellite": "@2S", "terminal 2": "@2" });
   check("BOS", { "satellite A": "@AS", "Terminal A": "@A" });
   check("MIA", { "E satellite": "@ES", "Concourse E": "@E" });
-  check("LHR", { "satellite 5B": "@5B" });
-  check("CDG", { "satellite 3": ["@3"] });
+  check("LHR", { "satellite 5B": "@5B", "terminal 5 satellite": ["@5B", "@5C", "@5"], "terminal 2 satellite": ["@2B", "@2"] });
+  check("CDG", { "satellite 3": [], "satellite 4": [] });
+  check("SEA", { "satellite 5": ["S5", "N5"] });
+  // Terminal 1 has a north end besides its North Satellite.
+  check("HND", { "Terminal 1 North Wing": ["@1N", "@1"], "Terminal 1 North Satellite": "@1N" });
+});
+
+test("a building several places are in asks which, unless one is its main hall", () => {
+  check("DTW", { "McNamara Terminal": ["@A", "@B", "@C"], mcnamara: ["@A", "@B", "@C"], "McNamara Terminal, Concourse C": "@C" });
+  check("HNL", { "Terminal 2": ["@C", "@E", "@G"], "Terminal 1": ["@A", "@B"] });
+  // A lounge's terminal is written on one of them only ("Terminal 2"), which doesn't make that one the building.
+  for (const [code, nav] of Object.entries(airportNav)) {
+    const names = (z: NavZone) => [z.name, ...(z.aliases ?? [])];
+    for (const z of nav.zones.filter((z) => z.gates))
+      for (const building of (z.terminals ?? []).filter((t) => !names(z).includes(t))) {
+        const isShared = nav.zones.some((o) => o !== z && names(o).some((n) => n.startsWith(`${building},`)));
+        if (isShared) assert.notEqual(clearWinner(findPlaces(nav, building, loungesAt(code)))?.zone, z.id, `${code} "${building}"`);
+      }
+  }
+});
+
+test("a word that only describes says too little alone, unless it's a place's whole name", () => {
+  check("JFK", { "main terminal": ["@4"], "great hall": [], "T4 main hall": "@4" });
+  check("PDX", { "main hall": ["@C", "@B", "@D", "@E"], "south hall": "@C", "north hall": [] });
+  check("DEN", { "great hall": "@J", "main terminal": "@J", hall: ["@J"] });
+  check("CDG", { schengen: ["@1S"], "non-schengen": ["@1"] });
+  check("SEA", { north: ["@N"], "north satellite": "@N", "south security": ["landside:B", "landside:A"] });
+  // "Main hall" is Denver's "Main Terminal": what kind of place it is doesn't matter, nor what's only in parentheses.
+  const telling = (name: string) => name.toLowerCase().replace(/ \(.*\)| ?\b(?:terminal|concourse|hall|gates|departures)\b/g, "");
+  const words = ["north", "south", "east", "west", "main hall", "main terminal", "central", "international", "domestic", "schengen", "non-schengen"];
+  for (const [code, nav] of Object.entries(airportNav))
+    for (const word of words) {
+      const id = clearWinner(findPlaces(nav, word, loungesAt(code)))?.zone;
+      const zone = nav.zones.length > 1 && nav.zones.find((z) => z.id === id);
+      if (zone) assert.ok([zone.name, ...(zone.aliases ?? [])].some((name) => telling(name) === telling(word)), `${code} "${word}" goes to ${zone.name}`);
+    }
+});
+
+test("a word like international is the place's own, or only describes a place that's named", () => {
+  check("MEL", { "qantas international": ["@1", "@2"], "virgin international": ["@3", "@2"], qantas: "@1", "qantas domestic": "@1" });
+  check("SYD", { "jetstar international": ["@2", "@1B", "@1C"], "1B": "@1B", "1c": "@1C" });
+  check("CDG", { "2F schengen": "@2F" });
+  check("HKG", { "south hall": [], "north end of West Hall": "@West" });
+  // Before the word is finished, too.
+  check("MEX", { intern: ["@1N", "@1D", "@2"], dom: ["@1D", "@1N", "@2"] });
 });
 
 test("a letter in what the map calls a building isn't the terminal of that letter", () => {
@@ -288,6 +378,30 @@ test("a lounge's name isn't a number or a gate, and a number's name is a number 
   checkLounge("ATL", /The Club/, /^Concourse F/, ["the club", "The Club ATL"]);
   assert.ok(findPlaces(airportNav.LAX, "delta one", loungesAt("LAX")).every((p) => /Delta/.test(p.title)), "not gate 1 or Terminal 1");
   check("JFK", { "terminal one": "@1", four: "@4" });
+});
+
+test("a lounge that isn't at the airport isn't another one there", () => {
+  // "United Club" where there's only a Delta Sky Club, or "American Airlines lounge" where there's only Turkish Airlines'.
+  const brands: [string, RegExp][] = [
+    ["United Club", /united/i],
+    ["Admirals Club", /admirals/i],
+    ["Delta Sky Club", /delta/i],
+    ["Qantas Club", /qantas/i],
+    ["Air Canada lounge", /canada/i],
+    ["British Airways lounge", /british/i],
+    ["American Airlines lounge", /admirals|american/i],
+    ["Lufthansa Business Lounge", /lufthansa/i],
+  ];
+  for (const [code, nav] of Object.entries(airportNav))
+    for (const [text, brand] of brands) {
+      if (loungesAt(code).some((l) => brand.test(`${l.name} ${l.network}`))) continue;
+      const lounge = findPlaces(nav, text, loungesAt(code)).find((p) => p.kind === "lounge");
+      assert.equal(lounge, undefined, `${code} "${text}" offers ${lounge?.title}`);
+    }
+  // "Club" alone is The Club, though, and a brand that's there may have any of the common words with it.
+  checkLounge("BWI", /The Club/, /^Concourse D/, ["the club", "club bwi", "club lounge"]);
+  checkLounge("CUN", /Mera/, /^Terminal 3/, ["mera business lounge"]);
+  checkLounge("LGA", /Delta/, /^Terminal C/, ["delta terminal", "skyclub"]);
 });
 
 test("words nobody needs don't sink a place that's clear", () => {
@@ -314,6 +428,20 @@ test("misspelled words are read as they were meant", () => {
   check("LAX", { "tom bradely": "@B" });
   check("SEA", { "noth satellite": "@N", "suth satellite": "@S" });
   check("AMS", { "nn-schengen D gates": "@D" });
+  check("JFK", { terminal4b22: "B22", "T4 foodcourt": "@4" });
+});
+
+test("a word that's only begun doesn't lead anywhere it wouldn't when finished", () => {
+  for (const [code, nav] of Object.entries(airportNav)) {
+    const placeOf = (text: string) => clearWinner(findPlaces(nav, text, loungesAt(code)))?.value;
+    for (const word of ["international", "domestic", "checkpoint", "satellite", "business lounge", "united club"])
+      for (let i = 2; i < word.length; i++) {
+        const begun = word.slice(0, i);
+        // "United c" may be all they mean: United, in Concourse C.
+        const place = / .$/.test(begun) ? undefined : placeOf(begun);
+        if (place) assert.equal(place, placeOf(word), `${code} "${begun}"`);
+      }
+  }
 });
 
 test("in other languages, with or without the accents", () => {
@@ -343,7 +471,7 @@ test("at every airport, a terminal or concourse is found by all its names, in fu
       for (const name of new Set(namesOf(z))) {
         const sameName = nav.zones.filter((o) => namesOf(o).includes(name)).map((o) => o.id);
         const [, type, short] = /^(Terminal|Concourse) (\w)$/.exec(name) ?? [];
-        const texts = [name, name.toUpperCase(), `I am at ${name}`, `I just landed at ${name}, near a bar`];
+        const texts = [name, name.toUpperCase(), `I am at ${name}`, `I just landed at ${name}, near a bar`, `UA 123, ${name}`, `2 people at ${name}`, `${name} for 2 more hours`];
         if (type) texts.push(short, `${short} ${type}`, `${type.replace("i", "")} ${short}`);
         if (type === "Terminal") texts.push(`T${short}`, `t ${short}`, `i'm in t${short}!`);
         wrong.push(...texts.map((text) => misplaced(code, text, (p) => sameName.includes(p.zone ?? ""))));
@@ -378,7 +506,8 @@ test("at every airport, gates are found in the words people use, by security or 
           const gate = `${prefix}${n}`;
           const isIt = (p: PlaceMatch) => p.kind === "gate" && p.zone === z.id && p.title === `Gate ${gate}`;
           const texts = [`gate ${gate}`, `Gate ${prefix}-${n}.`, `gate ${gate} by security`, `just before gate ${gate}`, `my gate is ${gate}`, `I am at gate ${gate}, waiting to board`];
-          if (prefix) texts.push(gate, `${gate} by security`, `terminal ${gate}`, `concourse ${gate}`, `gate ${prefix.toLowerCase()} ${n}`);
+          texts.push(`UA 123 gate ${gate}`, `delta 456 gate ${gate}`, `2 people at gate ${gate}`, `1h layover, gate ${gate}`);
+          if (prefix) texts.push(gate, `${gate} by security`, `terminal ${gate}`, `concourse ${gate}`, `gate ${prefix.toLowerCase()} ${n}`, `gate ${n}${prefix}`);
           wrong.push(...texts.map((text) => misplaced(code, text, isIt)));
           // A number alone may be the terminal's instead, but the gate is offered.
           if (!findPlaces(nav, gate, loungesAt(code)).some(isIt)) wrong.push(`${code} "${gate}" doesn't offer the gate in ${z.name}`);
