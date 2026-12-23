@@ -7,7 +7,9 @@ import { loungeNetworks } from "@/shared/data/networks";
 import { cn } from "@/shared/lib/format";
 import { closedLabel } from "@/shared/lib/lounge-access";
 import { formatWalk, stepTime, stretchOf, type MapStep } from "@/shared/lib/measured-route";
+import type { CheckIn } from "@/shared/lib/lounge-check-in";
 import { appleMapsUrl, googleMapsUrl, inSentence, type Route } from "@/shared/lib/wayfinding";
+import { LoungeCheckIn } from "./lounge-check-in";
 import { StepIcon } from "./step-icon";
 
 export type WayState = "open" | "no" | "closed" | "any";
@@ -24,6 +26,7 @@ export interface LoungeWay {
   otherSide: Route["otherSide"];
   steps: MapStep[];
   cards: string[];
+  checkIn: CheckIn | null;
 }
 
 export interface WayGroup {
@@ -231,6 +234,7 @@ export function WayDetails({
           <Info className="mt-0.5 h-3.5 w-3.5 shrink-0 text-brand" aria-hidden /> {lounge.notes}
         </p>
       )}
+      {way.checkIn && <LoungeCheckIn checkIn={way.checkIn} cardsChecked={way.state !== "any"} className="mt-3 mb-3 first:mt-0" />}
       {!pending && steps.length > 0 && (
         <ol>
           {steps.map((s, i) => {

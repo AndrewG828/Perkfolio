@@ -2,6 +2,7 @@ import { useLayoutEffect, useRef, type Ref } from "react";
 import { AlertTriangle, ChevronLeft, ChevronRight, ListOrdered, MapPin, X } from "lucide-react";
 import { cn } from "@/shared/lib/format";
 import { formatWalk, stepTime } from "@/shared/lib/measured-route";
+import { AmexAppButton } from "../lounge-check-in";
 import type { LoungeWay } from "../lounge-ways";
 import { StepIcon } from "../step-icon";
 
@@ -30,6 +31,7 @@ export function WayCard({ ref, way, step, onStep, playing, miles, full }: { ref:
     onStep(i >= 0 && i < steps.length ? i : null);
   };
   const [first, last] = [step === 0, step === steps.length - 1];
+  const arriving = last || steps.length === 1;
   return (
     <div ref={ref} className="absolute top-3 left-3 z-10 max-w-[calc(100%-4.75rem)] sm:max-w-[360px]" aria-live="polite">
       {now ? (
@@ -86,6 +88,7 @@ export function WayCard({ ref, way, step, onStep, playing, miles, full }: { ref:
           )}
         </div>
       )}
+      {full && arriving && !playing && way.checkIn?.by === "amex" && <AmexAppButton appUrl={way.checkIn.appUrl} className="mt-2 rounded-xl shadow-[var(--shadow-lift)]" />}
     </div>
   );
 }

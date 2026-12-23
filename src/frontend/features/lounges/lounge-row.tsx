@@ -7,6 +7,7 @@ import type { Airport, Card, Lounge } from "@/shared/data/types";
 import { loungeNetworks } from "@/shared/data/networks";
 import { loungeGuestRules } from "@/shared/data/travel/lounge-guest-rules";
 import { closedLabel, networksFor, type LoungeAccessGrant } from "@/shared/lib/lounge-access";
+import { checkInFor } from "@/shared/lib/lounge-check-in";
 import { cardsWithRules, copayText, costLabel, guestCosts, locationRuleFor, noGuests } from "@/shared/lib/guest-cost";
 import { shortCardName } from "@/shared/lib/card-name";
 import { checkTerms } from "@/shared/lib/card-terms";
@@ -14,6 +15,7 @@ import { getCard } from "@/shared/data/cards";
 import { CardArt } from "@/frontend/components/card-art";
 import { cn } from "@/shared/lib/format";
 import { GuestCost, costText, useGuestCount } from "./guest-cost";
+import { CheckInLinks } from "./lounge-check-in";
 
 export function LoungeRow({
   lounge,
@@ -36,6 +38,7 @@ export function LoungeRow({
 }) {
   const net = loungeNetworks[lounge.network];
   const ok = access.length > 0;
+  const checkIn = closed ? null : checkInFor(lounge, checking ? access : "any card");
 
   // Guest cost: with the cards that open this lounge, or (when not checking a wallet) every card with guest rules.
   const params = useSearchParams();
@@ -123,6 +126,7 @@ export function LoungeRow({
                       <Navigation className="h-3.5 w-3.5" /> Directions
                     </button>
                   )}
+                  {checkIn?.by === "amex" && <CheckInLinks checkIn={checkIn} place={`${lounge.name} at ${airport.code}`} className="items-center gap-1 text-sm font-medium text-brand hover:underline" />}
                   {canPriceGuests && (
                     <button
                       type="button"
