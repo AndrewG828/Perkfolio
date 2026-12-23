@@ -32,7 +32,7 @@ export function MapAppsPanel({
         </label>
         <select
           id="to-lounge"
-          className="input h-11 max-w-full min-w-0 flex-1 text-sm"
+          className="input h-11 max-w-full min-w-0 flex-1 text-sm pointer-coarse:text-base"
           value={target?.id ?? ""}
           onChange={(e) => {
             const l = lounges.find((x) => x.id === e.target.value);

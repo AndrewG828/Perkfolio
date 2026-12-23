@@ -442,7 +442,7 @@ function Visit({ code, nav, photo }: AirportViewProps) {
                 {networksHere.length > 1 && (
                   <select
                     aria-label="Lounge network"
-                    className="h-8 max-w-[9.5rem] shrink-0 cursor-pointer rounded-md border border-line bg-white px-2 text-[13px] font-medium text-ink-2"
+                    className="h-8 max-w-[9.5rem] shrink-0 cursor-pointer rounded-md border border-line bg-white px-2 text-[13px] font-medium text-ink-2 pointer-coarse:h-10 pointer-coarse:text-base"
                     value={network}
                     onChange={(e) => setNetwork(e.target.value as LoungeNetwork | "all")}
                   >
