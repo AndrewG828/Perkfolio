@@ -35,12 +35,11 @@ export class Space {
     this.taken = new Uint8Array(this.cols * this.rows);
   }
 
-  private cells(left: number, top: number, w: number, h: number): number[] {
+  private everyCell(left: number, top: number, w: number, h: number, check: (i: number) => boolean): boolean {
     const [c0, c1] = [Math.max(0, Math.floor(left / CELL_PX)), Math.min(this.cols - 1, Math.floor((left + w) / CELL_PX))];
     const [r0, r1] = [Math.max(0, Math.floor(top / CELL_PX)), Math.min(this.rows - 1, Math.floor((top + h) / CELL_PX))];
-    const out: number[] = [];
-    for (let r = r0; r <= r1; r++) for (let c = c0; c <= c1; c++) out.push(r * this.cols + c);
-    return out;
+    for (let r = r0; r <= r1; r++) for (let c = c0; c <= c1; c++) if (!check(r * this.cols + c)) return false;
+    return true;
   }
 
   private onMap(left: number, top: number, w: number, h: number) {
@@ -48,16 +47,21 @@ export class Space {
   }
 
   free(left: number, top: number, w: number, h: number, mayCover: TakenBy = TAKEN.nothing): boolean {
-    return this.onMap(left, top, w, h) && this.cells(left, top, w, h).every((i) => this.taken[i] <= mayCover);
+    return this.onMap(left, top, w, h) && this.everyCell(left, top, w, h, (i) => this.taken[i] <= mayCover);
   }
 
   costOfCovering(left: number, top: number, w: number, h: number): number {
     if (!this.onMap(left, top, w, h)) return Infinity;
-    return this.cells(left, top, w, h).reduce((cost, i) => cost + COST_PER_CELL[this.taken[i]], 0);
+    let cost = 0;
+    this.everyCell(left, top, w, h, (i) => (cost += COST_PER_CELL[this.taken[i]]) < Infinity);
+    return cost;
   }
 
   take(left: number, top: number, w: number, h: number, by: TakenBy = TAKEN.mark) {
-    for (const i of this.cells(left, top, w, h)) this.taken[i] = Math.max(this.taken[i], by);
+    this.everyCell(left, top, w, h, (i) => {
+      if (this.taken[i] < by) this.taken[i] = by;
+      return true;
+    });
   }
 
   takePanel(left: number, top: number, w: number, h: number) {
