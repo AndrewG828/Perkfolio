@@ -18,6 +18,11 @@ function asRow({ airport, place, from }: AirportResult): string {
 }
 const listed = (text: string) => searchResults(text, ours, terminals).map(asRow);
 
+const NAMED_BY_A_WORD_OF_ITS_OWN: Record<string, string> = {
+  ATL: "hartsfield", BOS: "logan", DCA: "reagan", IAD: "dulles", LAS: "vegas", LGA: "laguardia", ORD: "o'hare", SAN: "san diego", LHR: "heathrow", AMS: "schiphol",
+  ARN: "arlanda", DEL: "delhi", PKX: "daxing", PVG: "pudong", SHA: "hongqiao", HND: "haneda", NRT: "narita", SIN: "changi",
+};
+
 type FirstRow = string;
 type FirstRows = string[];
 function check(cases: Record<string, FirstRow | FirstRows>) {
@@ -151,9 +156,11 @@ test("two airports are both listed, the one you're flying to last; else one type
 test("the airport you're flying to never replaces the one you're at, even when only its code is typed", () => {
   check({
     "heathrow terminal 5, flight to jfk at 7": "LHR @5",
-    "ohare terminal 3, flight to paris at 7": ["ORD @HK", "ORD @G", "ORD @L", "CDG @3", "ORD", "CDG"],
+    "ohare terminal 3, flight to paris at 7": ["ORD @HK", "ORD @G", "ORD @L", "ORD", "CDG"],
     "flight to denver at 5 from ohare concourse b": ["ORD @B", "DEN @B", "ORD", "DEN"],
     "delta to atlanta from jfk t4": "JFK @4",
+    "seattle main terminal to jfk": ["SEA ?main terminal to", "JFK"],
+    "lax bradley to tokyo": ["LAX @B", "LAX", "HND", "NRT"],
     "waiting for denver flight at ohare": ["ORD", "DEN"],
     "jfk t4 then lhr t5": "JFK @4",
     "las to jfk": ["LAS", "JFK"],
@@ -174,6 +181,10 @@ test("neither does the one you came from", () => {
     "connecting from jfk at heathrow t5": "LHR @5",
     "connecting to lax from jfk t4": "JFK @4",
     "close to lax terminal 4, coming from san": "LAX @4",
+    "my flight from lax just landed, now at jfk t4": "JFK @4",
+    "flight from o'hare landed at bradley": ["BDL", "ORD"],
+    "flew from denver, stuck in atlanta b18": "ATL B18",
+    "leaving from jfk t4, arriving at lax at 5": "JFK @4",
   });
 });
 
@@ -186,8 +197,39 @@ test("where you're going isn't passed on as where you are, unless it's a place a
     "jfk close to starbucks": ["JFK ?close to starbucks"],
     "jfk starbucks, flight to nashville": ["JFK ?starbucks flight to nashville"],
     "fort lauderdale to jfk": ["JFK ?fort lauderdale to"],
-    "cun the lounge cancún": ["CUN @2", "CUN"],
+    "in dallas trying to get to miami": ["DFW", "MIA"],
+    "flying jfk to lax tomorrow": ["JFK", "LAX"],
+    "changing planes at frankfurt": ["FRA"],
   });
+});
+
+test("two airports of one city are told apart, however often its name is typed", () => {
+  check({
+    "tokyo haneda to tokyo narita": ["HND", "NRT"],
+    "tokyo narita to tokyo haneda": ["NRT", "HND"],
+    "jfk to new york laguardia": ["JFK", "LGA"],
+    "lga to jfk new york": ["LGA", "JFK"],
+    "newark to nyc jfk": ["EWR", "JFK"],
+    "washington dulles to washington reagan": ["IAD", "DCA"],
+    "dca to baltimore washington": ["DCA", "BWI"],
+    "shanghai pudong t2, flight to shanghai hongqiao": ["PVG @2D", "PVG @2I", "PVG", "SHA"],
+    "jfk terminal 4 new york": ["JFK @4"],
+    "ewr terminal b new york": ["EWR @B1", "EWR @B2", "EWR @B3", "EWR"],
+  });
+});
+
+test("from any airport to any other, the one you're at comes first", () => {
+  const nameOf = (code: string) => NAMED_BY_A_WORD_OF_ITS_OWN[code] ?? code.toLowerCase();
+  for (const here of ours) for (const other of ours) {
+    if (here === other) continue;
+    const [at, away] = [nameOf(here.code), nameOf(other.code)];
+    const saidLikeThis = [`${at} to ${away}`, `my flight from ${away} just landed, now at ${at}`, `in ${at} on my way to ${away}`];
+    for (const said of saidLikeThis) assert.deepEqual(listed(said), [here.code, other.code], said);
+  }
+});
+
+test("a lounge named after its airport is found with the airport's name typed too", () => {
+  check({ "changi lounge sin": "SIN landside:J", "ezeiza lounge eze": "EZE @I:23", "cun the lounge cancún": "CUN @2" });
 });
 
 test("every airport the words name is offered, by its nicknames and with its name misspelled too", () => {

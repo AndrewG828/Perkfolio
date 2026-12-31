@@ -201,7 +201,7 @@ test("Atlanta's Plane Train has all its stations past security, and the train to
 });
 
 test("not through security yet, in the ways people say it", () => {
-  const notYet = ["T4 not through security yet", "haven't cleared security at terminal 4", "about to go through security T4", "haven't been through security, terminal 4", "before going through security at T4", "not past security terminal 4", "can't get through security T4", "didn't make it past security, terminal 4", "haven’t cleared security, T4", "going through the checkpoint at T4", "not done with security T4", "haven't done security T4", "almost through security T4", "no security yet, T4", "haven't finished security, T4", "haven't gotten out of security at T4"];
+  const notYet = ["T4 not through security yet", "haven't cleared security at terminal 4", "about to go through security T4", "haven't been through security, terminal 4", "before going through security at T4", "before going airside for my flight, T4", "not past security terminal 4", "can't get through security T4", "didn't make it past security, terminal 4", "haven’t cleared security, T4", "going through the checkpoint at T4", "not done with security T4", "haven't done security T4", "almost through security T4", "no security yet, T4", "haven't finished security, T4", "haven't gotten out of security at T4"];
   const before = ["terminal 4 check-in", "T4 curb", "terminal 4 arrivals", "baggage claim terminal 4", "just got dropped off at T4 departures, need to check in", "T4 outside security", "T4 parking garage", "terminal 4 bag drop", "terminal 4 TSA line", "passport control T4", "dropping my bags off T4", "in front of terminal 4", "T4, past the shops by security", "getting dropped off at T4", "parked at T4", "in a cab to T4", "getting picked up at T4", "picking up my bags at T4", "waiting for our suitcases T4", "just got out of the car, T4 security", "finished breakfast, T4 security", "did my bag drop, T4 security", "to the left of security at T4", "on the sidewalk at T4"];
   const past = ["inside security at T4", "T4 past security", "through security at terminal 4", "just cleared TSA at T4", "T4 after passport control", "T4 after going through security", "other side of security, T4", "T4 airside", "T4 airside, by security", "in front of the food court, T4", "just got out of security at T4", "finished with security, T4", "already did security at T4", "T4 security done", "just left security T4", "completed security at T4", "done with the T4 security line"];
   check("JFK", Object.fromEntries([...[...notYet, ...before].map((t) => [t, "landside:4"]), ...past.map((t) => [t, "@4"])]));
@@ -365,6 +365,11 @@ test("an hour after the name of a terminal or its gates isn't one of its gates",
   check("ATL", { "gate c15ish": "C15", "gate a 9ish": "A9", "gate b, 9ish": "@B", "A 5:": "A5", "b gates 11:": "B11" });
   check("AMS", { "departures 2:": "@L2" });
   check("JFK", { "t8 departures 7ish": "@8" });
+});
+
+test("a single number after \"in\" is a terminal's, not minutes to a flight, unless a flight comes before it", () => {
+  check("LAX", { "today in 4": "@4", "tonight in 4": "@4", "t4, flight tonight in 45": "@4" });
+  check("LHR", { "connecting in 5": "@5", "t3 connecting to rome in 45": "@3" });
 });
 
 test("a number after a flight that's someone's gate stays one", () => {

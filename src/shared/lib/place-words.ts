@@ -66,10 +66,10 @@ const FILLER_WORDS = wordSet(
   "at in on to from of off by for with or and the no not yet still just now currently right already have havent has hasnt had",
   "go going gone got get getting headed heading want need find looking close closest nearest next near nearby beside between",
   "around across opposite front behind inside located standing sitting waiting arriving arrived arrival landing landed boarding",
-  "arrive arrives departing departure departures leaving leave leaves flying board boards takeoff closes closing until till connecting connection transfer transit layover stopover delayed stuck",
+  "arrive arrives departing departure departures leaving leave leaves flying flew way trying change changing board boards takeoff closes closing until till connecting connection transfer transit layover stopover delayed stuck",
   "after past passed through cleared clear beyond post side area wing",
 );
-const FILLER_NOUNS = wordSet("airport flight flights lounge lounges plane");
+const FILLER_NOUNS = wordSet("airport flight flights lounge lounges plane planes");
 const COMMON_THINGS = wordSet("bar pub restaurant cafe coffee shop store kiosk restroom bathroom toilet seat table bench window desk counter bus shuttle train quiet smoking");
 const CONCOURSE_PARTS = wordSet("north south east west northern southern eastern western center central main end middle");
 const LOUNGE_WORDS = wordSet("lounge lounges club clubs theclub clubhouse suites amex centurion sapphire capital admirals aspire escape plaza");
@@ -111,11 +111,11 @@ const TIMES_AND_COUNTS = new RegExp(
 );
 const HOUR = "(?:(?:1[0-2]|[1-9])(?:[:.]\\d{0,2})?|(?:1[3-9]|2[0-3])[:.]\\d{1,2})[ap]?(?=\\W|$)";
 const LEAVING = "(?:departs?|departing|departure|leaves?|leaving|fly|flies|flying|tak(?:es?|ing) ?off|boards?|boarding|closes|closing|(?:gates?|doors?|check ?in) close)";
-const NO_LONGER_ABOUT_THE_FLIGHT = `(?:(?:i|we)(?:['’]?(?:m|re))?|me|us|and(?=\\s+at\\b)|but|so|now|here|landed|arrived|parked|sitting|standing|waiting|stuck|lounges?|gate(?:\\s+is)?\\s+(?:at|in))`;
+const NO_LONGER_ABOUT_THE_FLIGHT = `(?:(?:i|we)(?:['’]?(?:m|re))?|me|us|and(?=\\s+at\\b)|but|so|now|here|landed|arrived|parked|sitting|standing|waiting|stuck|lounges?|gate(?:\\s+is)?\\s+(?:at|in)|connecting\\s+in\\s+\\d)`;
 const ITS_WORDS = `(?:the\\s+us\\b|(?!${NO_LONGER_ABOUT_THE_FLIGHT}\\b)[\\w'’.-]+)`;
-const FLIGHT = `\\b(?:flights?|connection|connecting(?!\\s+in\\s+\\d\\b)|today|tonight|tomorrow|[a-z]{2}\\s?\\d{3,4}|(?:arriv(?:es?|ing)|land(?:s|ing))\\s+(?:at|in)\\s+${ITS_WORDS}|${LEAVING})(?:['’]s)?(?:(?:\\s+is)?\\s+now\\b)?(?:\\s+${ITS_WORDS}){0,9}?(?:\\s+\\w{1,3},)?`;
-const HOUR_OF_FLIGHT = new RegExp(`(${FLIGHT}(?:\\s+at\\s+|\\s*@\\s*|\\s+(?:at\\s+)?(?:around|about)\\s+))${HOUR}|\\b(?:until|till?)\\s+${HOUR}`, "gi");
-const MINUTES_TO_FLIGHT = new RegExp(`(${FLIGHT})\\s+in\\s+\\d{1,3}\\s?[hm]?(?=\\W|$)`, "gi");
+const aFlightOr = (days: string) => `\\b(?:${days}flights?|connection|connecting(?!\\s+in\\s+\\d\\b)|[a-z]{2}\\s?\\d{3,4}|(?:arriv(?:es?|ing)|land(?:s|ing))\\s+(?:at|in)\\s+${ITS_WORDS}|${LEAVING})(?:['’]s)?(?:(?:\\s+is)?\\s+now\\b)?(?:\\s+${ITS_WORDS}){0,9}?(?:\\s+\\w{1,3},)?`;
+const HOUR_OF_FLIGHT = new RegExp(`(${aFlightOr("today|tonight|tomorrow|")}(?:\\s+at\\s+|\\s*@\\s*|\\s+(?:at\\s+)?(?:around|about)\\s+))${HOUR}|\\b(?:until|till?)\\s+${HOUR}`, "gi");
+const MINUTES_TO_FLIGHT = new RegExp(`(${aFlightOr("")})\\s+in\\s+\\d{1,3}\\s?[hm]?(?=\\W|$)`, "gi");
 const PEOPLE_AND_BAGS = wordSet("people person persons ppl pax adults adult kids kid children child passengers passenger travelers travellers bags bag suitcases suitcase friends friend guests guest");
 const COUNTED = new Set([...PEOPLE_AND_BAGS, "gates", "stops", "stop"]);
 const DOOR_ROW_OR_SEAT_NUMBER = /\b(door|exit|desk|counter|belt|carousel|claim|lane|zone|platform|station|seat|row|aisle|group|lot|flight(?! \d+[a-z])) \d{1,4}[a-z]?\b|\b(row|aisle|group|lot|seat) [a-z]\b/g;
@@ -173,7 +173,7 @@ const SAYS_STATION = anyOf([STATION]);
 const SIDE_WORDS = anyOf([...ALWAYS_BEFORE_SECURITY, ...USUALLY_BEFORE_SECURITY, STATION, "parked"], "g");
 const ARTICLE_BEFORE_CHECKPOINT = new RegExp(`\\b(at|by|near|in|to|through|past|outside) a (?=${CHECKPOINT})`, "g");
 const CHECKPOINT_NUMBER = /\b(security|checkpoint|check point|tsa) (\d{1,2})\b/g;
-const BEFORE_FLYING = new RegExp(`\\bbefore (?=(?:(?!(?:${CHECKPOINT}|passport|entering|through|clear\\w*|passing)\\b)\\w+ ){0,4}(?:flights?|connection|plane|trip|layover|board|${LEAVING})\\b)`, "g");
+const BEFORE_FLYING = new RegExp(`\\bbefore (?=(?:(?!(?:${CHECKPOINT}|passport|airside|entering|through|clear\\w*|passing)\\b)\\w+ ){0,4}(?:flights?|connection|plane|trip|layover|board|${LEAVING})\\b)`, "g");
 
 const TO_THE_US = /\b(to|for)( the)? us\b/g;
 const AIRPORT_OF_ITS_KIND = /\b(?:inter)?national airport\b|\baeropuerto international\b/g;
