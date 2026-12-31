@@ -4,8 +4,11 @@ import type * as AirportPlaces from "./airport-places";
 import type { PlaceMatch } from "./place-search";
 import { clean, isFiller, isTypeWord, respell, wordSet } from "./place-words";
 
+type Leg = "here" | "came from" | "going to";
+
 export interface AirportQuery {
   airport: Airport;
+  leg: Leg;
   rest: string;
   mustBelong?: string;
 }
@@ -100,6 +103,7 @@ function namesOf(a: Airport): AirportNames {
 
 interface Hit {
   airport: Airport;
+  leg: Leg;
   used: number[];
   score: number;
   rankInArea: number;
@@ -114,7 +118,8 @@ function longestRunNaming({ codeAndNickname, nameWords }: AirportNames, tokens: 
     const isInternationalTerminal = isTypeWord(next) || PARTS_OF_A_TERMINAL.has(next);
     return tokens[i] === "airport" || (tokens[i] === "international" && i > from && !isInternationalTerminal);
   };
-  let best: number[] = [];
+  const namesOnlyThis = (t: string) => (codeAndNickname.has(t) || nameWords.has(t)) && !COMMON_IN_AIRPORT_NAMES.has(t) && !SHARED_BY_MANY_PLACES.has(t);
+  let [best, bestClarity]: [number[], number] = [[], 0];
   for (let from = 0; from < tokens.length; from++) {
     const run: number[] = [];
     let [wholeWords, hasTellingWord] = [0, false];
@@ -128,9 +133,25 @@ function longestRunNaming({ codeAndNickname, nameWords }: AirportNames, tokens: 
       if (codeAndNickname.has(t) || t.length >= 4) hasTellingWord = true;
     }
     const saysWhichAirport = hasTellingWord || wholeWords >= 2;
-    if (saysWhichAirport && run.length > best.length) best = run;
+    const clarity = run.length + (run.some((i) => namesOnlyThis(tokens[i])) ? 0.5 : 0);
+    if (saysWhichAirport && clarity > bestClarity) [best, bestClarity] = [run, clarity];
   }
   return best;
+}
+
+const LEGS: readonly Leg[] = ["here", "came from", "going to"];
+const ARRIVING_FROM = /\b(?:(?:arriv\w+|land\w+|came|coming|connecti\w+) (?:.* )?|in )from$/;
+
+const leadsAway = (words: readonly string[], i: number) => /^(?:to|for|then)$/.test(words[i]) && !/^(?:close|next|near)/.test(words[i - 1] ?? "");
+
+function legOf(wordsBefore: readonly string[]): Leg {
+  if (leadsAway(wordsBefore, wordsBefore.length - 1)) return "going to";
+  return ARRIVING_FROM.test(wordsBefore.join(" ")) ? "came from" : "here";
+}
+
+function firstTellingWord(words: readonly string[]): string | undefined {
+  const nextLeg = words.findIndex((w) => /^(?:to|for|from)$/.test(w));
+  return words.slice(0, nextLeg < 0 ? undefined : nextLeg).find((w) => !isFiller(w));
 }
 
 const CODE_BEATS_ANY_WORDS = 10;
@@ -160,9 +181,10 @@ function hitFor(tokens: readonly string[], airport: Airport, cities: ReadonlySet
   const isWholeWord = names.nameWords.has(telling[0]) || names.areas.some(({ words }) => words[0] === telling[0]);
   const mayBeAnotherCity = telling.length === 1 && !hasCode && (SHARED_BY_MANY_PLACES.has(telling[0]) || !isWholeWord);
   const [first, last] = [Math.min(...used), Math.max(...used)];
-  const wordBeside = tokens.slice(last + 1).find((t) => !isFiller(t)) ?? tokens.slice(0, first).findLast((t) => !isFiller(t));
+  const wordBeside = firstTellingWord(tokens.slice(last + 1)) ?? firstTellingWord(tokens.slice(0, first).reverse());
   return {
     airport,
+    leg: legOf(tokens.slice(0, first)),
     used: [...used],
     rankInArea,
     score: telling.length + (hasCode ? CODE_BEATS_ANY_WORDS : 0),
@@ -184,15 +206,18 @@ function respelled(tokens: readonly string[], airports: readonly Airport[]): str
   });
 }
 
-function hitsFor(tokens: readonly string[], airports: readonly Airport[]): Hit[] {
-  const cities = new Set(airports.map((a) => namesOf(a).cityWords.join(" ")));
-  const hits = airports.flatMap((a) => hitFor(tokens, a, cities) ?? []);
+function likeliest(hits: readonly Hit[]): Hit[] {
   const topScore = Math.max(...hits.map((h) => h.score));
-  const isDestination = (h: Hit) => Number(/^(?:to|for)$/.test(tokens[Math.min(...h.used) - 1] ?? ""));
   const best = hits.filter((h) => h.score === topScore).sort((a, b) => Math.min(...a.used) - Math.min(...b.used) || a.rankInArea - b.rankInArea);
   const taken = new Set(best.flatMap((h) => h.used));
   const othersNamedInFull = hits.filter((h) => h.score < topScore && h.isNamedInFull && !h.used.some((i) => taken.has(i)));
-  return [...best, ...othersNamedInFull].sort((a, b) => isDestination(a) - isDestination(b));
+  return [...best, ...othersNamedInFull];
+}
+
+function hitsFor(tokens: readonly string[], airports: readonly Airport[]): Hit[] {
+  const cities = new Set(airports.map((a) => namesOf(a).cityWords.join(" ")));
+  const hits = airports.flatMap((a) => hitFor(tokens, a, cities) ?? []);
+  return LEGS.flatMap((leg) => likeliest(hits.filter((h) => h.leg === leg)));
 }
 
 export function splitAirportQuery(text: string, airports: readonly Airport[]): AirportQuery[] {
@@ -204,9 +229,12 @@ export function splitAirportQuery(text: string, airports: readonly Airport[]): A
     const betterHits = hitsFor(betterTokens, airports);
     if (betterHits.some(isCertain)) [tokens, hits] = [betterTokens, betterHits];
   }
-  const used = new Set(hits.flatMap((h) => h.used));
-  const rest = tokens.filter((_, i) => !used.has(i));
-  return hits.map(({ airport, mustBelong }) => ({ airport, rest: rest.every(isFiller) ? "" : rest.join(" "), ...(mustBelong && { mustBelong }) }));
+  return hits.map((hit) => {
+    const used = new Set([hit, ...hits.filter(isCertain)].flatMap((h) => h.used));
+    const rest = tokens.filter((_, i) => !used.has(i));
+    const { airport, leg, mustBelong } = hit;
+    return { airport, leg, rest: rest.every(isFiller) ? "" : rest.join(" "), ...(mustBelong && { mustBelong }) };
+  });
 }
 
 const NO_MATCH = Infinity;
@@ -236,11 +264,21 @@ export interface AirportResult {
   from: string;
 }
 
+function saysWhereYouAre(words: readonly string[]): boolean {
+  let isDestination = false;
+  for (const [i, word] of words.entries()) {
+    if (leadsAway(words, i)) isDestination = true;
+    else if (isFiller(word)) isDestination &&= word === "the";
+    else if (!isDestination || isTypeWord(word) || /\d/.test(word)) return true;
+  }
+  return false;
+}
+
 export function searchResults(text: string, airports: readonly Airport[], terminals: typeof AirportPlaces | null): AirportResult[] {
   const split = splitAirportQuery(text, airports)
     .filter(({ airport, mustBelong }) => !mustBelong || !terminals || terminals.belongsAt(airport.code, mustBelong))
     .map((s) => ({ ...s, places: ((s.rest && terminals?.placesAt(s.airport.code, s.rest)) || []).filter((p) => !p.isOther) }))
-    .sort((a, b) => (b.places[0]?.score ?? 0) - (a.places[0]?.score ?? 0));
+    .sort((a, b) => LEGS.indexOf(a.leg) - LEGS.indexOf(b.leg) || (b.places[0]?.score ?? 0) - (a.places[0]?.score ?? 0));
   const placesPerAirport = split.length > 1 ? 3 : 5;
   const placeRows = split.flatMap(({ airport, places }) =>
     places.filter((p, i) => i < placesPerAirport || p.score === places[0].score).map((place) => ({ airport, place, from: place.value })),
@@ -250,7 +288,7 @@ export function searchResults(text: string, airports: readonly Airport[], termin
   const airportRows = [...matching.map((airport) => ({ airport, rest: "" })), ...named].map(({ airport, rest }) => ({
     airport,
     place: null,
-    from: placeRows.length ? "" : rest,
+    from: placeRows.length || (terminals && !saysWhereYouAre(rest.split(" "))) ? "" : rest,
   }));
   return [...placeRows, ...airportRows.slice(0, placeRows.length ? 3 : 8)];
 }

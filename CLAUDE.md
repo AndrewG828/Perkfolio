@@ -181,13 +181,14 @@ The repository's upsert only writes if the stored version equals `base`; the new
   never leads to another lounge. The address bar holds a place's value (`B32`, `@8:5` = gate 5 in zone 8, `@4`,
   `landside:4`) or the unclear words (`placeValue()`); `resolvePlace()` reads both. A visit starts afresh (`AirportView`
   is keyed by the router's `bfcacheId`), and going Back shows what the address says. The box on `/lounges` takes airport
-  and place together ("JFK T4": `airport-query.ts`, with `airport-places.ts` loading the nav data only then). A tap on
-  the map or "Use my location" (`use-location.ts`; refused when vaguer than 250 m) is an exact spot (`Origin.at`) that
-  stays in memory: never sent, stored or put in the URL. Neither can tell which side of security you're on, so in a
-  terminal they count as past it and "Not through yet?" switches; in a hall no gates share they count as before it
-  (`placeAt()`'s `beforeSecurity`). Nor can they tell floors apart: where areas with other lounges or flights are one
-  above the other (`orIn`: Frankfurt's A and Z gates), the page asks which one you're in, by the gates each has at that
-  stand (A50 or Z50), or by the halls' names when both have that number (Delhi's gate 27).
+  and place together ("JFK T4": `airport-query.ts`, with `airport-places.ts` loading the nav data only then); an airport
+  you're flying to or came from (`Leg`) comes after the one you're at. A tap on the map or "Use my location"
+  (`use-location.ts`; refused when vaguer than 250 m) is an exact spot (`Origin.at`) that stays in memory: never sent,
+  stored or put in the URL. Neither can tell which side of security you're on, so in a terminal they count as past it
+  and "Not through yet?" switches; in a hall no gates share they count as before it (`placeAt()`'s `beforeSecurity`).
+  Nor can they tell floors apart: where areas with other lounges or flights are one above the other (`orIn`: Frankfurt's
+  A and Z gates), the page asks which one you're in, by the gates each has at that stand (A50 or Z50), or by the halls'
+  names when both have that number (Delhi's gate 27).
 - **Finding your airport:** "Use my location" under the search box on `/` and `/lounges` (`find-my-airport.tsx`) opens the
   airport you're at and hands the spot over in memory (`phone-location.ts`, good for a minute, gone once read), so its page
   picks the closest lounge without a second tap. `shared/lib/nearest-airport.ts` decides: away from every airport, or when

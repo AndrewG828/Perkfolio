@@ -148,6 +148,48 @@ test("two airports are both listed, the one you're flying to last; else one type
   check({ "flight to miami from atl concourse d at 6": ["ATL @D"], "dfw boarding in 20 min": ["DFW"], "flight leaves from jfk t8 at 9": ["JFK @8"] });
 });
 
+test("the airport you're flying to never replaces the one you're at, even when only its code is typed", () => {
+  check({
+    "heathrow terminal 5, flight to jfk at 7": "LHR @5",
+    "ohare terminal 3, flight to paris at 7": ["ORD @HK", "ORD @G", "ORD @L", "CDG @3", "ORD", "CDG"],
+    "flight to denver at 5 from ohare concourse b": ["ORD @B", "DEN @B", "ORD", "DEN"],
+    "delta to atlanta from jfk t4": "JFK @4",
+    "waiting for denver flight at ohare": ["ORD", "DEN"],
+    "jfk t4 then lhr t5": "JFK @4",
+    "las to jfk": ["LAS", "JFK"],
+    "heading to jfk t4": "JFK @4",
+    "saint louis to minneapolis": ["MSP ?saint louis to"],
+  });
+  for (const here of ours) {
+    const place = `${here.city} ${airportNav[here.code].zones[0].name}`;
+    for (const there of ours.filter((a) => ["JFK", "LHR", "DEN", "SIN"].includes(a.code) && a.city !== here.city))
+      for (const flight of [`flight to ${there.code} at 7`, `my flight to ${there.city} is at 9:15`]) assert.equal(listed(`${place}, ${flight}`)[0], listed(place)[0], `${place}, ${flight}`);
+  }
+});
+
+test("neither does the one you came from", () => {
+  check({
+    "arrived from lax at ohare terminal 3": "ORD @HK",
+    "just landed from lax, jfk t4": "JFK @4",
+    "connecting from jfk at heathrow t5": "LHR @5",
+    "connecting to lax from jfk t4": "JFK @4",
+    "close to lax terminal 4, coming from san": "LAX @4",
+  });
+});
+
+test("where you're going isn't passed on as where you are, unless it's a place at that airport", () => {
+  check({
+    "ohare flight to nashville at 7": ["ORD"],
+    "my flight to costa rica is at 9:15, jfk": ["JFK"],
+    "ohare to nashville": ["ORD"],
+    "jfk to the centurion lounge": ["JFK @4A:A2", "JFK"],
+    "jfk close to starbucks": ["JFK ?close to starbucks"],
+    "jfk starbucks, flight to nashville": ["JFK ?starbucks flight to nashville"],
+    "fort lauderdale to jfk": ["JFK ?fort lauderdale to"],
+    "cun the lounge cancún": ["CUN @2", "CUN"],
+  });
+});
+
 test("every airport the words name is offered, by its nicknames and with its name misspelled too", () => {
   check({
     "New York Newark": "EWR",

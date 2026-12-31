@@ -321,6 +321,8 @@ test("a time next to a place is only a time, also while it's being typed", () =>
   const times = [
     "flight at 6.30", "my flight is at 7 pm", "flight leaves at 6:30", "leaves at 6.30 p.m.", "departs at 18.30", "departs 10.45", "my 6.30pm flight", "boarding 6:30", "boarding at 7", "boarding in 20", "gate closes at 6",
     "doors close at 6.15", "flight at 8 o'clock", "I fly at 7", "we leave at 9", "flight to london at 9", "flight to los angeles at 9", "until 10.45", "before 6:30", "before 6pm", "before 9ish", "departs 6:3", "1h 20m layover", "1h20m", "2h layover", "90m connection",
+    "my flight's at 9", "flight to the us at 9", "flight to turks and caicos at 9", "flight to Cancún at 9", "flight is now at 9", "flight at around 9", "connecting to boston at 6", "flight tomorrow at 9", "flight with 2 kids at 9",
+    "9:30ish flight", "a 9ish flight", "flight to dc 9ish", "2-ish hour layover",
   ];
   const places: [string, string, string][] = [["JFK", "t4", "@4"], ["ATL", "concourse b", "@B"], ["ATL", "b18", "B18"], ["LHR", "t5", "@5"], ["DFW", "terminal d", "@D"], ["CDG", "2g", "@2G"]];
   for (const [code, place, value] of places) for (const time of times) check(code, { [`${place}, ${time}`]: value, [`${time} ${place}`]: value });
@@ -329,7 +331,7 @@ test("a time next to a place is only a time, also while it's being typed", () =>
   for (const [code, place, value] of places) {
     for (const leaving of ["flight from", "my flight leaves from", "flying out of", "departing", "flight to rome from", "flight to salt lake city from", "flight to boston"])
       check(code, { [`${leaving} ${place} at 9`]: value, [`${leaving} ${place}, at 7`]: value, [`${leaving} ${place} at 9:15`]: value, [`${leaving} ${place} @ 9`]: value });
-    for (const flying of ["my flight at 9:15", "my flight at 9", "our connecting flight at 9", "next flight at 9:15", "boarding in 20 min", "we board at 9", "we fly at 9:15", "it leaves at 9:15", "my connection", "gate closes at 9"]) check(code, { [`${place} before ${flying}`]: value });
+    for (const flying of ["my flight at 9:15", "my flight at 9", "our connecting flight at 9", "next flight at 9:15", "boarding in 20 min", "we board at 9", "we fly at 9:15", "it leaves at 9:15", "my connection", "gate closes at 9", "my next connecting flight", "my plane", "they board"]) check(code, { [`${place} before ${flying}`]: value });
   }
   check("ATL", { "departs b12": "B12", "leaving from b 12": "B12", "gate b12 closes at 6": "B12", "gate b6: united club": "B6", "concourse b at 7": "B7" });
   check("AUS", { "boarding at gate 7": "7" });
@@ -343,6 +345,26 @@ test("only the hour of a flight is left out, not what's said around it", () => {
   check("ATL", { "flight at 9 boarding at 8 b18": "B18", "flight tomorrow morning at 9 b18": "B18", "flight from the b gates at 9": "@B", "flight from concourse t at 9": "@T" });
   check("DEN", { "flight to aspen at 9 a concourse": "@A", "i'm at a concourse and we fly at 9": "@A" });
   check("LAX", { "tom bradley, gate closes at 9": "@B", "delayed until 9:15 tom bradley": "@B" });
+});
+
+test("flying to the US isn't a lounge called Lounge Us, and at an airport with gates for US flights it's those", () => {
+  check("HND", { "flight to the us": [], "terminal 3, flight to the us at 9": "@3" });
+  checkLounge("HND", /Lounge Us/, /^Terminal 2/, ["lounge us"]);
+  check("YYZ", { "terminal 1, flight to the us": "@1F" });
+});
+
+test("\"arrives\" isn't the arrivals hall, \"a 24h lounge\" isn't Concourse A, and \"fly\" after \"club\" is the club's name", () => {
+  check("JFK", { "my flight arrives at t4": "@4", "t8, is there a 24h lounge": "@8" });
+  checkLounge("DEN", /United Club Fly/, /^Concourse B/, ["united club fly in concourse b", "where is the united club fly in denver"]);
+});
+
+test("an hour after the name of a terminal or its gates isn't one of its gates", () => {
+  check("ATL", { "b gates, 9ish flight": "@B", "b gates 9ish": "@B", "concourse t 9ish": "@T", "arriving at concourse b at 9": "@B" });
+  check("LAX", { "international terminal, 7ish flight": "@B", "arriving at 5": "@5" });
+  check("SEA", { "north satellite 10ish": "@N" });
+  check("ATL", { "gate c15ish": "C15", "gate a 9ish": "A9", "gate b, 9ish": "@B", "A 5:": "A5", "b gates 11:": "B11" });
+  check("AMS", { "departures 2:": "@L2" });
+  check("JFK", { "t8 departures 7ish": "@8" });
 });
 
 test("a number after a flight that's someone's gate stays one", () => {
@@ -395,7 +417,7 @@ test("the number of a flight, a wait, a checkpoint or the people with them isn't
   check("LAX", { "T1.5": "@1" });
   check("LAX", { "international terminal, 2 people": "@B", "international terminal 3 guests": "@B", "terminal 2, 2 people": "@2" });
   check("NRT", { "satellite 4 gates": "@1" });
-  check("ATL", { "b 2 adults": "@B", "t 2 people": "@T", "the b gates, 2 people": "@B", "we are 4 at concourse b": "@B", "we're 4, concourse b": "@B", "concourse b, connection at 9": "@B" });
+  check("ATL", { "b gates w/ 2 kids": "@B", "b gates w/ 2": "@B", "b gates, 4 ppl": "@B", "b 2 adults": "@B", "t 2 people": "@T", "the b gates, 2 people": "@B", "we are 4 at concourse b": "@B", "we're 4, concourse b": "@B", "concourse b, connection at 9": "@B" });
   check("LAX", { "2 hours before my flight at T4": "@4", "T4 before boarding": "@4", "T4 before security": "landside:4" });
   check("AUS", { "checkpoint 2": "landside:BJ" });
   check("SEA", { "checkpoint 3": "landside", "security 4": "landside" });
