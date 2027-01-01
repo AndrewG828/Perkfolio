@@ -66,10 +66,11 @@ const FILLER_WORDS = wordSet(
   "at in on to from of off by for with or and the no not yet still just now currently right already have havent has hasnt had",
   "go going gone got get getting headed heading want need find looking close closest nearest next near nearby beside between",
   "around across opposite front behind inside located standing sitting waiting arriving arrived arrival landing landed boarding",
-  "arrive arrives departing departure departures leaving leave leaves flying flew way trying change changing board boards takeoff closes closing until till connecting connection transfer transit layover stopover delayed stuck",
+  "arrive arrives departing departure departures leaving leave leaves flying board boards takeoff closes closing until till connecting connection transfer transit layover stopover delayed stuck",
   "after past passed through cleared clear beyond post side area wing",
 );
-const FILLER_NOUNS = wordSet("airport flight flights lounge lounges plane planes");
+const FILLER_NOUNS = wordSet("airport flight flights lounge lounges plane");
+const A_WAIT = wordSet("layover stopover connection connecting transfer delayed");
 const COMMON_THINGS = wordSet("bar pub restaurant cafe coffee shop store kiosk restroom bathroom toilet seat table bench window desk counter bus shuttle train quiet smoking");
 const CONCOURSE_PARTS = wordSet("north south east west northern southern eastern western center central main end middle");
 const LOUNGE_WORDS = wordSet("lounge lounges club clubs theclub clubhouse suites amex centurion sapphire capital admirals aspire escape plaza");
@@ -111,9 +112,9 @@ const TIMES_AND_COUNTS = new RegExp(
 );
 const HOUR = "(?:(?:1[0-2]|[1-9])(?:[:.]\\d{0,2})?|(?:1[3-9]|2[0-3])[:.]\\d{1,2})[ap]?(?=\\W|$)";
 const LEAVING = "(?:departs?|departing|departure|leaves?|leaving|fly|flies|flying|tak(?:es?|ing) ?off|boards?|boarding|closes|closing|(?:gates?|doors?|check ?in) close)";
-const NO_LONGER_ABOUT_THE_FLIGHT = `(?:(?:i|we)(?:['’]?(?:m|re))?|me|us|and(?=\\s+at\\b)|but|so|now|here|landed|arrived|parked|sitting|standing|waiting|stuck|lounges?|gate(?:\\s+is)?\\s+(?:at|in)|connecting\\s+in\\s+\\d)`;
+const NO_LONGER_ABOUT_THE_FLIGHT = `(?:(?:i|we)(?:['’]?(?:m|re))?|me|us|and(?=\\s+(?:at|am|in|already|hanging|chilling)\\b)|but|so|now|still|currently|here|landed|arrived|parked|sitting|standing|waiting|stuck|lounges?|gate(?:['’]s|\\s+is)?\\s+(?:at|in)|connecting\\s+in\\s+\\d)`;
 const ITS_WORDS = `(?:the\\s+us\\b|(?!${NO_LONGER_ABOUT_THE_FLIGHT}\\b)[\\w'’.-]+)`;
-const aFlightOr = (days: string) => `\\b(?:${days}flights?|connection|connecting(?!\\s+in\\s+\\d\\b)|[a-z]{2}\\s?\\d{3,4}|(?:arriv(?:es?|ing)|land(?:s|ing))\\s+(?:at|in)\\s+${ITS_WORDS}|${LEAVING})(?:['’]s)?(?:(?:\\s+is)?\\s+now\\b)?(?:\\s+${ITS_WORDS}){0,9}?(?:\\s+\\w{1,3},)?`;
+const aFlightOr = (days: string) => `\\b(?:(?:flights?|connection|departure)(?:\\s+now\\b)?|${days}connecting(?!\\s+in\\s+\\d\\b)|[a-z]{2}\\s?\\d{3,4}|(?:arriv(?:es?|ing)|land(?:s|ing))\\s+(?:at|in)\\s+${ITS_WORDS}|${LEAVING})(?:(?:['’]s|\\s+is)(?:\\s+now\\b)?)?(?:\\s+${ITS_WORDS}){0,9}?(?:\\s+\\w{1,3},)?`;
 const HOUR_OF_FLIGHT = new RegExp(`(${aFlightOr("today|tonight|tomorrow|")}(?:\\s+at\\s+|\\s*@\\s*|\\s+(?:at\\s+)?(?:around|about)\\s+))${HOUR}|\\b(?:until|till?)\\s+${HOUR}`, "gi");
 const MINUTES_TO_FLIGHT = new RegExp(`(${aFlightOr("")})\\s+in\\s+\\d{1,3}\\s?[hm]?(?=\\W|$)`, "gi");
 const PEOPLE_AND_BAGS = wordSet("people person persons ppl pax adults adult kids kid children child passengers passenger travelers travellers bags bag suitcases suitcase friends friend guests guest");
@@ -316,6 +317,8 @@ const isCommonThing = (word: string) => FILLER_NOUNS.has(word) || COMMON_THINGS.
 function isArticle(typed: readonly string[], i: number, things: readonly Thing[], here: AirportVocabulary): boolean {
   const next = typed[i + 1];
   const isNumbered = /^(?:level)?\d/.test(next ?? "") && !isWaitInHours(next, here);
+  const isAfterNumber = /\d/.test(typed[i - 1] ?? "");
+  if (A_WAIT.has(next) && !isAfterNumber) return true;
   if (next === undefined || LETTER.test(next) || isNumbered || FILLER_WORDS.has(next)) return false;
   const isPartOfConcourseA = here.wordsAfterA.has(next) || CONCOURSE_PARTS.has(next);
   const isNamedArea = /^(?:area|hall|wing|zone|section|building)$/.test(typed[i - 1] ?? "");

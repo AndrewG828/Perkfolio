@@ -157,7 +157,7 @@ test("the airport you're flying to never replaces the one you're at, even when o
   check({
     "heathrow terminal 5, flight to jfk at 7": "LHR @5",
     "ohare terminal 3, flight to paris at 7": ["ORD @HK", "ORD @G", "ORD @L", "ORD", "CDG"],
-    "flight to denver at 5 from ohare concourse b": ["ORD @B", "DEN @B", "ORD", "DEN"],
+    "flight to denver at 5 from ohare concourse b": ["ORD @B", "ORD", "DEN"],
     "delta to atlanta from jfk t4": "JFK @4",
     "seattle main terminal to jfk": ["SEA ?main terminal to", "JFK"],
     "lax bradley to tokyo": ["LAX @B", "LAX", "HND", "NRT"],
@@ -228,6 +228,95 @@ test("from any airport to any other, the one you're at comes first", () => {
   }
 });
 
+test("an airport's short name is that airport next to ordinary words, and not in front of another name", () => {
+  check({
+    "any lounges at bradley": ["BDL"],
+    "lounges open late at bradley": ["BDL"],
+    "in bradley waiting for my flight": ["BDL"],
+    "bush lounges open now": ["IAH"],
+    "national airport lounges": ["DCA"],
+    "las lounges open now": ["LAS"],
+    "san lounges open now": ["SAN"],
+    "stuck at las overnight": ["LAS"],
+    "las airport food": ["LAS ?food"],
+    "san then phx": ["SAN", "PHX"],
+    "las 2 hour layover then lax": ["LAS", "LAX"],
+  });
+  for (const elsewhere of ["john wayne airport terminal a", "las palmas lounges open now", "san salvador airport food", "ciudad juarez"]) assert.deepEqual(listed(elsewhere), [], elsewhere);
+});
+
+test("a name that's also a place at the airport you're at is that place, unless you're going there", () => {
+  check({
+    "la at bradley": ["LAX @B", "LAX"],
+    "bradley lax": ["LAX @B", "LAX"],
+    "bradley to lax": ["BDL", "LAX"],
+    "lax t4, flight to bradley": "LAX @4",
+    "hartford to bradley": ["BDL"],
+    "national at reagan": ["DCA"],
+    "capital one lounge dulles": ["IAD @Main", "IAD"],
+  });
+});
+
+test("where you just got to is where you are, and where you flew from isn't", () => {
+  check({
+    "just got to atlanta b18 from denver": ["ATL B18", "ATL", "DEN"],
+    "just got to seattle from bradley": ["SEA", "BDL"],
+    "just got to heathrow t3 from jfk": ["LHR @3", "LHR", "JFK"],
+    "made it to jfk from boston": ["JFK", "BOS"],
+    "flew into jfk t4 from lax": "JFK @4",
+    "just landed from denver into atlanta concourse b": ["ATL @B", "ATL", "DEN"],
+    "landed in boston from lax terminal 7": ["BOS", "LAX"],
+  });
+});
+
+test("a city and one of its airports are that airport, whichever comes first", () => {
+  check({
+    "in new york at laguardia": ["LGA"],
+    "laguardia in new york": ["LGA"],
+    "new york terminal b laguardia": ["LGA @B", "LGA"],
+    "leaving new york from laguardia": ["LGA"],
+    "landed in tokyo at narita": ["NRT"],
+    "leaving tokyo from narita terminal 1": ["NRT @1", "NRT"],
+    "shanghai terminal 2 hongqiao": ["SHA @2", "SHA"],
+    "washington gate b12 reagan": ["DCA B12", "DCA"],
+    "in dc at national": ["DCA"],
+    "phoenix to sky harbor": ["PHX"],
+  });
+});
+
+test("the city in a flight's name is where it goes", () => {
+  check({
+    "my denver flight leaves from ohare b12": ["ORD B12", "ORD", "DEN"],
+    "chicago flight at laguardia terminal b": ["LGA @B", "LGA", "ORD"],
+    "waiting for my lax flight at jfk": ["JFK", "LAX"],
+    "missed my lax flight, at denver": ["DEN", "LAX"],
+    "next stop miami currently in atlanta": ["ATL", "MIA"],
+  });
+});
+
+test("a terminal, a gate or an hour typed after where you're going is that airport's", () => {
+  check({
+    "miami to jfk t8": ["MIA", "JFK @8", "JFK"],
+    "phoenix to dallas terminal d": ["PHX", "DFW @D", "DFW"],
+    "atlanta to cdg 2e": ["ATL", "CDG @2EK", "CDG @2EL", "CDG @2EM", "CDG"],
+    "jfk to lga b": ["JFK", "LGA @B", "LGA"],
+    "denver to sfo g98": ["DEN", "SFO G98", "SFO"],
+    "boston to jfk t4 gate b22": ["BOS", "JFK B22", "JFK"],
+    "seattle to denver at 6": ["SEA", "DEN"],
+    "jfk t4, flight to lhr t5 at 9": ["JFK @4", "JFK @4A", "JFK @4B", "LHR @5"],
+    "flying to lhr t4 at jfk": "JFK @4",
+    "denver to lax, at b44": "DEN B44",
+  });
+});
+
+test("an airline with a city's name isn't that city when another airport is named", () => {
+  check({
+    "singapore airlines lounge at heathrow": ["LHR ?singapore airlines lounge at"],
+    "singapore airlines flight to jfk": ["JFK ?singapore airlines flight to"],
+    "hong kong airlines lounge": ["HKG ?airlines lounge"],
+  });
+});
+
 test("a lounge named after its airport is found with the airport's name typed too", () => {
   check({ "changi lounge sin": "SIN landside:J", "ezeiza lounge eze": "EZE @I:23", "cun the lounge cancún": "CUN @2" });
 });
@@ -257,10 +346,25 @@ test("every airport the words name is offered, by its nicknames and with its nam
     "pheonix t4": ["PHX @4", "PHX"],
     "san fransisco g9": ["SFO G9", "SFO"],
     "losangeles": ["LAX"],
+    "dia b44": ["DEN B44", "DEN"],
+    "mccarran d gates": ["LAS @D", "LAS"],
+    "igi t3": ["DEL @3D", "DEL @3I", "DEL"],
+    "san fran g9": ["SFO G9", "SFO"],
+    "benito juarez terminal 2": ["MEX @2", "MEX"],
     "la gaurdia": ["LGA"],
     ny: ["JFK", "LGA", "EWR"],
     "ny t4": "JFK @4",
   });
+});
+
+test("a half-typed \"airport\" lists what the finished one will, without asking every airport about every other", () => {
+  for (const a of ours)
+    for (const name of [a.code, a.city, NAMED_BY_A_WORD_OF_ITS_OWN[a.code] ?? a.code])
+      for (const unfinished of ["airp", "airpo", "airpor"]) assert.deepEqual(listed(`${name} ${unfinished}`), listed(`${name} airport`), `${name} ${unfinished}`);
+  let asked = 0;
+  const counting = { ...terminals, belongsAt: (code: string, word: string) => (asked++, terminals.belongsAt(code, word)) };
+  for (const text of ["internat airp", "terminal 4 airp", "9 delta 9 9: dc 9 airport 9 london and paris in san 9 melbourne 9 airp"]) searchResults(text, ours, counting);
+  assert.ok(asked < ours.length, `asks ${asked} times`);
 });
 
 test("a city's state or country goes with it, and isn't asked about", () => {

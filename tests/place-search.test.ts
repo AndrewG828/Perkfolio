@@ -358,6 +358,15 @@ test("\"arrives\" isn't the arrivals hall, \"a 24h lounge\" isn't Concourse A, a
   checkLounge("DEN", /United Club Fly/, /^Concourse B/, ["united club fly in concourse b", "where is the united club fly in denver"]);
 });
 
+test("\"a layover\" isn't Concourse A, and a flight that's \"now at 9\" leaves at 9", () => {
+  check("ATL", { "i have a layover": [], "on a delayed flight": [], "a layover, concourse b": "@B", "a": "@A", "concourse a layover": "@A" });
+  check("JFK", { "t4, flight now at 9": "@4", "t4, boarding is now at 9": "@4", "t8, my flight's now at 7": "@8" });
+});
+
+test("changing terminals or planes leaves the page to ask where", () => {
+  check("JFK", { "change terminals": [], "trying to get to t8": "@8", "flew in, at t4": "@4" });
+});
+
 test("an hour after the name of a terminal or its gates isn't one of its gates", () => {
   check("ATL", { "b gates, 9ish flight": "@B", "b gates 9ish": "@B", "concourse t 9ish": "@T", "arriving at concourse b at 9": "@B" });
   check("LAX", { "international terminal, 7ish flight": "@B", "arriving at 5": "@5" });
@@ -375,7 +384,7 @@ test("a single number after \"in\" is a terminal's, not minutes to a flight, unl
 test("a number after a flight that's someone's gate stays one", () => {
   const atGate12 = [
     "flight delayed, sitting at 12", "anything close at 12?", "lounge close to me at 12", "my departure gate is at 12", "boarding at gate 12", "flying delta, at 12", "my flight was cancelled and i'm at 12",
-    "my flight leaves from gate 12 at 9", "boarding at 9 at gate 12", "leaving from 12 at 9",
+    "my flight leaves from gate 12 at 9", "boarding at 9 at gate 12", "leaving from 12 at 9", "boarding now at 12", "my flight's delayed and i'm already at 12", "flight leaves soon and already at 12", "today my gate's at 12", "flight delayed, still at 12",
   ];
   for (const said of atGate12) check("LGA", { [said]: "12" });
   check("LGA", { "my flight landed at 22": "22", "flight boards at 45": "45", "flight 12 at 9 gate 45": "45", "gate 45 ish": "45", "around gate 45-ish": "45", "gate 45 am i close to a lounge": "45" });
