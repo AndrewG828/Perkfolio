@@ -330,7 +330,7 @@ function hitsFor(tokens: readonly string[], airports: readonly Airport[], termin
   return inOrder.filter((h, i) => inOrder.findIndex((other) => other.airport === h.airport) === i);
 }
 
-function placeAndHourAfter(hit: Hit, tokens: readonly string[]): { place: number[]; hour: number[] } {
+function placeAndHourAfter(hit: Hit, tokens: readonly string[], terminals: typeof AirportPlaces | null): { place: number[]; hour: number[] } {
   const end = hit.words[hit.words.length - 1] + 1;
   const isGateLabel = (i: number) => /^(?:\d{1,3}[a-z]?|[a-z]{1,2}\d{1,3}[a-z]?)$/.test(tokens[i] ?? "");
   const isHour = (i: number) => tokens[i] === "at" && /^(?:\d|1[0-2])$/.test(tokens[i + 1] ?? "");
@@ -341,7 +341,8 @@ function placeAndHourAfter(hit: Hit, tokens: readonly string[]): { place: number
   const afterPlace = afterTerminal > end && isGateLabel(afterTerminal + gateWord) ? afterTerminal + gateWord + 1 : afterTerminal;
   const isOfNextAirport = /^(?:at|in)$/.test(tokens[afterPlace] ?? "") && afterPlace + 1 < tokens.length && !isHour(afterPlace);
   const last = isOfNextAirport ? end : afterPlace;
-  return { place: tokens.slice(end, last).map((_, i) => end + i), hour: isHour(last) ? [last, last + 1] : [] };
+  const hasThatTerminal = !terminals || terminals.placesAt(hit.airport.code, tokens.slice(end, afterTerminal).join(" ")).length > 0;
+  return { place: hasThatTerminal ? tokens.slice(end, last).map((_, i) => end + i) : [], hour: isHour(last) ? [last, last + 1] : [] };
 }
 
 export function splitAirportQuery(text: string, airports: readonly Airport[], terminals: typeof AirportPlaces | null = null): AirportQuery[] {
@@ -354,10 +355,10 @@ export function splitAirportQuery(text: string, airports: readonly Airport[], te
   }
   const isAtAnAirport = hits.some((h) => h.leg === "here" && isCertain(h));
   const elsewhere = isAtAnAirport ? hits.filter((h) => h.leg !== "here") : [];
-  const hoursOfFlights = elsewhere.flatMap((h) => placeAndHourAfter(h, tokens).hour);
+  const hoursOfFlights = elsewhere.flatMap((h) => placeAndHourAfter(h, tokens, terminals).hour);
   return hits.map((hit) => {
     const others = hits.filter((h) => h !== hit && isCertain(h));
-    const placesElsewhere = others.filter((h) => elsewhere.includes(h)).flatMap((h) => placeAndHourAfter(h, tokens).place);
+    const placesElsewhere = others.filter((h) => elsewhere.includes(h)).flatMap((h) => placeAndHourAfter(h, tokens, terminals).place);
     const isLeftOut = new Set([...hoursOfFlights, ...placesElsewhere, ...others.flatMap((h) => h.allWords)]);
     const nextAirport = Math.min(...others.map((h) => h.words[0]).filter((i) => i > hit.words[0]), tokens.length);
     const isItsOwn = (i: number) => !elsewhere.includes(hit) || (hit.leg === "going to" && i >= hit.words[0] - 1 && i < nextAirport);

@@ -305,6 +305,8 @@ test("a terminal, a gate or an hour typed after where you're going is that airpo
     "seattle to denver at 6": ["SEA", "DEN"],
     "jfk t4, flight to lhr t5 at 9": ["JFK @4", "JFK @4A", "JFK @4B", "LHR @5"],
     "flying to lhr t4 at jfk": "JFK @4",
+    "cancun to minneapolis, terminal 4": ["CUN @4", "CUN"],
+    "jfk to london terminal 8 gate 12": "JFK 12",
     "denver to lax, at b44": "DEN B44",
   });
 });
